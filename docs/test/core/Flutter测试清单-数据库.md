@@ -40,6 +40,7 @@
 | `core.database.migration.v14-to-v15.device-binding-normalizes-empty-identity` | 空串或仅空白 logicalDeviceId 必须归一为 null legacy；多条此类旧行迁移不得违反 resolved 唯一索引 | Migration + 真实 SQLite | 🟡 | 同上 |
 | `core.database.migration.v14-to-v15.device-binding-enforces-logical-uniqueness` | 升级后 SQLite partial unique index 必须拒绝同一非空 logicalDeviceId 的第二条记录，确保并发/外部写入不能制造重复 resolved binding | Migration + 真实 SQLite | 🟡 | 同上 |
 | `core.database.schema.v15.device-binding-enforces-logical-uniqueness` | 新建 v15 用户库也必须安装 logicalDeviceId 唯一索引；不能仅在升级路径具备该约束 | Schema + 内存 Drift | 🟡 | 同上 |
+| `core.database.schema.v15.pre-release-repairs-scoped-waveform-key-uniqueness` | 对已被预发布包标记为 v15、但仍使用全局 `waveform_key` 唯一约束的数据库，启动时在保持 `user_version = 15` 的前提下修复为 `(configuration_scope, waveform_key)`；ONE 与 MIO 可保留同一官方 key，既有 ONE 波形、关键帧和收藏槽位不得丢失。 | Migration + 真实 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `core.database.migration.v8-to-v10.completes-compatible-partial-v9-schema` | 旧安装已正确存在部分 v9 列时不重复 add column，只补缺失列和唯一索引；既有 v9 字段值、波形关联数据保持，重开幂等 | Migration + 真实 SQLite | ✅ | `test/core/database/app_database_migration_test.dart` |
 | `core.database.migration.v8-to-v9.schema-failure-rolls-back-before-retry` | v8→v9 结构升级遇到不兼容的同名唯一索引时，新增列必须整体回滚，schema 和波形关联数据保持 v8；修复旧索引后可重新升级 | Migration + 真实 SQLite + 故障 schema | ✅ | 同上 |
 | `core.database.migration.v1-to-v14.initializes-controller-cards` | 按 v1 迁移边界构造的历史 schema 直升 v14 后，官方波形目录与默认常用槽位可完成初始化；摇摆、震动两个频道均能读出可展示的波形和常用槽位 | Migration + 真实 SQLite + Repository | ✅ | 同上 |
@@ -201,7 +202,4 @@
 | `controller.config.keep-local.uploads-latest-slot-snapshot` | 选择保留本地时重新读取最新 12 槽数据；POST 断言对应 endpoint、官方 key 与自定义滑杆 payload | Service + fake API + 内存 Drift | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
 | `controller.config.startup.fetches-channels-before-comparing` | 官方目录初始化后并发请求摇摆、震动；取得结果后才逐通道比较并持久化 | Service + fake API + controllable futures | ✅ | 同上 |
 | `controller.config.remote-failure-falls-back-to-local-config` | 双频道远程请求均失败时，以各自离线官方目录恢复本地常用配置 | Provider + fake API + 内存 Drift | ✅ | `test/features/controller/application/controller_waveform_sync_test.dart` |
-
-
-
 

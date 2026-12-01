@@ -6,6 +6,7 @@ import '../../../../core/network/api_endpoints.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../data/remote_waveform_config_normalizer.dart';
 import '../../domain/models/favorite_slot.dart';
+import '../../domain/models/configuration_scope_capabilities.dart';
 import '../../domain/services/favorite_slot_validator.dart';
 import '../../domain/services/waveform_collection_validator.dart';
 import '../../domain/services/waveform_content_validator.dart';
@@ -63,9 +64,7 @@ class WaveformConfigSyncCoordinator {
   Future<void>? _pendingUploadRetryInFlight;
 
   Iterable<WaveformChannel> get _supportedChannels =>
-      _configurationScope == ConfigurationScope.omaoMio
-          ? const [WaveformChannel.vibration]
-          : WaveformChannel.values;
+      _configurationScope.supportedWaveformChannels;
 
   /// Every request now carries an explicit product scope. Responses without a
   /// scope are interpreted by the fetcher as legacy OMAO One data and are

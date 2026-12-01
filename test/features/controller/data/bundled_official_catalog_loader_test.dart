@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/controller/data/bundled_official_catalog_loader.dart';
 import 'package:omao_app/features/controller/data/generated/controller_official_catalog_migration_index.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/services/official_catalog_snapshot_validator.dart';
 
 void main() {
   test('controller.catalog.mio-loader.accepts-vibration-only', () async {
@@ -57,7 +58,9 @@ void main() {
     );
   });
   group('BundledOfficialCatalogLoader', () {
-    testWidgets('loads the independent MIO catalog asset', (tester) async {
+    testWidgets('controller.catalog.mio-loader.loads-independent-asset', (
+      tester,
+    ) async {
       final snapshot =
           await const BundledOfficialCatalogLoader(
             catalogAssetPath: BundledOfficialCatalogLoader.mioAssetPath,
@@ -74,6 +77,13 @@ void main() {
       expect(
         snapshot.defaultWaveformKeysByChannel[WaveformChannel.vibration],
         hasLength(12),
+      );
+      expect(
+        const OfficialCatalogSnapshotValidator().validate(
+          snapshot.catalog,
+          requiredChannels: const {WaveformChannel.vibration},
+        ),
+        isA<ValidOfficialCatalogSnapshot>(),
       );
     });
 

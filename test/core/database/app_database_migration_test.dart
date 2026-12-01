@@ -17,6 +17,55 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('core.database.schema.v15', () {
+    test(
+      'core.database.schema.v15.pre-release-repairs-scoped-waveform-key-uniqueness',
+      () async {
+        final fixture = await _createV15GlobalWaveformKeyFixture();
+        final database = fixture.database;
+
+        expect(await _schemaVersion(fixture.databaseFile), 15);
+        expect(
+          await database
+              .customSelect(
+                'SELECT waveform_id, time_ms, value FROM waveform_keyframes',
+              )
+              .get(),
+          hasLength(1),
+          reason: '重建全局唯一索引时必须保留既有关键帧',
+        );
+        expect(
+          await database
+              .customSelect(
+                'SELECT configuration_scope, waveform_id FROM favorite_slots',
+              )
+              .get(),
+          hasLength(1),
+          reason: '重建全局唯一索引时必须保留既有收藏槽位',
+        );
+        await database.customStatement('''
+        INSERT INTO waveforms (
+          configuration_scope, waveform_key, name, channel, duration_ms,
+          signal_interval_ms, signal_delay_ms, kind, official_key,
+          content_revision, is_built_in, created_at, updated_at
+        ) VALUES (
+          'omao_mio', 'official.vibration.1', 'MIO 官方震动', 'vibration',
+          1000, 200, 0, 'official', 'official.vibration.1', 1, 1, 1, 1
+        )
+      ''');
+
+        final rows =
+            await database.customSelect('''
+        SELECT configuration_scope, waveform_key FROM waveforms
+        WHERE waveform_key = 'official.vibration.1'
+        ORDER BY configuration_scope
+      ''').get();
+        expect(rows.map((row) => row.read<String>('configuration_scope')), [
+          'omao_mio',
+          'omao_one',
+        ]);
+      },
+    );
+
     test('foreign-keys-enables-on-open', () async {
       final database = TestDatabase();
       addTearDown(database.close);
@@ -2277,6 +2326,83 @@ void main() {
       expect(await recovered.controllerDao.getWaveformById(101), isNotNull);
     });
   });
+}
+
+Future<_V8Fixture> _createV15GlobalWaveformKeyFixture() async {
+  configureSqliteForTests();
+  final resources = TestResources();
+  addTearDown(resources.dispose);
+  final directory = await resources.temporaryDirectory(
+    'omao-v15-waveform-key-',
+  );
+  final databaseFile = File('${directory.path}/app.db');
+  final legacy = sqlite3.open(databaseFile.path);
+  try {
+    legacy.execute('PRAGMA user_version = 15');
+    legacy.execute('''
+      CREATE TABLE waveforms (
+        id INTEGER NOT NULL PRIMARY KEY,
+        configuration_scope TEXT NOT NULL DEFAULT 'omao_one',
+        waveform_key TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        signal_interval_ms INTEGER NOT NULL,
+        signal_delay_ms INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        official_key TEXT,
+        content_revision INTEGER,
+        is_built_in INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    legacy.execute('''
+      INSERT INTO waveforms VALUES (
+        1, 'omao_one', 'official.vibration.1', 'ONE 官方震动', 'vibration',
+        1000, 200, 0, 'official', 'official.vibration.1', 1, 1, 1, 1
+      )
+    ''');
+    legacy.execute('''
+      CREATE TABLE waveform_keyframes (
+        id INTEGER NOT NULL PRIMARY KEY,
+        waveform_id INTEGER NOT NULL REFERENCES waveforms(id),
+        time_ms INTEGER NOT NULL,
+        value INTEGER NOT NULL,
+        UNIQUE (waveform_id, time_ms)
+      )
+    ''');
+    legacy.execute('''
+      INSERT INTO waveform_keyframes VALUES (1, 1, 250, 80)
+    ''');
+    legacy.execute('''
+      CREATE TABLE favorite_slots (
+        id INTEGER NOT NULL PRIMARY KEY,
+        configuration_scope TEXT NOT NULL DEFAULT 'omao_one',
+        channel TEXT NOT NULL,
+        page INTEGER NOT NULL,
+        slot_index INTEGER NOT NULL,
+        waveform_id INTEGER NOT NULL REFERENCES waveforms(id),
+        UNIQUE (configuration_scope, channel, page, slot_index),
+        UNIQUE (waveform_id)
+      )
+    ''');
+    legacy.execute('''
+      INSERT INTO favorite_slots VALUES (1, 'omao_one', 'vibration', 0, 0, 1)
+    ''');
+  } finally {
+    legacy.dispose();
+  }
+  final fixture = _V8Fixture(
+    resources,
+    databaseFile,
+    resources.own(
+      AppDatabase(NativeDatabase(databaseFile)),
+      (database) => database.close(),
+    ),
+  );
+  await fixture.database.customSelect('SELECT 1').get();
+  return fixture;
 }
 
 const _legacyOfficialId = 1;

@@ -99,15 +99,21 @@ class ControllerConfigurationResetCoordinator {
     required ControllerConfigurationRepairCoordinator repairCoordinator,
     required ControllerConfigurationResetReadRefreshPublisher
     publishReadRefresh,
+    Set<WaveformChannel> targetChannels = const {
+      WaveformChannel.swing,
+      WaveformChannel.vibration,
+    },
   }) : _authorityResolver = authorityResolver,
        _snapshotValidator = snapshotValidator,
        _repairCoordinator = repairCoordinator,
-       _publishReadRefresh = publishReadRefresh;
+       _publishReadRefresh = publishReadRefresh,
+       _targetChannels = targetChannels;
 
   final OfficialCatalogAuthorityResolver _authorityResolver;
   final OfficialCatalogSnapshotValidator _snapshotValidator;
   final ControllerConfigurationRepairCoordinator _repairCoordinator;
   final ControllerConfigurationResetReadRefreshPublisher _publishReadRefresh;
+  final Set<WaveformChannel> _targetChannels;
 
   Future<ControllerConfigurationResetOutcome> reset(
     ControllerConfigurationResetRequest request,
@@ -133,7 +139,10 @@ class ControllerConfigurationResetCoordinator {
         diagnostics: metadataIssues,
       );
     }
-    final validation = _snapshotValidator.validate(resolved.catalog);
+    final validation = _snapshotValidator.validate(
+      resolved.catalog,
+      requiredChannels: _targetChannels,
+    );
     if (!request.lease.isCurrent) return _stale();
     if (validation is InvalidOfficialCatalogSnapshot) {
       return ControllerConfigurationResetFailure(
@@ -162,7 +171,7 @@ class ControllerConfigurationResetCoordinator {
           slotPolicy:
               ControllerConfigurationSlotPolicy
                   .explicitResetToAuthorityDefaults,
-          targetChannels: WaveformChannel.values.toSet(),
+          targetChannels: _targetChannels,
           authorityDefaultWaveformKeysByChannel: defaults,
           catalogState: OfficialCatalogStateWrite(
             source: resolved.source.name,
@@ -205,7 +214,7 @@ class ControllerConfigurationResetCoordinator {
     required ResolvedOfficialCatalogAuthority resolvedAuthority,
   }) {
     final defaults = <WaveformChannel, List<String>>{};
-    for (final channel in WaveformChannel.values) {
+    for (final channel in _targetChannels) {
       final keys =
           resolvedAuthority.defaultWaveformKeysByChannel[channel] ??
           const <String>[];

@@ -143,20 +143,25 @@ class BackgroundDeviceControlNotifier
       unawaited(_syncFloatingUi());
     });
 
-    ref.listen<DeviceTargetAvailability>(
-      controllerSelectedDeviceTargetProvider,
+    ref.listen<ControllerSelectedDeviceContext>(
+      controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
       (previous, next) {
-        final previousTarget =
-            previous is DeviceTargetAvailable ? previous : null;
-        final selected = next is DeviceTargetAvailable ? next : null;
+        final previousTarget = switch (previous?.target) {
+          DeviceTargetAvailable(:final target) => target,
+          _ => null,
+        };
+        final selected = switch (next.target) {
+          DeviceTargetAvailable(:final target) => target,
+          _ => null,
+        };
         if ((state.isSwitchOn || state.awaitingOverlayGrant) &&
             selected != null &&
-            (selected.product != OmaoProductId.omaoOne ||
+            (next.product != OmaoProductId.omaoOne ||
                 previousTarget != null &&
-                    (previousTarget.target.logicalDeviceId !=
-                            selected.target.logicalDeviceId ||
-                        previousTarget.target.connectionSessionId !=
-                            selected.target.connectionSessionId))) {
+                    (previousTarget.logicalDeviceId !=
+                            selected.logicalDeviceId ||
+                        previousTarget.connectionSessionId !=
+                            selected.connectionSessionId))) {
           unawaited(disableSwitch());
           return;
         }
@@ -173,8 +178,10 @@ class BackgroundDeviceControlNotifier
   Future<bool> tryEnableSwitch() async {
     final lease = _sessionLease;
     if (lease == null || !_isCurrentLease(lease)) return false;
-    final selected = ref.read(controllerSelectedDeviceTargetProvider);
-    if (selected is! DeviceTargetAvailable ||
+    final selected = ref.read(
+      controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
+    );
+    if (!selected.isOutputAvailable ||
         selected.product != OmaoProductId.omaoOne) {
       return false;
     }
@@ -277,18 +284,20 @@ class BackgroundDeviceControlNotifier
 
   Future<bool> _activate(SessionLease lease) async {
     if (!_isCurrentLease(lease)) return false;
-    final target = ref.read(controllerSelectedDeviceTargetProvider);
-    if (target is! DeviceTargetAvailable ||
-        target.product != OmaoProductId.omaoOne) {
+    final target = ref.read(
+      controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
+    );
+    if (!target.isOutputAvailable || target.product != OmaoProductId.omaoOne) {
       return false;
     }
     bool targetStillAvailable() {
-      final selected = ref.read(controllerSelectedDeviceTargetProvider);
+      final selected = ref.read(
+        controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
+      );
       return _isCurrentLease(lease) &&
-          selected is DeviceTargetAvailable &&
-          selected.target.logicalDeviceId == target.target.logicalDeviceId &&
-          selected.target.connectionSessionId ==
-              target.target.connectionSessionId &&
+          selected.isOutputAvailable &&
+          selected.logicalDeviceId == target.logicalDeviceId &&
+          selected.connectionSessionId == target.connectionSessionId &&
           selected.product == OmaoProductId.omaoOne;
     }
 
@@ -338,8 +347,9 @@ class BackgroundDeviceControlNotifier
     if (activeLease == null || !_isCurrentLease(activeLease)) return;
     final controller = ref.read(oneControllerStateNotifierProvider);
     final connected =
-        ref.read(controllerSelectedDeviceTargetProvider)
-            is DeviceTargetAvailable;
+        ref
+            .read(controllerProductDeviceContextProvider(OmaoProductId.omaoOne))
+            .isOutputAvailable;
     final swing = BackgroundStrengthLevelX.fromIntensity(
       controller.swingIntensity,
     );
@@ -380,7 +390,9 @@ class BackgroundDeviceControlNotifier
         if (channel == null || intensity == null) {
           return;
         }
-        final selected = ref.read(controllerSelectedDeviceContextProvider);
+        final selected = ref.read(
+          controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
+        );
         final logicalDeviceId = selected.logicalDeviceId;
         final connectionSessionId = selected.connectionSessionId;
         if (logicalDeviceId == null || connectionSessionId == null) return;

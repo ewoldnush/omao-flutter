@@ -169,6 +169,8 @@
 | `resonance.player.active-one-motors.render-in-sync-controls` | 同步共鸣根据 ONE descriptor 渲染 `OMAO-ONE 摇摆`、`OMAO-ONE 震动` 及各自稳定强度语义；不改变现有共鸣模式切换。 | Widget + fake signal/controller state | ✅ | `test/features/resonance/presentation/preset_cross_surface_consistency_test.dart` | 无 |
 | `resonance.motor-controls.keeps-mio-selection-and-intensity-independent-from-one` | Resonance 读取 Controller 所有的 MIO 候选、选择和强度；拒绝 ONE preset id，强度会钳制；在共鸣模式改投 target 级同步强度，且标识 MIO 输出已实现。 | Provider | ✅ | `test/features/resonance/application/resonance_motor_providers_test.dart` | 无 |
 | `resonance.motor-controls.resets-mio-state-when-account-session-terminates` | 账号会话终止时，经 Resonance 兼容入口读取的 Controller MIO 本地预设和强度立即恢复默认值，不能泄漏到后续账号会话。 | Provider + SessionLifecycle | ✅ | 同上 | 无 |
+| `resonance.motor-controls.mio-catalog-loading-blocks-controls` | MIO 生产目录仍在读取时，Resonance 控件保持 loading，不能把它解释为空候选或显示临时默认预设。 | Provider | ✅ | 同上 | 无 |
+| `resonance.motor-controls.mio-catalog-error-propagates` | MIO 生产目录读取失败时，Resonance 必须向调用方透传错误，不能降级为可操作的空控件。 | Provider | ✅ | 同上 | 无 |
 | `resonance.player.active-mio-motor.uses-independent-preset-controls` | 当前只有 MIO descriptor 时，同步共鸣和使用预设渲染一个 `OMAO-MIO 吮吸` 区块；共鸣强度写入共享 target 级同步状态、预设强度仍独立，二者均不改写 ONE 双通道。 | Widget + fake signal/controller state + recording BLE transport | ✅ | `test/features/resonance/presentation/preset_cross_surface_consistency_test.dart` | 无 |
 | `resonance.player.active-product-motors.preset-picker-renders-every-motor` | ONE+MIO 同时活跃时，选择弹窗按稳定产品电机顺序展示 ONE 摇摆、ONE 震动、MIO 吮吸三组候选；提交 MIO 选择不覆盖 ONE 已选波形。 | Widget + fake signal/controller state | ✅ | 同上 | 无 |
 | `resonance.player.preset-picker.rejects-new-unselected-active-motor` | 弹窗打开后运行时新增 ONE 电机时，旧草稿缺少新活跃电机的选择，点击完成必须保持弹窗并拒绝提交。 | Widget + fake signal/controller state | ✅ | 同上 | 无 |

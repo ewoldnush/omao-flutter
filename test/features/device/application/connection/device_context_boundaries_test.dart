@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
+import 'package:omao_app/core/bluetooth/ble_output_stop_registry.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configuration.dart';
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/devices/models/configuration_scope.dart';
@@ -10,6 +13,9 @@ import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/device/application/connection/device_context_provider.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
+import 'package:omao_app/features/device/application/control/device_control_manager.dart';
+import 'package:omao_app/features/device/application/control/device_control_actions.dart';
+import 'package:omao_app/features/device/application/control/device_logical_output_adapter.dart';
 import 'package:omao_app/features/device/application/control/device_target_provider.dart';
 import 'package:omao_app/features/device/application/facts/device_profile_fact_catalog.dart';
 import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
@@ -17,6 +23,7 @@ import 'package:omao_app/features/device/data/device_binding_repository_impl.dar
 import 'package:omao_app/features/device/domain/models/device_binding.dart';
 import 'package:omao_app/features/device/domain/models/device_context.dart';
 import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
+import 'package:omao_app/features/controller/domain/models/waveform.dart';
 
 import '../../../../support/test_database.dart';
 import '../../../../support/test_resources.dart';
@@ -149,6 +156,68 @@ void main() {
       ),
     );
   });
+
+  test(
+    'device.target.uses-current-domain-snapshot-during-stream-attach',
+    () async {
+      final manager = DeviceControlManager(
+        adapterFactory: _ReadyAdapterFactory(),
+      );
+      addTearDown(manager.dispose);
+      await manager.handleTargetLifecycle(
+        const BleOutputTargetReady(
+          BleDeviceOutputTarget(logicalDeviceId: 'mio', connectionSessionId: 1),
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          deviceControlManagerProvider.overrideWithValue(manager),
+          deviceRuntimeStoreProvider.overrideWith(
+            () => _RuntimeStore({
+              'mio': _connection(
+                'mio',
+                OmaoProductId.omaoMio,
+                OmaoMioBleProfileConfiguration.profileId,
+              ),
+            }),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // The StreamProvider is loading on this first read. The current manager
+      // snapshot must still make this ready MIO session targetable so the first
+      // strength interaction is not dropped.
+      expect(
+        container.read(deviceTargetProvider('mio')),
+        isA<DeviceTargetAvailable>(),
+      );
+
+      // The fallback is only for attachment. A later lifecycle update still
+      // has to flow through StreamProvider and revoke the exact target.
+      final subscription = container.listen<DeviceTargetAvailability>(
+        deviceTargetProvider('mio'),
+        (_, _) {},
+      );
+      addTearDown(subscription.close);
+      await manager.handleTargetLifecycle(
+        const BleOutputTargetInvalidated(
+          BleDeviceOutputTarget(logicalDeviceId: 'mio', connectionSessionId: 1),
+          BleOutputTargetInvalidationReason.disconnected,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        container.read(deviceTargetProvider('mio')),
+        isA<DeviceTargetUnavailable>().having(
+          (value) => value.reason,
+          'reason',
+          DeviceTargetUnavailableReason.outputUnavailable,
+        ),
+      );
+    },
+  );
 
   test(
     'device.context.legacy-entry-without-facts-does-not-grant-context',
@@ -391,3 +460,31 @@ _RuntimeFixture _connection(
   profileId: profileId,
   product: product,
 );
+
+class _ReadyAdapterFactory implements DeviceLogicalOutputAdapterFactory {
+  @override
+  DeviceLogicalOutputAdapter? create(BleDeviceOutputTarget target) =>
+      const _ReadyAdapter();
+}
+
+class _ReadyAdapter implements DeviceLogicalOutputAdapter {
+  const _ReadyAdapter();
+
+  @override
+  Set<WaveformChannel> get supportedChannels => {WaveformChannel.vibration};
+
+  @override
+  Future<DeviceOutputAdapterSubmissionResult> submit({
+    required DeviceOutputDispatch dispatch,
+    required DeviceOutputOwner owner,
+  }) async => const DeviceOutputAdapterSubmitted();
+
+  @override
+  Future<DeviceOutputAdapterSubmissionResult> submitIdle() async =>
+      const DeviceOutputAdapterSubmitted();
+
+  @override
+  void stop(DeviceOutputStopRequest request) {
+    request.reportCompletion(BleOutputStopExecutionResult.stopped);
+  }
+}

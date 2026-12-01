@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/services/waveform_player_service.dart';
+import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/device/application/control/device_control_actions.dart';
 import 'package:omao_app/features/device/application/control/device_control_target.dart';
 import 'package:omao_app/features/device/application/control/device_output_contract.dart';
@@ -51,6 +54,87 @@ void main() {
     expect(actions.acquisitions, isEmpty);
     expect(player.target, isNull);
   });
+
+  test('controller.output-grant.deduplicates-inflight-same-target', () async {
+    const target = DeviceSignalControlTarget(
+      logicalDeviceId: 'mio',
+      connectionSessionId: 8,
+    );
+    final actions = _DelayedActions();
+    final player = WaveformPlayerService();
+    final control = ControllerPresetOutputControl(
+      actions: actions,
+      targetAvailability:
+          () => const DeviceTargetAvailable(
+            target: target,
+            product: OmaoProductId.omaoMio,
+          ),
+      player: player,
+    );
+    addTearDown(player.dispose);
+
+    final first = control.setEnabled(true);
+    final second = control.setEnabled(true);
+
+    expect(actions.acquisitions, [(target, DeviceOutputOwner.preset)]);
+
+    actions.completeGrant(target, DeviceOutputOwner.preset);
+    expect(await first, isTrue);
+    expect(await second, isTrue);
+    expect(actions.acquisitions, [(target, DeviceOutputOwner.preset)]);
+    expect(player.target, target);
+  });
+
+  test(
+    'controller.output-grant.mio-player-emits-vibration-with-zero-swing-placeholder',
+    () async {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'mio',
+        connectionSessionId: 8,
+      );
+      final actions = _RecordingActions();
+      late final _ManualPeriodicTimer timer;
+      final player = WaveformPlayerService(
+        periodicTimerFactory: (_, callback) {
+          return timer = _ManualPeriodicTimer(callback);
+        },
+      );
+      final control = ControllerPresetOutputControl(
+        actions: actions,
+        targetAvailability:
+            () => const DeviceTargetAvailable(
+              target: target,
+              product: OmaoProductId.omaoMio,
+            ),
+        player: player,
+      );
+      addTearDown(player.dispose);
+      await control.setEnabled(true);
+
+      control.update(
+        vibrationWaveform: const Waveform(
+          id: 1,
+          name: 'MIO vibration',
+          channel: WaveformChannel.vibration,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 100)],
+        ),
+        swingIntensity: 0,
+        vibrationIntensity: 66,
+      );
+      timer.fire();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(actions.output.submissions, hasLength(1));
+      expect(
+        actions.output.submissions.single.levelOf(WaveformChannel.swing),
+        0,
+      );
+      expect(
+        actions.output.submissions.single.levelOf(WaveformChannel.vibration),
+        80,
+      );
+    },
+  );
 }
 
 class _RecordingActions implements DeviceControlActions {
@@ -81,11 +165,72 @@ class _RecordingActions implements DeviceControlActions {
 }
 
 class _RecordingOutput implements DeviceSignalOutput {
+  final submissions = <DeviceSignalFrame>[];
+
   @override
-  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async =>
-      const DeviceOutputSubmissionResult.accepted();
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async {
+    submissions.add(frame);
+    return const DeviceOutputSubmissionResult.accepted();
+  }
 
   @override
   Future<DeviceOutputSubmissionResult> submitIdle() async =>
       const DeviceOutputSubmissionResult.accepted();
+}
+
+class _DelayedActions implements DeviceControlActions {
+  final acquisitions = <(DeviceSignalControlTarget, DeviceOutputOwner)>[];
+  final _result = Completer<DeviceOutputGrantResult>();
+  final output = _RecordingOutput();
+
+  @override
+  Future<DeviceOutputGrantResult> acquireOutput({
+    required DeviceSignalControlTarget target,
+    required DeviceOutputOwner owner,
+  }) {
+    acquisitions.add((target, owner));
+    return _result.future;
+  }
+
+  void completeGrant(
+    DeviceSignalControlTarget target,
+    DeviceOutputOwner owner,
+  ) {
+    _result.complete(
+      DeviceOutputGranted(
+        DeviceOutputGrant.internal(
+          id: DeviceOutputGrantId(),
+          target: target,
+          owner: owner,
+          output: output,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<void> releaseOutput(DeviceOutputGrant grant) async {}
+}
+
+class _ManualPeriodicTimer implements Timer {
+  _ManualPeriodicTimer(this._callback);
+
+  final void Function(Timer) _callback;
+  var _isActive = true;
+  var _tick = 0;
+
+  @override
+  bool get isActive => _isActive;
+
+  @override
+  int get tick => _tick;
+
+  void fire() {
+    if (!_isActive) return;
+    _tick++;
+    _callback(this);
+  }
+
+  @override
+  void cancel() => _isActive = false;
 }

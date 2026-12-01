@@ -530,6 +530,7 @@
 | `controller.catalog.mio-source.rejects-invalid-content` | vibration 波形内容非法时拒绝发布部分目录。 | 同上 | ✅ | 同上 |
 | `controller.catalog.mio-source.rejects-invalid-identity` | revision 或源 hash 非法时拒绝构建目录。 | 同上 | ✅ | 同上 |
 | `controller.catalog.identity.isolates-scopes` | 作用域目录身份分别保存，MIO 更新不影响 ONE，目录应用失败时事务回滚。 | Store + 内存 Drift | ✅ | `test/features/controller/data/scoped_official_catalog_identity_store_test.dart` |
+| `controller.configuration-scope.channels.matches-product-contract` | ConfigurationScope 必须唯一给出产品对应的控制器频道集合：ONE 为 swing/vibration，MIO 仅 vibration。 | Domain | ✅ | `test/features/controller/domain/models/configuration_scope_capabilities_test.dart` |
 | `controller.catalog.identity.invalid-input.prevents-application` | 无效 hash、revision 或来源在执行目录写入前拒绝，数据库不产生身份。 | Store + 内存 Drift | ✅ | 同上 |
 | `controller.catalog.identity.expired-lease-rejects-write` | 用户库写入租约失效时，目录应用不执行，身份不落库。 | Store + 写入协调器 | ✅ | 同上 |
 | `controller.catalog.identity.failed-write.rolls-back-application` | 身份写入发生 SQLite 错误时，目录应用与身份更新整体回滚。 | Store + 内存 Drift + SQLite trigger | ✅ | 同上 |
@@ -540,7 +541,9 @@
 
 | 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `controller.output.target-switch.keeps-previous-target-intensities` | 当前控制目标由 ONE 切至 MIO 时，仍连接的 ONE 保留 target-local 强度与波形，以便和新 target 并发输出；物理断开仍由连接回归用例清理。 | Provider/Service + fake Device target | ✅ | `test/features/controller/application/controller_state_test.dart` |
+| `controller.state.product-targets.project-independent-runtimes` | ONE 与 MIO 同时连接时，两个 Controller 产品页各自解析对应 runtime target；不存在可变的“当前控制设备”，任一产品页不得覆盖另一页目标。 | Provider + runtime catalog fake | ✅ | `test/features/controller/application/controller_state_test.dart` |
+| `controller.state.product-targets.rejects-ambiguous-product-runtime` | 若违背产品策略而出现同型号的两个 ready runtime，Controller 不得任意挑选其一作为输出 target，必须投影为不可用。 | Provider + runtime catalog fake | ✅ | 同上 |
+| `controller.state.product-targets.tolerates-unavailable-context-during-disconnect` | 断连/重建时 DeviceContext 返回 unavailable，产品 target 投影必须安全回退到 runtime 产品事实；不得将 unavailable context 强制转换为 available 而导致 Widget 重建异常。 | Provider / pure projection | ✅ | 同上 |
 | `controller.output.one-channel-zero-keeps-preset-mode-for-other-channel` | OMAO-ONE 双电机任一强度归零后，只要另一路仍非零，Controller 必须继续向 Device 请求 `preset`，不得请求全局 `off`。 | Provider + typed Device control fake | ✅ | 同上 |
 | `controller.waveform-player.rebinds-to-exact-session-port` | 全局波形播放器重绑到新 Device session 输出端口后，旧 session 最多收到切换时的一次空闲帧，后续波形输出只能写入新 session。 | Service + recording BLE transport | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
 | `controller.mio-state.select.preserves-one-state` | MIO 选择预设和强度后切换至 ONE，MIO 在同一连接 session 保留强度和预设以继续输出；选择 ONE 波形不得覆盖 MIO 选择。 | Provider + runtime connection fake | ✅ | 同上 |
@@ -551,7 +554,7 @@
 | `controller.mio-state.candidates-refresh.clears-empty-selection` | MIO 候选刷新为空时，当前选择清空且强度归零。 | Provider | ✅ | 同上 |
 | `controller.mio-state.strength.clamps-value` | MIO 强度必须限制在 0–100，超出上下界的输入不得泄漏到 UI 状态。 | Provider | ✅ | 同上 |
 | `controller.mio-state.page.rejects-negative-position` | MIO 卡片页面位置只接受非负索引，非法负值不得覆盖当前页面状态。 | Provider | ✅ | 同上 |
-| `controller.mio-state.target-unavailable.resets-local-state` | MIO selected target 断开、降级或失去 output availability 时，target/session、预设与强度必须清除至安全默认值。 | Provider + runtime connection fake | ✅ | 同上 |
+| `controller.mio-state.target-unavailable.resets-local-state` | MIO 对应设备断开、降级或失去 output availability 时，target/session、预设与强度必须清除至安全默认值。 | Provider + runtime connection fake | ✅ | 同上 |
 | `controller.mio-state.session-termination.resets-local-state` | 账号会话终止时，MIO 的本地选择与强度立即恢复安全默认值，不能泄漏到后续账号。 | Provider + SessionLifecycle | ✅ | 同上 |
 | `controller.one-state.clear-for-target-session.rejects-stale-session` | ONE 显式清理接口拒绝旧 target/session，并只清理当前 session 的输出强度。 | Provider + fake BLE | ✅ | 同上 |
 
@@ -559,21 +562,26 @@
 
 | 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `controller.mio-candidates.defaults.expose-safe-presets` | 独立 MIO 候选 Provider 暴露安全默认 preset，并拒绝识别 ONE 波形 ID。 | Provider | ✅ | `test/features/controller/application/mio_controller_preset_providers_test.dart` |
-| `controller.mio-candidates.replace.accepts-new-revision` | MIO 候选 Provider 接受更新 revision，并原子替换候选快照。 | Provider | ✅ | 同上 |
-| `controller.mio-candidates.replace.rejects-stale-revision` | 陈旧 revision 不得覆盖当前 MIO 候选快照。 | Provider | ✅ | 同上 |
-| `controller.mio-candidates.replace.rejects-without-current-target-session` | 显式携带但不再对应当前 MIO target/session 的候选快照必须拒绝，旧快照保持不变。 | Provider + runtime connection fake | ✅ | 同上 |
-| `controller.mio-candidates.replace.rejects-invalid-atomically` | 空 ID、空名称或重复 ID 的候选集合整体拒绝，旧快照保持不变。 | Provider | ✅ | 同上 |
-| `controller.mio-candidates.replace.rejects-blank-id` | 空白 preset ID 的候选集合必须拒绝，当前快照保持不变。 | Provider | ✅ | 同上 |
-| `controller.mio-candidates.replace.rejects-blank-name` | 空白 preset 名称的候选集合必须拒绝，当前快照保持不变。 | Provider | ✅ | 同上 |
-| `controller.mio-candidates.replace.accepts-empty-snapshot` | MIO 能力暂时没有候选时允许提交空快照，不伪造 ONE 候选。 | Provider | ✅ | 同上 |
-| `controller.mio-candidates.reset.restores-safe-presets` | MIO 候选 Provider 可用更高 revision 恢复安全默认候选。 | Provider | ✅ | 同上 |
-| `controller.mio-candidates.reset.rejects-stale-revision` | 安全默认恢复使用陈旧 revision 时不得覆盖当前空快照。 | Provider | ✅ | 同上 |
+| `controller.mio-candidates.committed-slots-project-official-presets` | MIO 候选只从已提交的 MIO scope 波形和常用槽位投影，不再注入本地默认预设。 | Provider | ✅ | `test/features/controller/application/mio_controller_preset_providers_test.dart` |
+| `controller.mio-candidates.ignores-slots-without-committed-waveforms` | 槽位引用不存在的已提交波形时必须跳过，不能构造悬空候选。 | Provider | ✅ | 同上 |
+| `controller.mio-candidates.scope-read-failure-never-publishes-seed` | MIO scope 读取失败必须向上游暴露错误，绝不降级发布迁移期 seed。 | Provider | ✅ | 同上 |
+| `controller.mio-candidates.committed-refresh-reprojects-presets` | 已提交的 MIO 波形或槽位刷新后，候选必须重新投影新快照，不能缓存旧 seed 或旧候选。 | Provider | ✅ | 同上 |
+| `controller.mio-candidates.slot-read-failure-never-publishes-seed` | MIO 常用槽位读取失败必须向上游暴露错误，绝不降级发布迁移期 seed。 | Provider | ✅ | 同上 |
+| `controller.mio-state.committed-refresh-clears-stale-selection` | 生产目录刷新移除当前 MIO 选择时，状态回退至新的已提交候选且强度归零。 | Provider | ✅ | 同上 |
 
 ##### MIO Controller 输出意图边界
 
 | 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
+
+##### MIO Controller 页面目录状态
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.mio-page.catalog-loading-hides-preset-card` | MIO 生产目录读取中不得展示迁移期默认卡片或把 loading 误作空候选。 | Widget | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
+| `controller.mio-page.catalog-error-shows-retryable-message` | MIO 生产目录读取失败时页面展示错误与重新加载入口，不展示可操作预设卡片。 | Widget | ✅ | 同上 |
+| `controller.mio-page.offline-keeps-committed-presets-and-disables-strength` | MIO 生产目录读取成功且本产品离线时，仍展示已提交官方候选并保留预设选择/配置入口；仅强度下发禁用，不出现迁移期默认预设。 | Widget | ✅ | 同上 |
+| `controller.debug-entry.exposes-one-and-mio-pages` | debug 入口只覆盖产品历史读取，固定暴露 ONE 与 MIO 两个控制器页面资格；不模拟 BLE runtime 或输出能力。 | Provider override | ✅ | `test/main_debug_test.dart` |
 
 ##### ONE 产品适配卡片
 
@@ -588,9 +596,12 @@
 | 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `controller.mio-card.selects-mio-preset` | MIO 卡片点击候选时只回调 MIO preset ID。 | Widget | ✅ | `test/features/controller/presentation/mio_motor_preset_card_test.dart` |
+| `controller.mio-card.paginates-twelve-slots-and-selects-later-page` | MIO 的 12 个已提交 vibration 槽位必须按三页、每页四格展示；第三页选择必须映射回对应的 slot preset。 | Widget | ✅ | 同上 |
 | `controller.mio-card.forwards-strength` | MIO 卡片将强度滑动值转发给 MIO 回调。 | Widget | ✅ | 同上 |
 | `controller.mio-card.exposes-suction-settings` | MIO 卡片使用“吮吸”文案，并向单通道常用波形配置暴露设置入口。 | Widget | ✅ | 同上 |
-| `controller.mio-card.disabled-does-not-select` | 卡片禁用时不得触发 MIO preset 选择回调。 | Widget | ✅ | 同上 |
+| `controller.mio-card.preset-selection-disabled-does-not-select` | 仅预设选择禁用时不得触发 MIO preset 选择回调。 | Widget | ✅ | 同上 |
+| `controller.mio-card.strength-disabled-keeps-preset-and-settings` | 强度下发禁用不影响 MIO 已提交预设的选择或进入 scope 配置；不可下发时不渲染强度滑杆。 | Widget | ✅ | 同上 |
+| `controller.mio-card.strength-disabled-notifies-interaction` | MIO 强度因未连接而禁用时，保留“请先连接设备”语义提示并将点击反馈交给页面提示；不得静默吞掉操作。 | Widget | ✅ | 同上 |
 | `controller.mio-card.unavailable.shows-message` | 卡片 unavailable 时显示原因，不展示可选择候选。 | Widget | ✅ | 同上 |
 
 ##### 3.3.1.7 波形内容校验 `WaveformContentValidator`
@@ -847,7 +858,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.configuration-repair.custom-audit-deletes-invalid-custom-and-plans-slots-after-its-impact` | custom 审计删除不可播放波形后，Coordinator 必须将其槽位影响与其他候选合并，再生成该频道唯一最终槽位计划并安全删除波形。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-repair.full-reset-replaces-all-controller-configuration-with-authority-defaults` | 已授权全量重置删除旧 official/custom 波形、关键帧、槽位、同步状态和旧 catalog state，再按同一份 Authority 写入官方波形、默认槽位与新的目录身份；Summary 标明全频道使用默认布局。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-repair.full-reset-rolls-back-every-deletion-when-authority-write-fails` | 全量重置已开始删除旧配置后，Authority 波形写入失败时，旧波形与槽位必须完整回滚，不得留下半套默认配置。 | Application service + 内存 Drift + SQLite failure trigger | ✅ | 同上 |
-| `controller.configuration-repair.full-reset-request-requires-complete-authorized-authority-input` | 全量重置缺少全频道目标、有效 Authority、显式重置槽位策略、catalog state 或授权时，必须在事务前拒绝。 | Application service | ✅ | 同上 |
+| `controller.configuration-repair.full-reset-request-allows-complete-authorized-scope-input` | 全量重置允许 ConfigurationScope 所有频道组成的目标集合；缺少有效 Authority、显式重置槽位策略、catalog state 或授权时，必须在事务前拒绝。 | Application service | ✅ | 同上 |
 | `controller.configuration-repair.full-reset-recovers-undecodable-historical-waveform-rows` | 即使旧波形行含无法映射的历史 `channel`/`kind`，全量重置也不依赖领域解码审计：直接清空控制器表后写入健康 Authority 默认配置。 | Application service + 内存 Drift + 历史脏数据 | ✅ | 同上 |
 | `controller.configuration-repair.full-reset-preserves-unrelated-data` | 全量重置只影响控制器配置表；使用记录、设备绑定等非控制器数据不得被删除或改写。 | Application service + 内存 Drift | ✅ | 同上 |
 
@@ -858,6 +869,8 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `controller.catalog-initialization.repairs-empty-database-and-publishes-after-commit` | 已验证 Authority 初始化空用户库后写入官方目录和双频道 Authority 默认布局，并返回发布的读取刷新 revision。 | Application service + 内存 Drift | ✅ | `test/features/controller/application/services/controller_catalog_initialization_coordinator_test.dart` |
+| `controller.catalog-initialization.mio-scope.initializes-vibration-authority` | MIO scope 的 Authority 只有 vibration 时，校验、目录写入和默认槽位补齐均成功；不得要求 swing 或返回 `invalidAuthority`。 | Application service + 内存 Drift | ✅ | 同上 |
+| `controller.catalog-initialization.mio-scope.coexists-with-one-authority` | 同一用户库已初始化 ONE 后，MIO 可写入同 key 的 vibration Authority；两个 scope 的波形行和默认槽位不得冲突或互相覆盖。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-initialization.invalid-authority-does-not-open-repair-transaction` | Authority 快照校验失败时不进入 Repair Coordinator，用户库保持为空。 | Application service + 内存 Drift | ✅ | 同上 |
 | `controller.catalog-initialization.invalid-lease-does-not-read-or-write` | Provider 捕获的 SessionLease 已失效时直接返回 `staleSession`，不读写控制器用户库。 | Application service + 内存 Drift + SessionLifecycle | ✅ | 同上 |
 | `controller.catalog-initialization.publication-failure-does-not-roll-back-committed-repair` | 读取刷新发布在 DB 提交后失败时返回独立失败，已提交目录与槽位不得被宣称或尝试回滚。 | Application service + 内存 Drift | ✅ | 同上 |
@@ -888,6 +901,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `controller.configuration-reset.rebuilds-all-controller-configuration-from-resolved-authority` | 合格 remote Authority 下，重置必须清空旧 custom、槽位与同步状态，写入 Authority 波形、默认槽位和准确 catalog state；发布仅在提交后发生。 | Application service + 内存 Drift + SessionLifecycle | ✅ | `test/features/controller/application/services/controller_configuration_reset_coordinator_test.dart` |
+| `controller.configuration-reset.mio-scope.rebuilds-vibration-authority` | MIO scope 的显式重置仅校验、写入并恢复 vibration Authority 与默认槽位；不得要求或写入 swing。 | Application service + 内存 Drift + SessionLifecycle | ✅ | 同上 |
 | `controller.configuration-reset.authority-unavailable-keeps-existing-configuration` | Resolver 无可用 Authority 时返回 `authorityUnavailable`；不删除既有配置、不发布读取刷新。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-reset.invalid-authority-metadata-keeps-existing-configuration` | 已选 Authority 的 revision 非正或 hash 空白时，在 Repair 事务前返回 `invalidAuthority` 及实际元数据问题。 | Application service + fake Authority resolver + 内存 Drift | ✅ | 同上 |
 | `controller.configuration-reset.invalid-authority-content-keeps-existing-configuration` | Authority 波形快照内容不合法时不进入重建事务，旧配置原样保留。 | Application service + fake Authority ports + 内存 Drift | ✅ | 同上 |
@@ -1097,6 +1111,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.screen.appends-connect-device-page` | 统一产品容器只有一个产品时，必须渲染产品页与固定新增设备末页共两页，并同步两个页码指示点。 | Widget | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
 | `controller.screen.orders-and-pages-products` | 统一产品容器按稳定的 ONE→MIO 顺序去重后渲染产品页，并将新增设备页固定追加在末尾；左滑依次进入 MIO 与新增设备页并同步页码指示器。 | 同上 | ✅ | 同上 |
 | `controller.screen.page-change-forwards-visible-product` | 首次展示及横向切换到产品页时，必须将可见产品通知给入口组合层，以同步该产品的当前 Device 控制 target；切到 MIO 页面不得继续把强度手势路由给 ONE。 | Widget | ✅ | 同上 |
+| `controller.connection.product-intent.rejects-mismatched-profile` | 产品页发起扫描后，仅该产品页立刻投影为连接中，其他产品页保持未连接；随后若确认 Profile 与意图不匹配，必须清除过渡态并拒绝连接。 | Controller flow + Device runtime | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `controller.screen.back.invokes-provided-intent` | 调用方提供返回意图时，固定 AppBar 的返回操作必须只转发该意图。 | 同上 | ✅ | 同上 |
 | `controller.screen.product-update-resets-invalid-active-page` | 已在 MIO 页时产品集合缩减为仅 ONE，容器必须回到 ONE 页且保留产品页与新增设备页的两个指示点，不能保留失效 MIO 页。 | 同上 | ✅ | 同上 |
 | `controller.screen.product-update.preserves-current-product` | 当前停留在仍存在的产品页时，产品集合增加新型号后必须继续展示该产品，不能按旧索引或新增型号改变焦点。 | 同上 | ✅ | 同上 |
@@ -1130,6 +1145,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.editor.mio-scope.rejects-unsupported-swing` | MIO 路由即使携带正确 scope，若请求未声明的 swing 频道仍必须在入口处拒绝。 | Widget + Provider override | ✅ | 同上 |
 | `controller.mio-editor.shows-single-suction-channel-without-tabs` | MIO 常用配置复用波形模型但仅读取 vibration；页面显示“吮吸”且不创建双通道切换标签。 | Widget + scoped Provider override | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.editor.mio-routes.allow-vibration-scope` | Router 在 MIO device context 的 scope 与 vibration 能力匹配时，常用配置和新建波形路由均进入对应编辑页面。 | Router + Widget | ✅ | `test/core/router/app_router_test.dart` |
+| `controller.editor.mio-offline-route-preserves-mio-scope` | MIO 控制页在没有当前 Device runtime 的离线场景进入常用配置时，路由仍携带 `omaoMio` scope 并跳过仅依赖设备 ID 的运行时校验；不得回退为 ONE 双通道配置。 | Router + Widget | ✅ | 同上 |
 | `controller.remote-config-fetcher.fetches-scoped-channels-and-accepts-legacy-one-response` | 所有拉取请求均携带 `scope`；历史响应缺失 `scope` 时固定解释为 `omao_one`，保证 ONE 的存量数据可继续读取。 | Application + fake API | ✅ | `test/features/controller/application/remote_waveform_config_fetcher_test.dart` |
 | `controller.remote-config-fetcher.rejects-cross-scope-response` | 请求 MIO scope 时，服务端回传 ONE 或未知 scope 必须作为非法 payload 拒绝，不能进入 MIO 同步流程。 | Application + fake API | ✅ | 同上 |
 | `controller.config.mio-sync.requests-scoped-vibration-only` | MIO 启动同步只请求 vibration，并以 `scope=omao_mio` 拉取。 | Application + fake API | ✅ | `test/features/controller/application/waveform_config_sync_coordinator_test.dart` |
@@ -1137,6 +1153,8 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.config.mio-sync.uploads-scoped-payload` | MIO 上传 body 必须带 `scope=omao_mio`，且只写 vibration endpoint。 | Application + fake API | ✅ | 同上 |
 | `controller.product-page.mio-controls-update-mio-state` | 当前 MIO 目标下，产品页卡片选择 preset 和调整强度后，分别更新独立的 MIO 状态，不触碰 ONE 状态。 | 同上 | ✅ | 同上 |
 | `controller.output-grant.preset-acquires-exact-target` | Controller 开启预设输出时只能经 `DeviceControlActions` 为当前 exact target 取得 `preset` grant，并将 player 绑定到该授权输出；关闭时归还同一 grant。 | Service + typed Device control fake | ✅ | `test/features/controller/application/controller_preset_output_control_test.dart` |
+| `controller.output-grant.deduplicates-inflight-same-target` | 同一产品/target 的并发强度操作只允许发起一次 `preset` grant 请求；两个调用共同等待同一结果，不能将同 owner 的新 grant 误当抢占目标并安全停止。 | Service + delayed Device actions fake | ✅ | 同上 |
+| `controller.output-grant.mio-player-emits-vibration-with-zero-swing-placeholder` | MIO 播放器周期帧必须包含 `swing: 0` 占位和按强度计算的 vibration 值；该帧与 Device 的单马达零值占位放行合同共同覆盖，确保不会再被误判为 unsupportedChannel。 | Service + fake clock/output | ✅ | 同上 |
 | `controller.output-grant.unavailable-target-does-not-acquire` | 当前 target 不可用时，Controller 不申请 grant、不绑定 player，也不回退到其他 ready 设备。 | 同上 | ✅ | 同上 |
 | `controller.mode-entry.notifier-keeps-intent-without-control-domain` | 控制域尚未 attach 时，Controller Notifier 的强度意图仍保持在本地状态，但不抛出异常、不取得其他 target 的授权，也不产生输出。 | Provider + unavailable Device control domain | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.notifier.capability-rejects-unsupported-channel` | SelectedDeviceContext 已提供能力事实时，ONE Notifier 拒绝未声明的通道选择、强度和双通道提交；不产生播放意图。 | Provider + SelectedDeviceContext | ✅ | `test/features/controller/application/controller_state_test.dart` |
@@ -1145,7 +1163,10 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.connection.product-view.never-falls-back-to-feature-connection-facts` | RuntimeCatalog 没有该产品设备时，即使 Feature state 遗留连接态、设备名、电量或选择 ID，产品视图也必须投影默认未连接状态，不能把旧字段重新当作连接事实。 | Application model / pure unit | ✅ | 同上 |
 | `controller.connection.product-view.blocks-conflicting-product-devices` | 同产品存在多个连接时，产品视图报告冲突，不暴露已连接状态或设备 ID。 | Application model / pure unit | ✅ | 同上 |
 | `controller.connection.product-view.exposes-only-own-operation` | 扫描/连接意图属于 MIO 时，只有 MIO 产品视图可见连接中与扫描状态；ONE 视图保持未连接。 | 同上 | ✅ | 同上 |
+| `controller.connection.product-view.projects-device-disconnecting` | MIO runtime 发布断开中时，只有 MIO 产品页投影设备名与断开中状态；ONE 页面仍保持未连接，且 MIO 不再视为已连接。 | 同上 | ✅ | 同上 |
 | `controller.connection.product-view.keeps-products-independent` | ONE 与 MIO 同时连接时，两个产品页必须各自投影自己的设备名和连接态；将 MIO 选为当前控制目标不得使 ONE 断开或被隐藏。 | Application model / pure unit | ✅ | 同上 |
+| `controller.connection.status-card.omits-global-device-selector` | 控制器状态卡不得重新呈现全局“当前操作设备”选择器；页面仅展示自身产品对应设备的状态与连接操作。 | Widget | ✅ | `test/features/controller/presentation/controller_device_status_card_test.dart` |
+| `controller.connection.status-card.transitions.disable-toggle` | 状态卡在连接中和断开中均展示独立状态语义、禁用连接切换按钮并拒绝点击，避免用户重复发起连接生命周期操作。 | Widget | ✅ | `test/features/controller/presentation/controller_device_status_card_test.dart` |
 | `controller.connection.current-device-picker.selects-page-target-without-registry-action` | 当前设备选择器消费 Device 连接快照；切换当前操作目标只更新逻辑设备选择，不连接、断开或替换其他 BLE 连接。 | Widget + Device snapshot | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
 | `controller.connection-contracts.keep-ble-out-of-feature-read-models` | Controller 连接流不重新暴露 `managedConnections`，使用日志不重新依赖 `BleConnectionManager` 或 `BleManagedConnection`。 | Static dependency contract | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
 | `controller.architecture.device-boundary.rejects-ble-compatibility-dependencies` | Controller、Resonance、Story 的 application/presentation 不得直接引用 BLE manager/registry、lease、arbitrator、Profile/GATT 或协议编码器；必须消费 Device 的上下文、控制与输出契约。 | Static dependency contract | ✅ | 同上 |

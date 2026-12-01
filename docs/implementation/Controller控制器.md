@@ -1225,7 +1225,7 @@ CustomWaveformEditor.refreshCollection(latestWaveforms)
 
 播放页的电机展示资格则是另一条纯运行时数据流：`activeResonanceMotorsProvider` 由 Device 层 `connectedOmaoProductConnectionsProvider` 投影而来，只在 Registry 有 `ready && isOutputAvailable` 的已确认产品连接时返回 descriptor。`ResonanceMotorId` 是产品电机身份（`oneSwing`、`oneVibration`、`mioSuction`），不能用 `WaveformChannel` 代替；前者可跨产品扩展，后者当前仅表达 ONE 的双频道波形库。
 
-`activeResonanceMotorControlsProvider` 再将运行时 descriptor 适配为面板和选择弹窗共用的 `ResonanceMotorControlState`。ONE 两项继续读取 `ControllerPresetCandidates` 和 `ControllerStateNotifier`，并沿用既有输出入口；MIO 使用独立的 `MioSuctionPresetState`（本地候选、已选预设、强度，会话失效时重置）。因此 MIO 已可显示 `OMAO-MIO 吮吸`、切换本地预设和调节本地强度，但这些操作绝不调用 ONE 的强度接口、不修改 `ControllerStateNotifier`，也不写 BLE。MIO 的实际输出仍必须等待独立 Profile 编码和多目标输出链路。
+`activeResonanceMotorControlsProvider` 再将运行时 descriptor 适配为面板和选择弹窗共用的 `ResonanceMotorControlState`。ONE 读取 `ControllerPresetCandidates`；MIO 读取 `mioControllerPresetCandidatesProvider`，两者都只投影相应 scope 已提交的官方目录与常用槽位。MIO 的 target-local 选择和强度由 `MioControllerStateNotifier` 维护，并在会话失效时重置；它不调用 ONE 的 `ControllerStateNotifier` 或 `SignalModeNotifier` 强度接口。选中或调节 MIO 时，Notifier 经 `controllerPresetOutputControlProvider` 写入当前 Device target，由生产 Profile 与多目标输出链路执行，绝不使用迁移期本地 seed 或旁路 BLE。
 
 #### 1.9.1 统一候选读取
 
@@ -1259,9 +1259,10 @@ ControllerStateNotifier.applyPresetSelection(pair)
           WaveformPlayerService → BLE
 ```
 
-向 `FavoriteSlotPresetResolver` 输入完整的 `Waveform` 与 `FavoriteSlot` 集合，按频道分别按 `page`、`index` 排序并生成 `ControllerPresetCandidates`：
+向 `FavoriteSlotPresetResolver` 输入完整的 `Waveform` 与 `FavoriteSlot` 集合，按频道分别按 `page`、`index` 排序并生成 `ControllerPresetCandidates`；MIO 的 `mioControllerPresetCandidatesProvider` 同样从 `ConfigurationScope.omaoMio` 的已提交 `waveformsForScopeProvider` 和 `favoriteSlotsForScopeProvider` 投影 `ResolvedFavoriteSlotPreset`，但不与 ONE 混合频道候选：
 
 - `controllerPresetCandidatesProvider` 先等待 `controllerCatalogInitializationProvider` 成功，再读取 `waveformsProvider` 与 `favoriteSlotsProvider`。因此首次从共鸣页打开预设时会复用同一次控制器初始化。
+- `mioControllerPresetCandidatesProvider` 等待 MIO scope 的读取完成；读取中或失败时维持 `AsyncLoading`/`AsyncError`，页面显示加载或重试，不生成临时默认预设。
 - Provider 只派生当前已提交的本地数据；初始化/读取 loading、error 与“初始化成功但某频道候选为空”是不同状态，UI 不得把 loading/error 伪装为空候选。
 
 
@@ -1303,12 +1304,12 @@ WaveformConfigSyncCoordinator
 
 | Resonance 调用点 | 组件接口 | 输入 | 返回 / 可观察结果 | 用途与限制 |
 |---|---|---|---|---|
-| 打开“使用预设”弹窗、展示产品化候选 | `ref.watch/read(activeResonanceMotorControlsProvider)` | 无参数；依赖当前 runtime 连接；ONE 额外依赖当前会话和用户库 | `AsyncValue<List<ResonanceMotorControlState>>`。ONE 的候选来自 `ControllerPresetCandidates`；MIO 候选、已选项和强度来自独立 `MioSuctionPresetState` | 弹窗只读取当前活跃电机；不得因此拉远端或写库。 |
+| 打开“使用预设”弹窗、展示产品化候选 | `ref.watch/read(activeResonanceMotorControlsProvider)` | 无参数；依赖当前 runtime 连接和对应 scope 的已提交用户库 | `AsyncValue<List<ResonanceMotorControlState>>`。ONE 候选来自 `ControllerPresetCandidates`；MIO 候选来自 `mioControllerPresetCandidatesProvider`，已选项和强度来自 `MioControllerStateNotifier` | 弹窗只读取当前活跃电机；不得因此拉远端或写库。 |
 | 显示当前已选预设与强度 | `ref.watch(controllerStateNotifierProvider)` | 无参数 | `ControllerUiState`：`selectedSwingWaveform`、`selectedVibrationWaveform`、`swingIntensity`、`vibrationIntensity` 等 | 只读页面状态；不得根据它推断数据库槽位或播放保护。 |
 | 在弹窗点击“完成”后提交预设对 | `ref.read(controllerStateNotifierProvider.notifier).applyPresetSelection(swing: …, vibration: …)` | 两个来自当前 `ControllerPresetCandidates` 的临时 `Waveform` | `ControllerPresetSelectionApplyResult`：`applied`、`candidatesUnavailable` 或 `invalidSelection` | 唯一跨模块选择提交入口。Notifier 用当前候选同时复核两频道，只有 `applied` 才原子更新 `ControllerUiState` 和播放器；不写常用槽、不创建同步状态。 |
 | 用户调整预设摇摆强度 | `ref.read(signalModeNotifierProvider.notifier).setPresetSwingIntensity(value)` | `int value`，UI 档位映射为 0–100 | `bool`：`true` 表示已接受并委托 `ControllerStateNotifier` 更新；`false` 表示会话未激活或故事模式占用 | 唯一生产强度入口；正强度会切换/保持 `SignalMode.preset`。 |
 | 用户调整预设震动强度 | `…setPresetVibrationIntensity(value)` | `int value`，UI 档位映射为 0–100 | `bool`，语义同上 | 不直接调用 `ControllerStateNotifier.setVibrationIntensity`，以保证模式仲裁。 |
-| 用户调整 MIO 吮吸预设/强度 | `ref.read(mioSuctionPresetNotifierProvider.notifier)` | 已校验的 MIO preset id，或 0–100 强度 | `bool`（选择）或本地状态更新（强度） | 仅更新 MIO UI 状态；不得调用 ONE 的 `SignalModeNotifier` 强度方法、`ControllerStateNotifier` 或 BLE。 |
+| 用户调整 MIO 吮吸预设/强度 | `ref.read(mioControllerStateNotifierProvider.notifier)` | 已校验的 MIO preset id，或 0–100 强度，以及当前 target/session | `bool`（选择）或本地状态更新（强度） | 只接受当前 MIO target/session；不得调用 ONE 的 `SignalModeNotifier` 强度方法或 `ControllerStateNotifier`。更新后通过 `controllerPresetOutputControlProvider` 进入 Device 生产输出链路。 |
 | 进入预设模式但尚未调整强度 | `ref.read(signalModeNotifierProvider.notifier).setMode(SignalMode.preset)` | `SignalMode.preset` | `Future<void>`；无有效会话、故事模式占用或同一模式时安全返回 | 只处理输出模式仲裁；不选择波形、不修改槽位。 |
 
 `ControllerPresetCandidates` 的输入来自两个控制器读取 Provider，而不是 Resonance 自己的 DTO：
@@ -2761,6 +2762,7 @@ RemoteWaveformConfigNormalizer
 - RemoteWaveformConfigNormalizer：将 Fetcher DTO 关联到调用方提供的官方身份索引；不自行读库、不请求网络、不比较本地/远端 hash，也不写同步状态。
 
 <br>
+<br>
 
 
 ### 4.2 业务规则层
@@ -3444,6 +3446,41 @@ AsyncValue<ControllerPresetCandidates>
        └─ Resonance PlayerBottomDevicePanel（候选展示）
 ```
 
+<br>
+<br>
+
+#### 4.2.13 配置作用域能力契约 `ConfigurationScope`
+
+`ConfigurationScope` 是控制器组件共同消费的能力契约：它既隔离用户库中的配置数据，也唯一决定目录和配置流程允许处理哪些频道。`OmaoProductId` / `ControllerProduct` 只负责识别已连接的产品并选择 scope，不能成为 Loader、Validator、Repair Coordinator、同步或页面 Provider 重复判断能力的条件。当前固定映射如下：
+
+| `ConfigurationScope` | 对应产品 | `supportedWaveformChannels` | 目录与默认槽位的有效频道 |
+|---|---|---|---|
+| `omaoOne` | OMAO-ONE | `{swing, vibration}` | `swing`、`vibration` |
+| `omaoMio` | OMAO-MIO | `{vibration}` | 仅 `vibration` |
+
+Scope 必须提供（或可由 scope 唯一推导出）`supportedWaveformChannels`。所有涉及“目录应包含哪些频道”的组件都使用这一集合，不允许依赖通用的“双频道”默认值。
+
+```text
+已识别产品
+    │  product → ConfigurationScope
+    ▼
+ConfigurationScope
+    │  scope → supportedWaveformChannels
+    ├──► Bundled / Remote catalog 选择与频道过滤
+    ├──► Authority snapshot 校验 requiredChannels
+    ├──► 目录对账、默认槽位与重置 targetChannels
+    ├──► scope-bound waveforms / favorite slots 读取
+    └──► 远程配置请求、解码与同步频道
+```
+
+特别地，MIO 的 bundled Loader 会只输出 `vibration` 目录；随后 Authority snapshot 校验也必须以 `{vibration}` 作为 `requiredChannels`。若校验器沿用默认的 `{swing, vibration}`，会把一个合法的 MIO 单频道目录误判为缺少 `swing`，并以 `invalidAuthority` 阻断初始化；页面只能看到泛化的“官方目录暂不可用”。这是能力边界未贯穿初始化链路的错误，而不是资源未打包、网络不可用或目录内容缺失。
+
+scope 也是持久化标识的一部分：`waveforms` 的官方 `waveform_key` 只在 `(configuration_scope, waveform_key)` 内唯一，允许 ONE 与 MIO 复用稳定的官方 key。v15 尚未上线，因此预发布 v15 数据库若仍保留旧的全局 `waveform_key` 唯一约束，必须在打开时原地修复为复合唯一约束，并保持 `user_version = 15`；不得为此额外发布 v16。
+
+当前 scope 与产品能力是一对一的静态映射，因此无需新增独立 profile 组件。未来只有在同一 scope 内会随固件、授权、地区或运行时协商而改变频道/槽位/协议能力时，才在 scope 之上引入解析后的 capability profile；届时仍由 scope 选择 profile，业务链路继续只消费统一的能力契约。
+
+<br>
+<br>
 
 ### 4.3 数据适配与审计层
 
@@ -3923,8 +3960,8 @@ ControllerEntryScreen
             │   └─ SingleChildScrollView
             │       ├─ MIO 状态卡
             │       └─ ControllerMotorWaveformCard(mio-vibration)
-            │           └─ 当前为 unavailable，不接入 ONE 的波形、
-            │               强度、编辑或 BLE 控制逻辑
+            │           └─ 使用 MIO scope 的已提交 vibration 目录；
+            │               预设选择/配置本地可用，强度下发独立受 Device target 门禁
             │
             ├─ ControllerConnectDevicePage（固定最后一页）
             │   └─ 复用连接说明、扫描、设备选择与购买入口内容；
@@ -4233,7 +4270,7 @@ MotorWaveformCardViewModel
 - 卡片可继续在内部持有仅用于视觉翻页的 `PageController`，但不得把该页码、选中态或强度写回业务层；所有动作仍经回调由产品内容页解释。
 - `cardId` 必须由产品页显式传入，不能由标题或 `WaveformChannel` 推导。语义 Key 随 `cardId` 生成，例如 `controller.waveform.mio-vibration.item.<page>.<index>`，避免 MIO 与 ONE 震动发生无障碍和测试定位冲突。
 - ONE 产品内容把既有 `ControllerPresetCandidates`、`ControllerUiState`、`ControllerStateNotifier` 和编辑路由适配成两份卡片模型；现有波形选择、强度、设置入口和 BLE 行为保持原样。
-- MIO 产品内容仅提供 MIO 自己的卡片模型。协议、波形库和交互规则尚未接入时，模型必须为 `disabled` 或 `unavailable`，且动作回调为空；不得临时把 MIO 映射为 `WaveformChannel.vibration` 或调用 ONE 的编辑、强度、播放器、BLE 输出链路。
+- MIO 产品内容仅提供 MIO 自己的卡片模型，并从 MIO scope 读取已提交的 vibration 候选和常用槽位。它与 ONE 一样按三页、每页四格的 `FavoriteSlot.page/index` 规则展示最多 12 个预设；选中和点击必须回映射到同一 slot，不能将后页位置按首行索引处理。目录成功后预设可见、可本地选择且可进入 MIO scope 配置；只有强度下发需要对应 MIO runtime target 已连接且可输出。不得临时把 MIO 映射为 ONE 的 `WaveformChannel.vibration`，也不得调用 ONE 的编辑、强度、播放器或 BLE 输出链路。
 - 硬编码 `swing|vibration` 的语义标识、按频道推断标题/动作、以及“必有双频道候选与强度”的输入假设已移除。ONE 页面已经显式传入 `one-swing` / `one-vibration`；最终仅由 `ControllerMotorWaveformCard` 维护卡片布局，避免两套 UI 分叉。
 
 <br>
@@ -4264,7 +4301,7 @@ ONE 滚动容器使用稳定的 PageStorageKey('controller.product.one.scroll')�
 - 纵向滚动通知、渐变遮罩或吸顶等视觉效果只能消费当前产品页自己的滚动位置；不得回写 `ControllerUiState`、产品历史或 BLE 状态。
 - 内容超出视口时由该容器负责滚动；内容不足一屏时仍保留相同的顶部顺序和内边距。产品页不得嵌套第二个可滚动主视图，避免与横向 `PageView` 的手势竞争。
 
-ONE 与 MIO 都由同一个 `ControllerProductPage(product: ...)` 类创建，但每个实例在内部按产品选择不同的 `PageStorageKey`、状态卡和卡片列表。MIO 只创建单张固定为 `unavailable` 的 `mio-vibration` 卡，因此不具备 ONE 的候选波形、频道、强度、编辑路由或 BLE 回调。设计资源尚未交付时，允许其使用通用卡片的既有震动图标维持布局，但不得将该图标登记为 MIO 专属资源。
+ONE 与 MIO 都由同一个 `ControllerProductPage(product: ...)` 类创建，但每个实例在内部按产品选择不同的 `PageStorageKey`、状态卡和卡片列表。MIO 创建单张 `mio-vibration` 卡，候选和编辑均严格使用 `ConfigurationScope.omaoMio`；离线时仍展示已提交目录并允许本地选择/配置，只有强度因不存在可下发的 MIO Device target 而不可操作（当前通用卡不渲染滑杆）。MIO 不复用 ONE 的状态、候选、编辑路由或 BLE 输出回调。设计资源尚未交付时，允许其使用通用卡片的既有震动图标维持布局，但不得将该图标登记为 MIO 专属资源。
 
 Widget 测试以 `controller.screen.internal-app-bar-keeps-background-fullscreen` 验证统一完整页面的背景与 AppBar，以 `controller.screen.renders-single-product-page` 和 `controller.screen.orders-and-pages-products` 验证分页结构及顺序；产品页的波形、强度、编辑、断连和滚动行为由 `controller_product_page_test.dart` 的既有回归覆盖。测试不得通过 Widget 层级或像素位置推断产品业务。
 

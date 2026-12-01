@@ -20,7 +20,6 @@ import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../device/application/connection/device_runtime_catalog.dart';
 import '../../../device/application/control/device_target_provider.dart';
-import '../../../controller/application/providers/controller_providers.dart';
 import '../../application/control/resonance_device_target.dart';
 import '../../application/providers/player_providers.dart';
 import '../../application/providers/signal_providers.dart';
@@ -80,11 +79,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final logicalDeviceId = widget.logicalDeviceId;
     if (logicalDeviceId != null && logicalDeviceId.isNotEmpty) {
       ref.read(resonanceSelectedLogicalDeviceIdProvider.notifier).state =
-          logicalDeviceId;
-      // Resonance's preset controls are rendered from Controller-owned
-      // configuration. The route's explicit target is therefore projected to
-      // that Feature selection as well; no provider infers a fallback target.
-      ref.read(controllerSelectedLogicalDeviceIdProvider.notifier).state =
           logicalDeviceId;
     }
     _discRotationController = AnimationController(

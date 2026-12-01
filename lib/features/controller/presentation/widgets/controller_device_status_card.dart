@@ -14,7 +14,6 @@ class ControllerDeviceStatusCard extends ConsumerStatefulWidget {
     required this.batteryLevel,
     required this.connectionStatus,
     required this.onConnectionTap,
-    required this.onEditTap,
     super.key,
   });
 
@@ -22,7 +21,6 @@ class ControllerDeviceStatusCard extends ConsumerStatefulWidget {
   final int batteryLevel;
   final DeviceConnectionStatus connectionStatus;
   final VoidCallback onConnectionTap;
-  final VoidCallback onEditTap;
 
   @override
   ConsumerState<ControllerDeviceStatusCard> createState() =>
@@ -127,28 +125,6 @@ class _ControllerDeviceStatusCardState
                             color: Colors.white,
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Semantics(
-                        button: true,
-                        label: '选择当前操作设备',
-                        identifier: 'controller.connection.device-selector',
-                        onTap: widget.onEditTap,
-                        child: ExcludeSemantics(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: widget.onEditTap,
-                            child: Padding(
-                              padding: const EdgeInsets.all(2),
-                              child: Image.asset(
-                                ControllerAssets.edit,
-                                width: 16,
-                                height: 16,
-                                fit: BoxFit.contain,
-                              ),
-                            ),
                           ),
                         ),
                       ),

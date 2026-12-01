@@ -1,206 +1,227 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/features/controller/application/models/mio_controller_preset.dart';
+import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/providers/mio_controller_preset_providers.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
-import 'package:omao_app/features/controller/domain/models/controller_preset_candidates.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 
 void main() {
-  test('controller.mio-candidates.defaults.expose-safe-presets', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-
-    final snapshot = container.read(mioControllerPresetCandidatesProvider);
-
-    expect(snapshot.revision, 0);
-    expect(snapshot.presets, hasLength(2));
-    expect(snapshot.contains('official.vibration.1'), isFalse);
-  });
-
-  test('controller.mio-candidates.replace.accepts-new-revision', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final notifier = container.read(
-      mioControllerPresetCandidatesProvider.notifier,
-    );
-
-    final replaced = notifier.replaceCandidates(
-      revision: 1,
-      presets: [_preset('official.vibration.pulse', '脉冲吮吸')],
-    );
-
-    expect(replaced, isTrue);
-    final snapshot = container.read(mioControllerPresetCandidatesProvider);
-    expect(snapshot.presets.map(MioControllerPresetCandidates.idFor), [
-      'official.vibration.pulse',
-    ]);
-    expect(snapshot.presets.single.waveform.name, '脉冲吮吸');
-  });
-
-  test('controller.mio-candidates.replace.rejects-stale-revision', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final notifier = container.read(
-      mioControllerPresetCandidatesProvider.notifier,
-    );
-    notifier.replaceCandidates(
-      revision: 3,
-      presets: [_preset('official.vibration.pulse', '脉冲吮吸')],
-    );
-
-    final replaced = notifier.replaceCandidates(
-      revision: 2,
-      presets: [_preset('official.vibration.old', '旧候选')],
-    );
-
-    expect(replaced, isFalse);
-    expect(
-      MioControllerPresetCandidates.idFor(
-        container.read(mioControllerPresetCandidatesProvider).presets.single,
-      ),
-      'official.vibration.pulse',
-    );
-  });
-
   test(
-    'controller.mio-candidates.replace.rejects-without-current-target-session',
-    () {
-      final container = ProviderContainer();
+    'controller.mio-candidates.committed-slots-project-official-presets',
+    () async {
+      final waveform = _waveform('official.vibration.pulse', '脉冲吮吸');
+      final container = ProviderContainer(
+        overrides: [
+          waveformsForScopeProvider(
+            ConfigurationScope.omaoMio,
+          ).overrideWith((ref) async => [waveform]),
+          favoriteSlotsForScopeProvider(
+            ConfigurationScope.omaoMio,
+          ).overrideWith(
+            (ref) async => [
+              FavoriteSlot(
+                channel: WaveformChannel.vibration,
+                page: 0,
+                index: 0,
+                waveformId: waveform.id,
+              ),
+            ],
+          ),
+        ],
+      );
       addTearDown(container.dispose);
-      final notifier = container.read(
-        mioControllerPresetCandidatesProvider.notifier,
+
+      final candidates = await container.read(
+        mioControllerPresetCandidatesProvider.future,
       );
 
+      expect(candidates.presets, hasLength(1));
       expect(
-        notifier.replaceCandidates(
-          revision: 1,
-          presets: [_preset('official.vibration.late', '迟到候选')],
-          logicalDeviceId: 'mio',
-          connectionSessionId: 9,
-        ),
-        isFalse,
+        MioControllerPresetCandidates.idFor(candidates.presets.single),
+        'official.vibration.pulse',
       );
-      expect(container.read(mioControllerPresetCandidatesProvider).revision, 0);
+      expect(candidates.presets.single.waveform.name, '脉冲吮吸');
     },
   );
 
-  test('controller.mio-candidates.replace.rejects-invalid-atomically', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final notifier = container.read(
-      mioControllerPresetCandidatesProvider.notifier,
-    );
+  test(
+    'controller.mio-candidates.ignores-slots-without-committed-waveforms',
+    () async {
+      final container = ProviderContainer(
+        overrides: [
+          waveformsForScopeProvider(
+            ConfigurationScope.omaoMio,
+          ).overrideWith((ref) async => const <Waveform>[]),
+          favoriteSlotsForScopeProvider(
+            ConfigurationScope.omaoMio,
+          ).overrideWith(
+            (ref) async => const <FavoriteSlot>[
+              FavoriteSlot(
+                channel: WaveformChannel.vibration,
+                page: 0,
+                index: 0,
+                waveformId: 99,
+              ),
+            ],
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
 
-    final replaced = notifier.replaceCandidates(
-      revision: 1,
-      presets: [
-        _preset('official.vibration.duplicate', '重复候选'),
-        _preset('official.vibration.duplicate', '重复候选 2'),
-      ],
-    );
+      final candidates = await container.read(
+        mioControllerPresetCandidatesProvider.future,
+      );
 
-    expect(replaced, isFalse);
-    expect(container.read(mioControllerPresetCandidatesProvider).revision, 0);
-    expect(
-      container.read(mioControllerPresetCandidatesProvider).presets.length,
-      2,
-    );
-  });
+      expect(candidates.presets, isEmpty);
+    },
+  );
 
-  test('controller.mio-candidates.replace.rejects-blank-id', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final notifier = container.read(
-      mioControllerPresetCandidatesProvider.notifier,
-    );
+  test(
+    'controller.mio-candidates.scope-read-failure-never-publishes-seed',
+    () async {
+      final container = ProviderContainer(
+        overrides: [
+          waveformsForScopeProvider(ConfigurationScope.omaoMio).overrideWith(
+            (ref) =>
+                Future<List<Waveform>>.error(StateError('catalog blocked')),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
 
-    expect(
-      notifier.replaceCandidates(revision: 1, presets: [_preset(' ', '无效')]),
-      isFalse,
-    );
-    expect(container.read(mioControllerPresetCandidatesProvider).revision, 0);
-  });
+      await expectLater(
+        container.read(mioControllerPresetCandidatesProvider.future),
+        throwsA(isA<StateError>()),
+      );
+      expect(
+        container.read(mioControllerPresetCandidatesProvider).valueOrNull,
+        isNull,
+      );
+    },
+  );
 
-  test('controller.mio-candidates.replace.rejects-blank-name', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final notifier = container.read(
-      mioControllerPresetCandidatesProvider.notifier,
-    );
+  test(
+    'controller.mio-candidates.committed-refresh-reprojects-presets',
+    () async {
+      final first = _waveform('official.vibration.first', '第一条官方吮吸');
+      final second = _waveform('official.vibration.second', '第二条官方吮吸');
+      final waveforms = StateProvider<List<Waveform>>((ref) => [first]);
+      final slots = StateProvider<List<FavoriteSlot>>(
+        (ref) => [_slotFor(first)],
+      );
+      final container = ProviderContainer(
+        overrides: [
+          waveformsForScopeProvider(
+            ConfigurationScope.omaoMio,
+          ).overrideWith((ref) async => ref.watch(waveforms)),
+          favoriteSlotsForScopeProvider(
+            ConfigurationScope.omaoMio,
+          ).overrideWith((ref) async => ref.watch(slots)),
+        ],
+      );
+      addTearDown(container.dispose);
 
-    expect(
-      notifier.replaceCandidates(
-        revision: 1,
-        presets: [_preset('official.invalid', '')],
-      ),
-      isFalse,
-    );
-    expect(container.read(mioControllerPresetCandidatesProvider).revision, 0);
-  });
+      expect(
+        (await container.read(
+          mioControllerPresetCandidatesProvider.future,
+        )).presets.map(MioControllerPresetCandidates.idFor),
+        ['official.vibration.first'],
+      );
 
-  test('controller.mio-candidates.replace.accepts-empty-snapshot', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final notifier = container.read(
-      mioControllerPresetCandidatesProvider.notifier,
-    );
+      container.read(waveforms.notifier).state = [second];
+      container.read(slots.notifier).state = [_slotFor(second)];
 
-    expect(notifier.replaceCandidates(revision: 1, presets: const []), isTrue);
-    final snapshot = container.read(mioControllerPresetCandidatesProvider);
-    expect(snapshot.revision, 1);
-    expect(snapshot.presets, isEmpty);
-  });
+      expect(
+        (await container.read(
+          mioControllerPresetCandidatesProvider.future,
+        )).presets.map(MioControllerPresetCandidates.idFor),
+        ['official.vibration.second'],
+      );
+    },
+  );
 
-  test('controller.mio-candidates.reset.restores-safe-presets', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final notifier = container.read(
-      mioControllerPresetCandidatesProvider.notifier,
-    );
-    notifier.replaceCandidates(
-      revision: 1,
-      presets: [_preset('official.vibration.pulse', '脉冲吮吸')],
-    );
+  test(
+    'controller.mio-candidates.slot-read-failure-never-publishes-seed',
+    () async {
+      final container = ProviderContainer(
+        overrides: [
+          waveformsForScopeProvider(
+            ConfigurationScope.omaoMio,
+          ).overrideWith((ref) async => const <Waveform>[]),
+          favoriteSlotsForScopeProvider(
+            ConfigurationScope.omaoMio,
+          ).overrideWith(
+            (ref) =>
+                Future<List<FavoriteSlot>>.error(StateError('slots blocked')),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
 
-    expect(notifier.resetToSafeDefaults(revision: 2), isTrue);
-    final snapshot = container.read(mioControllerPresetCandidatesProvider);
-    expect(snapshot.revision, 2);
-    expect(snapshot.presets, hasLength(2));
-  });
+      await expectLater(
+        container.read(mioControllerPresetCandidatesProvider.future),
+        throwsA(isA<StateError>()),
+      );
+      expect(
+        container.read(mioControllerPresetCandidatesProvider).valueOrNull,
+        isNull,
+      );
+    },
+  );
 
-  test('controller.mio-candidates.reset.rejects-stale-revision', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final notifier = container.read(
-      mioControllerPresetCandidatesProvider.notifier,
-    );
-    notifier.replaceCandidates(revision: 2, presets: const []);
+  test(
+    'controller.mio-state.committed-refresh-clears-stale-selection',
+    () async {
+      final first = _waveform('official.vibration.first', '第一条官方吮吸');
+      final second = _waveform('official.vibration.second', '第二条官方吮吸');
+      final slots = StateProvider<List<FavoriteSlot>>(
+        (ref) => [_slotFor(first), _slotFor(second, index: 1)],
+      );
+      final container = ProviderContainer(
+        overrides: [
+          waveformsForScopeProvider(
+            ConfigurationScope.omaoMio,
+          ).overrideWith((ref) async => [first, second]),
+          favoriteSlotsForScopeProvider(
+            ConfigurationScope.omaoMio,
+          ).overrideWith((ref) async => ref.watch(slots)),
+        ],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(
+        mioControllerStateNotifierProvider.notifier,
+      );
 
-    expect(notifier.resetToSafeDefaults(revision: 2), isFalse);
-    expect(
-      container.read(mioControllerPresetCandidatesProvider).presets,
-      isEmpty,
-    );
-  });
+      await container.read(mioControllerPresetCandidatesProvider.future);
+      await Future<void>.delayed(Duration.zero);
+      expect(notifier.selectPreset('official.vibration.second'), isTrue);
+      notifier.setStrength(66);
+
+      container.read(slots.notifier).state = [_slotFor(first)];
+      await container.read(mioControllerPresetCandidatesProvider.future);
+      await Future<void>.delayed(Duration.zero);
+
+      final state = container.read(mioControllerStateNotifierProvider);
+      expect(state.selectedPresetId, 'official.vibration.first');
+      expect(state.intensity, 0);
+    },
+  );
 }
 
-ResolvedFavoriteSlotPreset _preset(String key, String name) {
-  final waveform = Waveform(
-    id: key.hashCode,
-    waveformKey: key,
-    officialKey: key,
-    name: name,
-    channel: WaveformChannel.vibration,
-  );
-  return ResolvedFavoriteSlotPreset(
-    slot: FavoriteSlot(
-      channel: WaveformChannel.vibration,
-      page: 0,
-      index: 0,
-      waveformId: waveform.id,
-    ),
-    waveform: waveform,
-  );
-}
+Waveform _waveform(String key, String name) => Waveform(
+  id: key.hashCode,
+  waveformKey: key,
+  officialKey: key,
+  name: name,
+  channel: WaveformChannel.vibration,
+);
+
+FavoriteSlot _slotFor(Waveform waveform, {int index = 0}) => FavoriteSlot(
+  channel: WaveformChannel.vibration,
+  page: 0,
+  index: index,
+  waveformId: waveform.id,
+);

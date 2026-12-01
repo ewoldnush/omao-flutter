@@ -1473,9 +1473,9 @@ void main() {
   );
 
   test(
-    'controller.configuration-repair.full-reset-request-requires-complete-authorized-authority-input',
+    'controller.configuration-repair.full-reset-request-allows-complete-authorized-scope-input',
     () {
-      final catalogState = const OfficialCatalogStateWrite(
+      const catalogState = OfficialCatalogStateWrite(
         source: 'bundled',
         catalogRevision: 1,
         catalogHash: 'hash',
@@ -1488,11 +1488,12 @@ void main() {
               ControllerConfigurationSlotPolicy
                   .explicitResetToAuthorityDefaults,
           targetChannels: {WaveformChannel.swing},
+          catalogState: catalogState,
           resetMode:
               ControllerConfigurationResetMode.rebuildAllToAuthorityDefaults,
           resetAuthorized: true,
         ),
-        throwsArgumentError,
+        returnsNormally,
       );
       expect(
         () => ControllerConfigurationRepairRequest(

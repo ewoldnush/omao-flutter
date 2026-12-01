@@ -107,6 +107,7 @@ final deviceTargetProvider = Provider.family<DeviceTargetAvailability, String>((
   logicalDeviceId,
 ) {
   final catalog = ref.watch(deviceConnectionRuntimeCatalogProvider);
+  final controlManager = ref.watch(deviceControlManagerProvider);
   final device = catalog.deviceOf(logicalDeviceId);
   final exactSessionKey =
       device == null
@@ -116,8 +117,14 @@ final deviceTargetProvider = Provider.family<DeviceTargetAvailability, String>((
       exactSessionKey == null
           ? null
           : ref.watch(_deviceOutputDomainProvider(exactSessionKey)).value ??
-              const DeviceOutputDomainUnavailable(
-                DeviceOutputDomainUnavailableReason.slotMissing,
+              // StreamProvider starts in loading while it attaches to a
+              // freshly connected target. Do not turn that short observer
+              // gap into a rejected Controller strength action: the manager
+              // already owns the authoritative current-domain snapshot.
+              // The stream still rebuilds this provider for later changes.
+              controlManager.outputDomainOf(
+                logicalDeviceId: device!.logicalDeviceId,
+                connectionSessionId: device.connectionSessionId,
               );
   return resolveDeviceTargetAvailability(
     device,

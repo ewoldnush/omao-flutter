@@ -143,7 +143,6 @@ void main() {
     'controller.connection.product-view.never-falls-back-to-feature-connection-facts',
     () {
       const staleFeatureState = ControllerConnectionFlowState(
-        selectedLogicalDeviceId: 'stale-one',
         deviceName: 'stale ONE',
         batteryLevel: 99,
         connectionStatus: DeviceConnectionStatus.connected,
@@ -179,19 +178,38 @@ void main() {
     expect(mio.isConnecting, isTrue);
   });
 
+  test('controller.connection.product-view.projects-device-disconnecting', () {
+    const global = ControllerConnectionFlowState();
+    final catalog = _RuntimeCatalog([
+      _runtime(
+        'mio-a',
+        'MIO-A',
+        OmaoProductId.omaoMio,
+        connectionState: DeviceConnectionState.disconnecting,
+        isOutputAvailable: false,
+      ),
+    ]);
+
+    final one = global.productView(OmaoProductId.omaoOne, catalog);
+    final mio = global.productView(OmaoProductId.omaoMio, catalog);
+
+    expect(one.connectionStatus, DeviceConnectionStatus.disconnected);
+    expect(mio.deviceName, 'MIO-A');
+    expect(mio.isConnected, isFalse);
+    expect(mio.connectionStatus, DeviceConnectionStatus.disconnecting);
+  });
+
   test('controller.connection.product-view.keeps-products-independent', () {
     final oneConnection = _runtime('one-a', 'ONE-A', OmaoProductId.omaoOne);
     final mioConnection = _runtime('mio-a', 'MIO-A', OmaoProductId.omaoMio);
-    const global = ControllerConnectionFlowState(
-      selectedLogicalDeviceId: 'mio-a',
-    );
+    const global = ControllerConnectionFlowState();
     final catalog = _RuntimeCatalog([oneConnection, mioConnection]);
     final one = global.productView(OmaoProductId.omaoOne, catalog);
     final mio = global.productView(OmaoProductId.omaoMio, catalog);
 
     expect(one.isConnected, isTrue);
     expect(one.deviceName, 'ONE-A');
-    expect(one.isSelectedControlTarget, isFalse);
+    expect(one.isSelectedControlTarget, isTrue);
     expect(mio.isConnected, isTrue);
     expect(mio.deviceName, 'MIO-A');
     expect(mio.isSelectedControlTarget, isTrue);
@@ -248,12 +266,14 @@ class _RuntimeCatalog implements DeviceConnectionRuntimeCatalog {
 DeviceRuntimeSnapshot _runtime(
   String logicalDeviceId,
   String displayName,
-  OmaoProductId product,
-) => DeviceRuntimeSnapshot(
+  OmaoProductId product, {
+  DeviceConnectionState connectionState = DeviceConnectionState.ready,
+  bool isOutputAvailable = true,
+}) => DeviceRuntimeSnapshot(
   logicalDeviceId: logicalDeviceId,
   connectionSessionId: 1,
-  connectionState: DeviceConnectionState.ready,
+  connectionState: connectionState,
   displayName: displayName,
-  isOutputAvailable: true,
+  isOutputAvailable: isOutputAvailable,
   product: product,
 );

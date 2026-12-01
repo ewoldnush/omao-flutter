@@ -14,10 +14,9 @@ import '../../../../core/session/session_lifecycle.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../../../core/database/daos/controller_dao.dart';
 import '../../data/controller_repository_impl.dart' as controller_data;
-import '../../data/bundled_official_catalog_source.dart';
-import '../../data/bundled_official_catalog_loader.dart';
 import '../../data/device_official_catalog_sources.dart';
 import '../../domain/models/favorite_slot.dart' as domain;
+import '../../domain/models/configuration_scope_capabilities.dart';
 import '../../domain/models/waveform.dart';
 import '../../domain/repositories/controller_repository.dart';
 import '../services/waveform_player_service.dart';
@@ -45,12 +44,13 @@ import '../../../device/domain/models/device_context.dart';
 import '../../../device/domain/models/device_capability.dart';
 import '../../../device/application/control/device_target_provider.dart';
 import '../../../device/application/control/device_control_actions.dart';
+import '../../../device/application/control/device_control_target.dart';
 part 'controller_providers.g.dart';
 
 /// Replace a product source here when its independent catalog is available.
 final deviceOfficialCatalogSourcesProvider =
     Provider<DeviceOfficialCatalogSources>(
-      (ref) => const DeviceOfficialCatalogSources(),
+      (ref) => DeviceOfficialCatalogSources(),
     );
 
 /// Repository view for MIO's independent configuration scope. It uses the
@@ -61,12 +61,7 @@ final mioControllerRepositoryProvider = Provider<ControllerRepository>((ref) {
     storage.db.controllerDao,
     storage.db.userDao,
     writeCoordinator: storage.writeCoordinator,
-    bundledCatalogSource: const DefaultBundledOfficialCatalogSource(
-      loader: BundledOfficialCatalogLoader(
-        catalogAssetPath: BundledOfficialCatalogLoader.mioAssetPath,
-        requiredChannels: {WaveformChannel.vibration},
-      ),
-    ),
+    bundledCatalogSource: ref.watch(deviceOfficialCatalogSourcesProvider).mio,
     configurationScope: ConfigurationScope.omaoMio,
   );
 });
@@ -106,12 +101,15 @@ final waveformUsageLogServiceProvider = Provider<WaveformUsageLogService>((
     repository: ref.watch(controllerRepositoryProvider),
     apiClient: ref.watch(apiClientProvider),
     deviceBindingRepository: ref.watch(deviceBindingRepositoryProvider),
-    // Usage attribution follows Controller's explicit selection. The old
-    // app-wide selected-device projection may point at another feature's
-    // device when multiple sessions are active.
+    // ONE usage attribution follows its page's exact Device target. It never
+    // falls back to whichever device another feature last interacted with.
     deviceUsageContext:
         () => DeviceUsageContext.fromSelectedDevice(
-          ref.read(controllerSelectedDeviceRuntimeProvider),
+          ref
+              .read(
+                controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
+              )
+              .runtime,
         ),
     sessionLifecycle: ref.watch(sessionLifecycleProvider),
   );
@@ -281,15 +279,16 @@ final controllerCatalogInitializationCoordinatorProvider =
     Provider<ControllerCatalogInitializationCoordinator>((ref) {
       final storage = ref.watch(userStorageNotifierProvider).requireValue;
       return ControllerCatalogInitializationCoordinator(
-        authorityResolver: const OfficialCatalogAuthorityResolver(
-          cacheStore: _NoRemoteOfficialCatalogCacheStore(),
-          bundledSource: DefaultBundledOfficialCatalogSource(),
+        authorityResolver: OfficialCatalogAuthorityResolver(
+          cacheStore: const _NoRemoteOfficialCatalogCacheStore(),
+          bundledSource: ref.read(deviceOfficialCatalogSourcesProvider).one,
           supportedCacheSchemaVersion: 1,
         ),
         snapshotValidator: const OfficialCatalogSnapshotValidator(),
         repairCoordinator: ControllerConfigurationRepairCoordinator(
           ControllerDao.forScope(storage.db, ConfigurationScope.omaoOne),
         ),
+        targetChannels: ConfigurationScope.omaoOne.supportedWaveformChannels,
         publishReadRefresh: () {
           return ref
               .read(controllerConfigurationReadRefreshProvider.notifier)
@@ -302,14 +301,9 @@ final mioControllerCatalogInitializationCoordinatorProvider =
     Provider<ControllerCatalogInitializationCoordinator>((ref) {
       final storage = ref.watch(userStorageNotifierProvider).requireValue;
       return ControllerCatalogInitializationCoordinator(
-        authorityResolver: const OfficialCatalogAuthorityResolver(
-          cacheStore: _NoRemoteOfficialCatalogCacheStore(),
-          bundledSource: DefaultBundledOfficialCatalogSource(
-            loader: BundledOfficialCatalogLoader(
-              catalogAssetPath: BundledOfficialCatalogLoader.mioAssetPath,
-              requiredChannels: {WaveformChannel.vibration},
-            ),
-          ),
+        authorityResolver: OfficialCatalogAuthorityResolver(
+          cacheStore: const _NoRemoteOfficialCatalogCacheStore(),
+          bundledSource: ref.read(deviceOfficialCatalogSourcesProvider).mio,
           supportedCacheSchemaVersion: 1,
         ),
         snapshotValidator: const OfficialCatalogSnapshotValidator(),
@@ -319,7 +313,7 @@ final mioControllerCatalogInitializationCoordinatorProvider =
             ConfigurationScope.omaoMio,
           ),
         ),
-        targetChannels: const {WaveformChannel.vibration},
+        targetChannels: ConfigurationScope.omaoMio.supportedWaveformChannels,
         publishReadRefresh:
             () =>
                 ref
@@ -336,15 +330,16 @@ final controllerConfigurationResetCoordinatorProvider =
     Provider<ControllerConfigurationResetCoordinator>((ref) {
       final storage = ref.watch(userStorageNotifierProvider).requireValue;
       return ControllerConfigurationResetCoordinator(
-        authorityResolver: const OfficialCatalogAuthorityResolver(
-          cacheStore: _NoRemoteOfficialCatalogCacheStore(),
-          bundledSource: DefaultBundledOfficialCatalogSource(),
+        authorityResolver: OfficialCatalogAuthorityResolver(
+          cacheStore: const _NoRemoteOfficialCatalogCacheStore(),
+          bundledSource: ref.read(deviceOfficialCatalogSourcesProvider).one,
           supportedCacheSchemaVersion: 1,
         ),
         snapshotValidator: const OfficialCatalogSnapshotValidator(),
         repairCoordinator: ControllerConfigurationRepairCoordinator(
           ControllerDao.forScope(storage.db, ConfigurationScope.omaoOne),
         ),
+        targetChannels: ConfigurationScope.omaoOne.supportedWaveformChannels,
         publishReadRefresh: () {
           return ref
               .read(controllerConfigurationReadRefreshProvider.notifier)
@@ -850,19 +845,45 @@ class ControllerPresetOutputControl {
   final DeviceTargetAvailability Function() _targetAvailability;
   final WaveformPlayerService _player;
   DeviceOutputGrant? _grant;
+  Future<bool>? _enabling;
+  DeviceSignalControlTarget? _enablingTarget;
+  var _outputGeneration = 0;
 
-  Future<bool> setEnabled(bool enabled) async {
-    final held = _grant;
-    if (!enabled) {
-      _grant = null;
-      _player.stop();
-      _player.bindOutput(null);
-      if (held != null) await _actions.releaseOutput(held);
-      return true;
-    }
+  Future<bool> setEnabled(bool enabled) {
+    if (!enabled) return _disable();
     final availability = _targetAvailability();
-    if (availability is! DeviceTargetAvailable) return false;
-    if (held != null && held.target == availability.target) return true;
+    if (availability is! DeviceTargetAvailable) return Future.value(false);
+    final inFlight = _enabling;
+    if (inFlight != null && _enablingTarget == availability.target) {
+      return inFlight;
+    }
+    _outputGeneration++;
+    final generation = _outputGeneration;
+    final task = _enable(availability.target, generation);
+    _enabling = task;
+    _enablingTarget = availability.target;
+    task.whenComplete(() {
+      if (identical(_enabling, task)) {
+        _enabling = null;
+        _enablingTarget = null;
+      }
+    });
+    return task;
+  }
+
+  Future<bool> _disable() async {
+    _outputGeneration++;
+    final held = _grant;
+    _grant = null;
+    _player.stop();
+    _player.bindOutput(null);
+    if (held != null) await _actions.releaseOutput(held);
+    return true;
+  }
+
+  Future<bool> _enable(DeviceSignalControlTarget target, int generation) async {
+    final held = _grant;
+    if (held != null && held.target == target) return true;
     if (held != null) {
       _grant = null;
       _player.stop();
@@ -870,10 +891,14 @@ class ControllerPresetOutputControl {
       await _actions.releaseOutput(held);
     }
     final result = await _actions.acquireOutput(
-      target: availability.target,
+      target: target,
       owner: DeviceOutputOwner.preset,
     );
     if (result is! DeviceOutputGranted) return false;
+    if (generation != _outputGeneration) {
+      await _actions.releaseOutput(result.grant);
+      return false;
+    }
     _grant = result.grant;
     _player.bindOutput(result.grant.output, target: result.grant.target);
     return true;
@@ -894,27 +919,6 @@ class ControllerPresetOutputControl {
   void stop() => _player.stop();
 }
 
-final controllerPresetOutputControlProvider =
-    Provider<ControllerPresetOutputControl>((ref) {
-      final control = ControllerPresetOutputControl(
-        actions: ref.watch(deviceControlActionsProvider),
-        targetAvailability:
-            () => ref.read(controllerSelectedDeviceTargetProvider),
-        player: ref.watch(waveformPlayerServiceProvider),
-      );
-      ref.onDispose(() => unawaited(control.setEnabled(false)));
-      return control;
-    });
-
-/// Controller's selected-device bridge for the existing page selection.
-/// Downstream Controller code consumes the Device runtime/target contracts,
-/// not the legacy connection projection that still owns selection.
-/// Controller-owned target selection.  It is intentionally local to this
-/// feature: Device Runtime remains the source of lifecycle facts.
-final controllerSelectedLogicalDeviceIdProvider = StateProvider<String?>(
-  (ref) => null,
-);
-
 class ControllerSelectedDeviceContext {
   const ControllerSelectedDeviceContext({
     required this.logicalDeviceId,
@@ -930,28 +934,39 @@ class ControllerSelectedDeviceContext {
 
   int? get connectionSessionId => runtime?.connectionSessionId;
   bool get hasSelection => logicalDeviceId != null;
-  OmaoProductId? get product =>
-      (context?.valueOrNull as DeviceContextAvailable?)?.product ??
-      runtime?.product;
-  DeviceCapability? get capability =>
-      (context?.valueOrNull as DeviceContextAvailable?)?.capability;
+  DeviceContextAvailable? get _availableContext => switch (context
+      ?.valueOrNull) {
+    final DeviceContextAvailable value => value,
+    _ => null,
+  };
+  OmaoProductId? get product => _availableContext?.product ?? runtime?.product;
+  DeviceCapability? get capability => _availableContext?.capability;
   ConfigurationScope? get configurationScope =>
-      (context?.valueOrNull as DeviceContextAvailable?)?.configurationScope;
+      _availableContext?.configurationScope;
   bool get isOutputAvailable => target is DeviceTargetAvailable;
   bool supportsChannel(WaveformChannel channel) =>
       capability?.supportsChannel(channel) ?? false;
   bool isProduct(OmaoProductId expected) => product == expected;
 }
 
-final controllerSelectedDeviceContextProvider =
-    Provider<ControllerSelectedDeviceContext>((ref) {
-      final logicalDeviceId = ref.watch(
-        controllerSelectedLogicalDeviceIdProvider,
-      );
-      final runtime =
-          logicalDeviceId == null
-              ? null
-              : ref.watch(deviceRuntimeProvider(logicalDeviceId));
+/// Resolves the exact ready Device session owned by a Controller product page.
+///
+/// Product connection policy currently permits one live connection per product,
+/// so this remains an unambiguous page-to-device mapping.  Crucially it is not
+/// a mutable selection: ONE and MIO pages each observe and operate their own
+/// Device target at the same time.
+final controllerProductDeviceContextProvider =
+    Provider.family<ControllerSelectedDeviceContext, OmaoProductId>((
+      ref,
+      product,
+    ) {
+      final matches = ref
+          .watch(deviceConnectionRuntimeCatalogProvider)
+          .devices
+          .where((device) => device.product == product)
+          .toList(growable: false);
+      final runtime = matches.length == 1 ? matches.single : null;
+      final logicalDeviceId = runtime?.logicalDeviceId;
       return ControllerSelectedDeviceContext(
         logicalDeviceId: logicalDeviceId,
         runtime: runtime,
@@ -968,40 +983,43 @@ final controllerSelectedDeviceContextProvider =
       );
     });
 
-final controllerSelectedDeviceRuntimeProvider =
-    Provider<DeviceRuntimeSnapshot?>((ref) {
-      final logicalDeviceId = ref.watch(
-        controllerSelectedLogicalDeviceIdProvider,
+/// Device-owned output fact for one Controller product page's exact target.
+final controllerProductOutputControlStateProvider =
+    Provider.family<DeviceOutputControlState?, OmaoProductId>((ref, product) {
+      final availability = ref.watch(
+        controllerProductDeviceContextProvider(product),
       );
-      return logicalDeviceId == null
-          ? null
-          : ref.watch(deviceRuntimeProvider(logicalDeviceId));
-    });
-
-final controllerSelectedDeviceTargetProvider =
-    Provider<DeviceTargetAvailability>((ref) {
-      final logicalDeviceId = ref.watch(
-        controllerSelectedLogicalDeviceIdProvider,
-      );
-      return logicalDeviceId == null
-          ? const DeviceTargetUnavailable(
-            DeviceTargetUnavailableReason.deviceMissing,
-          )
-          : ref.watch(deviceTargetProvider(logicalDeviceId));
-    });
-
-/// The selected target's Device-owned output fact.
-///
-/// Controller uses this only to project its own UI and scheduler state. Grant
-/// arbitration, target validation and revocation remain entirely in Device.
-final controllerSelectedOutputControlStateProvider =
-    Provider<DeviceOutputControlState?>((ref) {
-      final availability = ref.watch(controllerSelectedDeviceTargetProvider);
-      if (availability case DeviceTargetAvailable(:final target)) {
+      if (availability.target case DeviceTargetAvailable(:final target)) {
         return ref.watch(deviceOutputControlStateProvider(target));
       }
       return null;
     });
+
+/// Each output target needs an isolated timing scheduler. Sharing a scheduler
+/// would make the latest Controller page silently rebind and stop another
+/// connected device's output.
+final waveformPlayerServiceForProductProvider =
+    Provider.family<WaveformPlayerService, OmaoProductId>((ref, product) {
+      final service = WaveformPlayerService(
+        playbackRegistry: ref.watch(waveformPlaybackRegistryProvider),
+      );
+      ref.onDispose(service.dispose);
+      return service;
+    });
+
+final controllerPresetOutputControlForProductProvider = Provider.family<
+  ControllerPresetOutputControl,
+  OmaoProductId
+>((ref, product) {
+  final control = ControllerPresetOutputControl(
+    actions: ref.watch(deviceControlActionsProvider),
+    targetAvailability:
+        () => ref.read(controllerProductDeviceContextProvider(product)).target,
+    player: ref.watch(waveformPlayerServiceForProductProvider(product)),
+  );
+  ref.onDispose(() => unawaited(control.setEnabled(false)));
+  return control;
+});
 
 /// Controller's control boundary is bound to the Controller-selected exact
 /// Device session. It must not fall back to Device's retired global target.
@@ -1010,18 +1028,27 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
   var _wasConnectedInCurrentFlow = false;
   String? _logicalDeviceId;
   int? _connectionSessionId;
+  var _disposed = false;
 
   @override
   OneControllerUiState build() {
     ref.keepAlive();
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
 
-    final initialTarget = ref.read(controllerSelectedDeviceContextProvider);
+    final initialTarget = ref.read(
+      controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
+    );
     _wasConnectedInCurrentFlow = initialTarget.isOutputAvailable;
     _logicalDeviceId = initialTarget.logicalDeviceId;
     _connectionSessionId = initialTarget.connectionSessionId;
-    ref.listen<ControllerSelectedDeviceContext>(
-      controllerSelectedDeviceContextProvider,
-      (previous, next) {
+    ref.listen<
+      ControllerSelectedDeviceContext
+    >(controllerProductDeviceContextProvider(OmaoProductId.omaoOne), (
+      previous,
+      next,
+    ) {
+      _deferProviderReaction(() {
         final previousId = previous?.logicalDeviceId;
         final nextId = next.logicalDeviceId;
         final previousSession = previous?.connectionSessionId;
@@ -1047,7 +1074,7 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
           if (next.isProduct(OmaoProductId.omaoOne)) {
             _logicalDeviceId = next.logicalDeviceId;
             _connectionSessionId = next.connectionSessionId;
-            Future.microtask(_syncDefaultSelections);
+            _deferProviderReaction(_syncDefaultSelections);
           }
           _wasConnectedInCurrentFlow = next.isOutputAvailable;
           return;
@@ -1060,20 +1087,28 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
           _wasConnectedInCurrentFlow = false;
           _onDisconnected();
         }
-      },
-    );
+      });
+    });
 
     ref.listen<AsyncValue<ControllerPresetCandidates>>(
       oneControllerPresetCandidatesProvider,
-      (_, __) => _syncDefaultSelections(),
+      (_, __) => _deferProviderReaction(_syncDefaultSelections),
     );
     ref.listen<DeviceOutputControlState?>(
-      controllerSelectedOutputControlStateProvider,
-      _handleOutputStateChanged,
+      controllerProductOutputControlStateProvider(OmaoProductId.omaoOne),
+      (previous, next) => _deferProviderReaction(
+        () => _handleOutputStateChanged(previous, next),
+      ),
     );
     Future.microtask(_syncDefaultSelections);
 
     return const OneControllerUiState(swingIntensity: 0, vibrationIntensity: 0);
+  }
+
+  void _deferProviderReaction(void Function() reaction) {
+    Future.microtask(() {
+      if (!_disposed) reaction();
+    });
   }
 
   void _syncDefaultSelections() {
@@ -1319,7 +1354,13 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
     }
     state = state.copyWith(swingIntensity: 0, vibrationIntensity: 0);
     _requestPresetMode(false);
-    ref.read(controllerPresetOutputControlProvider).stop();
+    ref
+        .read(
+          controllerPresetOutputControlForProductProvider(
+            OmaoProductId.omaoOne,
+          ),
+        )
+        .stop();
     unawaited(
       ref
           .read(waveformUsageLogServiceProvider)
@@ -1346,7 +1387,13 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
 
   void _updatePlayer() {
     if (!_currentTargetUsesOneConfiguration) {
-      ref.read(controllerPresetOutputControlProvider).stop();
+      ref
+          .read(
+            controllerPresetOutputControlForProductProvider(
+              OmaoProductId.omaoOne,
+            ),
+          )
+          .stop();
       return;
     }
     AppLogger().debug(
@@ -1357,7 +1404,11 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
       'vibrationIntensity=${state.vibrationIntensity}',
     );
     ref
-        .read(controllerPresetOutputControlProvider)
+        .read(
+          controllerPresetOutputControlForProductProvider(
+            OmaoProductId.omaoOne,
+          ),
+        )
         .update(
           swingWaveform: state.selectedSwingWaveform,
           vibrationWaveform: state.selectedVibrationWaveform,
@@ -1380,12 +1431,20 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
   /// The participant remains responsible for waiting for the resulting grant;
   /// this notifier never acquires or stores a BLE lease.
   void _requestPresetMode(bool enabled) {
-    final selected = ref.read(controllerSelectedDeviceContextProvider);
+    final selected = ref.read(
+      controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
+    );
     if (selected.hasSelection && !selected.isOutputAvailable && enabled) {
       return;
     }
     unawaited(
-      ref.read(controllerPresetOutputControlProvider).setEnabled(enabled),
+      ref
+          .read(
+            controllerPresetOutputControlForProductProvider(
+              OmaoProductId.omaoOne,
+            ),
+          )
+          .setEnabled(enabled),
     );
   }
 
@@ -1404,12 +1463,24 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
     // A Device revocation is the authoritative hand-off boundary. Clear only
     // Controller intent; never infer a global mode or inspect another target.
     state = state.copyWith(swingIntensity: 0, vibrationIntensity: 0);
-    ref.read(controllerPresetOutputControlProvider).stop();
+    ref
+        .read(
+          controllerPresetOutputControlForProductProvider(
+            OmaoProductId.omaoOne,
+          ),
+        )
+        .stop();
   }
 
   void _onDisconnected() {
     state = state.copyWith(swingIntensity: 0, vibrationIntensity: 0);
-    ref.read(controllerPresetOutputControlProvider).stop();
+    ref
+        .read(
+          controllerPresetOutputControlForProductProvider(
+            OmaoProductId.omaoOne,
+          ),
+        )
+        .stop();
     unawaited(
       ref
           .read(waveformUsageLogServiceProvider)
@@ -1432,7 +1503,9 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
       return false;
     }
     if (_logicalDeviceId == null || _connectionSessionId == null) return true;
-    final target = ref.read(controllerSelectedDeviceContextProvider);
+    final target = ref.read(
+      controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
+    );
     return target.logicalDeviceId == _logicalDeviceId &&
         target.connectionSessionId == _connectionSessionId;
   }
@@ -1440,17 +1513,23 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
   // Until MIO has isolated configuration, never play ONE presets on another
   // connected product. No selected device retains the existing offline UI.
   bool get _currentTargetUsesOneConfiguration {
-    final selected = ref.read(controllerSelectedDeviceContextProvider);
+    final selected = ref.read(
+      controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
+    );
     return !selected.hasSelection || selected.isProduct(OmaoProductId.omaoOne);
   }
 
   bool get _currentTargetCanOutput {
-    final selected = ref.read(controllerSelectedDeviceContextProvider);
+    final selected = ref.read(
+      controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
+    );
     return !selected.hasSelection || selected.isOutputAvailable;
   }
 
   bool _supportsChannel(WaveformChannel channel) {
-    final selected = ref.read(controllerSelectedDeviceContextProvider);
+    final selected = ref.read(
+      controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
+    );
     // A context may still be loading while the selected target is already
     // known. Preserve the existing offline/editing behavior until capability
     // facts arrive; once present, unsupported channels are rejected here.
@@ -1515,7 +1594,7 @@ class MioControllerUiState {
     this.logicalDeviceId,
     this.connectionSessionId,
     this.isSelectedTarget = false,
-    this.selectedPresetId = 'mio.suction.default',
+    this.selectedPresetId,
     this.intensity = 0,
     this.selectedPage = 0,
   });
@@ -1563,32 +1642,50 @@ final mioControllerStateNotifierProvider =
     );
 
 class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
+  var _disposed = false;
+
   @override
   MioControllerUiState build() {
     ref.keepAlive();
-    final initialSelected = ref.read(controllerSelectedDeviceContextProvider);
+    _disposed = false;
+    final initialSelected = ref.read(
+      controllerProductDeviceContextProvider(OmaoProductId.omaoMio),
+    );
     ref.listen<ControllerSelectedDeviceContext>(
-      controllerSelectedDeviceContextProvider,
+      controllerProductDeviceContextProvider(OmaoProductId.omaoMio),
       (_, next) {
-        _syncSelectedTarget(next);
+        _deferProviderReaction(() => _syncSelectedTarget(next));
       },
     );
-    ref.listen<MioControllerPresetCandidates>(
+    ref.listen<AsyncValue<MioControllerPresetCandidates>>(
       mioControllerPresetCandidatesProvider,
-      (_, next) => _syncCandidates(next),
+      (_, next) => _deferProviderReaction(
+        () => _syncCandidates(
+          next.valueOrNull ?? const MioControllerPresetCandidates(),
+        ),
+      ),
     );
     ref.listen<DeviceOutputControlState?>(
-      controllerSelectedOutputControlStateProvider,
-      _handleOutputStateChanged,
+      controllerProductOutputControlStateProvider(OmaoProductId.omaoMio),
+      (previous, next) => _deferProviderReaction(
+        () => _handleOutputStateChanged(previous, next),
+      ),
     );
     final lifecycle = ref.watch(sessionLifecycleProvider);
     final subscription = lifecycle.changes.listen((next) {
       if (!next.isActive) reset();
     });
     ref.onDispose(() {
+      _disposed = true;
       subscription.cancel();
     });
     return _stateForSelectedTarget(initialSelected);
+  }
+
+  void _deferProviderReaction(void Function() reaction) {
+    Future.microtask(() {
+      if (!_disposed) reaction();
+    });
   }
 
   bool selectPreset(
@@ -1599,7 +1696,7 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
     if (!_acceptMioTargetSession(logicalDeviceId, connectionSessionId)) {
       return false;
     }
-    if (!ref.read(mioControllerPresetCandidatesProvider).contains(presetId)) {
+    if (!_mioCandidates.contains(presetId)) {
       return false;
     }
     state = state.copyWith(selectedPresetId: presetId);
@@ -1637,9 +1734,21 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
   void reset() {
     state = const MioControllerUiState();
     unawaited(
-      ref.read(controllerPresetOutputControlProvider).setEnabled(false),
+      ref
+          .read(
+            controllerPresetOutputControlForProductProvider(
+              OmaoProductId.omaoMio,
+            ),
+          )
+          .setEnabled(false),
     );
-    ref.read(controllerPresetOutputControlProvider).stop();
+    ref
+        .read(
+          controllerPresetOutputControlForProductProvider(
+            OmaoProductId.omaoMio,
+          ),
+        )
+        .stop();
   }
 
   bool clearForTargetSession({
@@ -1703,7 +1812,9 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
     if ((logicalDeviceId == null) != (connectionSessionId == null)) {
       return false;
     }
-    final currentTarget = ref.read(controllerSelectedDeviceContextProvider);
+    final currentTarget = ref.read(
+      controllerProductDeviceContextProvider(OmaoProductId.omaoMio),
+    );
     if (logicalDeviceId == null) {
       if (!currentTarget.hasSelection) return state.logicalDeviceId == null;
       return state.logicalDeviceId == currentTarget.logicalDeviceId &&
@@ -1734,9 +1845,14 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
     if (!state.isSelectedTarget) return;
     final preset = ref
         .read(mioControllerPresetCandidatesProvider)
-        .findById(state.selectedPresetId);
+        .valueOrNull
+        ?.findById(state.selectedPresetId);
     ref
-        .read(controllerPresetOutputControlProvider)
+        .read(
+          controllerPresetOutputControlForProductProvider(
+            OmaoProductId.omaoMio,
+          ),
+        )
         .update(
           vibrationWaveform: preset?.waveform,
           swingIntensity: 0,
@@ -1745,13 +1861,21 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
   }
 
   void _requestPresetMode(bool enabled) {
-    final selected = ref.read(controllerSelectedDeviceContextProvider);
+    final selected = ref.read(
+      controllerProductDeviceContextProvider(OmaoProductId.omaoMio),
+    );
     if (!selected.isProduct(OmaoProductId.omaoMio) ||
         (enabled && !selected.isOutputAvailable)) {
       return;
     }
     unawaited(
-      ref.read(controllerPresetOutputControlProvider).setEnabled(enabled),
+      ref
+          .read(
+            controllerPresetOutputControlForProductProvider(
+              OmaoProductId.omaoMio,
+            ),
+          )
+          .setEnabled(enabled),
     );
   }
 
@@ -1768,13 +1892,23 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
       return;
     }
     state = state.copyWith(intensity: 0);
-    ref.read(controllerPresetOutputControlProvider).stop();
+    ref
+        .read(
+          controllerPresetOutputControlForProductProvider(
+            OmaoProductId.omaoMio,
+          ),
+        )
+        .stop();
   }
 
   String? get _defaultMioPresetId {
-    final candidates = ref.read(mioControllerPresetCandidatesProvider);
+    final candidates = _mioCandidates;
     return candidates.presets.isEmpty
         ? null
         : MioControllerPresetCandidates.idFor(candidates.presets.first);
   }
+
+  MioControllerPresetCandidates get _mioCandidates =>
+      ref.read(mioControllerPresetCandidatesProvider).valueOrNull ??
+      const MioControllerPresetCandidates();
 }

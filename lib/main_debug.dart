@@ -7,16 +7,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app.dart';
 import 'core/error/client_error_reporter.dart';
 import 'core/storage/app_storage.dart';
-import 'features/device/application/providers/device_binding_providers.dart';
-import 'features/device/domain/models/device_binding.dart';
+import 'features/controller/application/providers/controller_product_providers.dart';
+import 'features/controller/presentation/models/controller_product.dart';
 
 /// Local-debug entry point.
 ///
-/// It only makes the controller entry regard a virtual device as previously
-/// bound, so local debugging can reach the waveform menus after hot restart or
-/// reinstall. It neither writes a binding to the database nor simulates a BLE
-/// connection; BLE-dependent controls remain governed by the real connection
-/// state.
+/// It only makes the controller entry regard OMAO-ONE and OMAO-MIO as
+/// previously connected, so local debugging can reach both controller pages
+/// after hot restart or reinstall. It neither writes product history to the
+/// database nor simulates a BLE connection; BLE-dependent controls remain
+/// governed by the real connection state.
+List<Override> debugControllerEntryOverrides() => [
+  connectedControllerProductsProvider.overrideWith(
+    (ref) async => const [ControllerProduct.omaoOne, ControllerProduct.omaoMio],
+  ),
+];
+
 void main() {
   runZonedGuarded(
     () {
@@ -26,20 +32,7 @@ void main() {
       SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
       runApp(
         ProviderScope(
-          overrides: [
-            activeDeviceBindingsProvider.overrideWith(
-              (ref) async => <DeviceBinding>[
-                DeviceBinding(
-                  deviceId: 'debug-controller-device',
-                  logicalDeviceId: 'debug-controller-logical-device',
-                  profileId: 'debug.profile',
-                  deviceName: 'Debug OMAO',
-                  boundAt: DateTime.fromMillisecondsSinceEpoch(0),
-                  identityStatus: DeviceBindingIdentityStatus.resolved,
-                ),
-              ],
-            ),
-          ],
+          overrides: debugControllerEntryOverrides(),
           child: const OmaoApp(),
         ),
       );

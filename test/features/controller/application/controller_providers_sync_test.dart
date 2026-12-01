@@ -581,6 +581,18 @@ void main() {
       () => result.diagnostics.add(StateError('external mutation')),
       throwsUnsupportedError,
     );
+    expect(
+      result.toString(),
+      contains(
+        'code: ControllerCatalogInitializationFailureCode.invalidAuthority',
+      ),
+    );
+    expect(
+      ControllerCatalogInitializationReadBlocked(result).toString(),
+      contains(
+        'phase: ControllerCatalogInitializationPhase.validatingAuthority',
+      ),
+    );
   });
 
   test(

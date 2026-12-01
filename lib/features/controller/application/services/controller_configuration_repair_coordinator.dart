@@ -26,7 +26,8 @@ enum ControllerConfigurationSlotPolicy {
 }
 
 /// Selects whether repair preserves/reconciles the existing configuration or
-/// replaces the complete controller configuration with the Authority.
+/// replaces the complete controller configuration within its target scope with
+/// the Authority.
 enum ControllerConfigurationResetMode { none, rebuildAllToAuthorityDefaults }
 
 /// Catalog-state metadata to persist after a successful Authority reconciliation.
@@ -117,9 +118,6 @@ class ControllerConfigurationRepairRequest {
         throw ArgumentError(
           'full reset requires the explicit reset slot policy',
         );
-      }
-      if (!targetChannels.containsAll(WaveformChannel.values)) {
-        throw ArgumentError('full reset must target every channel');
       }
       if (catalogState == null) {
         throw ArgumentError('full reset requires catalogState');

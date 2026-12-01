@@ -736,6 +736,18 @@ class DeviceConnectionCoordinator
       logicalDeviceId: logicalDeviceId,
       connectionSessionId: runtime.connectionSessionId,
     );
+    // Publish the user's disconnect intent before waiting for the mandatory
+    // output safety stop. This keeps every Device consumer informed that the
+    // target is no longer operable throughout a potentially slow stop write.
+    _applyRuntimeEvent(
+      RuntimeConnectionStateUpdated(
+        logicalDeviceId: logicalDeviceId,
+        connectionSessionId: runtime.connectionSessionId,
+        connectionState: DeviceConnectionState.disconnecting,
+        displayName: runtime.displayName,
+        isOutputAvailable: false,
+      ),
+    );
     await ref.read(deviceControlManagerProvider).terminateTarget(target);
     final registry = ref.read(bleConnectionRegistryProvider);
     final key = (
@@ -752,6 +764,18 @@ class DeviceConnectionCoordinator
       );
     } catch (_) {
       _pendingDisconnectReasons.remove(key);
+      // A synchronous Registry rejection means the physical session is still
+      // usable. Restore its prior runtime projection instead of leaving the
+      // UI in a permanent transition state.
+      _applyRuntimeEvent(
+        RuntimeConnectionStateUpdated(
+          logicalDeviceId: logicalDeviceId,
+          connectionSessionId: runtime.connectionSessionId,
+          connectionState: runtime.connectionState,
+          displayName: runtime.displayName,
+          isOutputAvailable: runtime.isOutputAvailable,
+        ),
+      );
       rethrow;
     }
   }
@@ -1417,8 +1441,18 @@ class DeviceConnectionCoordinator
     int discoverySessionId,
   ) {
     if (!lease.isCurrent || discoverySessionId != _discoverySessionId) return;
+    final productIntent = state.productIntent;
+    final scopedCandidates =
+        productIntent == null
+            ? candidates
+            : candidates
+                .where(
+                  (candidate) =>
+                      candidate.candidateProducts.contains(productIntent),
+                )
+                .toList(growable: false);
     final uniqueByPlatformId = <String, BleDeviceCandidate>{
-      for (final candidate in candidates) candidate.device.id: candidate,
+      for (final candidate in scopedCandidates) candidate.device.id: candidate,
     };
     final activeIds = uniqueByPlatformId.keys.toSet();
     _refsByPlatformId.removeWhere((id, _) => !activeIds.contains(id));

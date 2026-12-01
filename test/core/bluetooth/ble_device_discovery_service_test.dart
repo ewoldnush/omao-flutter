@@ -8,6 +8,8 @@ import 'package:omao_app/core/bluetooth/ble_device_profile_resolver.dart';
 import 'package:omao_app/core/bluetooth/ble_scanner.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_frame_encoder.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
+import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 
 void main() {
   group('core.bluetooth.discovery', () {
@@ -33,6 +35,23 @@ void main() {
       source.add(_ad('a', 'OMAO-ONE'));
       await source.close();
       expect((await values).single.single.candidateProfiles, hasLength(1));
+    });
+    test('candidate.projects-product-from-matched-profile', () async {
+      final source = _Source();
+      final service = BleDeviceDiscoveryService(
+        scanner: source,
+        resolver: BleDeviceProfileResolver([
+          _profile(OmaoOneBleProfileConfiguration.profileId),
+        ]),
+      );
+      final values = service.discover(const BleScanRequest()).take(1).toList();
+      await Future<void>.delayed(Duration.zero);
+      source.add(_ad('one', 'OMAO-ONE'));
+      await source.close();
+
+      final discovered = (await values).single.single;
+      expect(discovered.candidateProducts, {OmaoProductId.omaoOne});
+      expect(discovered.candidate.candidateProducts, {OmaoProductId.omaoOne});
     });
     test(
       'advertisement.omao-one-exact-name-filtering-keeps-unconstrained-facts',

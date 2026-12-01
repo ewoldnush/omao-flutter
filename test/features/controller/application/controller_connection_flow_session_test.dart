@@ -16,6 +16,7 @@ import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
 import 'package:omao_app/features/controller/application/providers/controller_product_providers.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
@@ -68,6 +69,7 @@ BleDeviceCandidate _selectionCompanion(BleDeviceCandidate candidate) =>
         name: '${candidate.device.name} Other',
         rssi: candidate.device.rssi - 1,
       ),
+      candidateProducts: candidate.candidateProducts,
     );
 
 void main() {
@@ -278,141 +280,6 @@ void main() {
   );
 
   test(
-    'controller-connection.disconnect-without-active-logical-device-does-not-use-legacy-manager',
-    () async {
-      final resources = TestResources();
-      final database = resources.own(
-        TestDatabase(),
-        (database) => database.close(),
-      );
-      final manager = resources.own(
-        _RecordingBleConnectionManager(),
-        (manager) => manager.dispose(),
-      );
-      final repository = ControllerRepositoryImpl(
-        database.controllerDaoFor(),
-        database.db.userDao,
-      );
-      final container = resources.providerContainer(
-        overrides: [
-          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
-          bleDeviceDiscoveryProvider.overrideWithValue(
-            manager.discoveryService,
-          ),
-          controllerRepositoryProvider.overrideWithValue(repository),
-          deviceBindingRepositoryProvider.overrideWithValue(
-            DeviceBindingRepositoryImpl(database.db.userDao),
-          ),
-        ],
-      );
-      addTearDown(resources.dispose);
-
-      container.read(sessionLifecycleProvider).beginSession('controller-user');
-      final flow = container.read(controllerConnectionFlowProvider.notifier);
-
-      await flow.disconnect();
-      await Future<void>.delayed(Duration.zero);
-
-      expect(manager.disconnectAndScanEvents, isEmpty);
-    },
-  );
-
-  test(
-    'controller-connection.selects-current-device-without-changing-registry-lifecycle',
-    () async {
-      final registry = _SnapshotRegistry();
-      final container = ProviderContainer(
-        overrides: <Override>[
-          bleConnectionRegistryProvider.overrideWithValue(registry),
-          userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
-        ],
-      );
-      addTearDown(() async {
-        container.dispose();
-        await registry.dispose();
-      });
-
-      container.read(sessionLifecycleProvider).beginSession('controller-user');
-      final flow = container.read(controllerConnectionFlowProvider.notifier);
-      await Future<void>.delayed(Duration.zero);
-      registry.emitConnections(<BleManagedConnection>[
-        _managedConnection(
-          logicalDeviceId: 'logical-one',
-          platformDeviceId: 'platform-one',
-          displayName: '设备一',
-          batteryLevel: 30,
-        ),
-        _managedConnection(
-          logicalDeviceId: 'logical-two',
-          platformDeviceId: 'platform-two',
-          displayName: '设备二',
-          batteryLevel: 80,
-          profileId: OmaoMioBleProfileConfiguration.profileId,
-        ),
-      ]);
-      await Future<void>.delayed(Duration.zero);
-
-      flow.selectCurrentDevice('logical-two');
-
-      final state = container.read(controllerConnectionFlowProvider);
-      expect(state.selectedLogicalDeviceId, 'logical-two');
-      expect(
-        container.read(controllerSelectedLogicalDeviceIdProvider),
-        'logical-two',
-      );
-      expect(registry.lifecycleOperations, isEmpty);
-    },
-  );
-
-  test(
-    'controller-connection.selected-unavailable-device-never-falls-back-to-another-output',
-    () async {
-      final registry = _SnapshotRegistry();
-      final container = ProviderContainer(
-        overrides: <Override>[
-          bleConnectionRegistryProvider.overrideWithValue(registry),
-          userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
-        ],
-      );
-      addTearDown(() async {
-        container.dispose();
-        await registry.dispose();
-      });
-
-      container.read(sessionLifecycleProvider).beginSession('controller-user');
-      final flow = container.read(controllerConnectionFlowProvider.notifier);
-      await Future<void>.delayed(Duration.zero);
-      registry.emitConnections(<BleManagedConnection>[
-        _managedConnection(
-          logicalDeviceId: 'logical-ready',
-          platformDeviceId: 'platform-ready',
-          displayName: '可用设备',
-          batteryLevel: 90,
-        ),
-        _managedConnection(
-          logicalDeviceId: 'logical-reconnecting',
-          platformDeviceId: 'platform-reconnecting',
-          displayName: '恢复中设备',
-          batteryLevel: 20,
-          profileId: OmaoMioBleProfileConfiguration.profileId,
-          state: BleConnectionState.reconnecting,
-          isOutputAvailable: false,
-        ),
-      ]);
-      await Future<void>.delayed(Duration.zero);
-
-      flow.selectCurrentDevice('logical-reconnecting');
-
-      expect(
-        container.read(controllerSelectedDeviceTargetProvider),
-        isA<DeviceTargetUnavailable>(),
-        reason: '用户已选择不可用设备时，控制输出不能静默改发给另一台设备。',
-      );
-      expect(registry.lifecycleOperations, isEmpty);
-    },
-  );
-
-  test(
     'controller-connection.disconnect-removes-active-registry-connection',
     () async {
       final resources = TestResources();
@@ -468,8 +335,10 @@ void main() {
       );
       final logicalDeviceId =
           container
-              .read(controllerConnectionFlowProvider)
-              .selectedLogicalDeviceId;
+              .read(deviceConnectionRuntimeCatalogProvider)
+              .devices
+              .single
+              .logicalDeviceId;
       expect(logicalDeviceId, isNotNull);
 
       expect(
@@ -480,7 +349,7 @@ void main() {
       );
       manager.disconnectAndScanEvents.clear();
 
-      await flow.disconnect();
+      await flow.disconnectDevice(logicalDeviceId);
       await Future<void>.delayed(Duration.zero);
 
       expect(
@@ -624,8 +493,10 @@ void main() {
       );
       final logicalDeviceId =
           container
-              .read(controllerConnectionFlowProvider)
-              .selectedLogicalDeviceId;
+              .read(deviceConnectionRuntimeCatalogProvider)
+              .devices
+              .single
+              .logicalDeviceId;
       expect(logicalDeviceId, isNotNull);
       await Future<void>.delayed(Duration.zero);
       final binding = await container
@@ -910,8 +781,10 @@ void main() {
       );
       final logicalDeviceId =
           container
-              .read(controllerConnectionFlowProvider)
-              .selectedLogicalDeviceId;
+              .read(deviceConnectionRuntimeCatalogProvider)
+              .devices
+              .single
+              .logicalDeviceId;
       expect(logicalDeviceId, isNotNull);
       manager.emitConnectionState(BleConnectionState.disconnecting);
       await Future<void>.delayed(Duration.zero);
@@ -1064,8 +937,10 @@ void main() {
       );
       final logicalDeviceId =
           container
-              .read(controllerConnectionFlowProvider)
-              .selectedLogicalDeviceId;
+              .read(deviceConnectionRuntimeCatalogProvider)
+              .devices
+              .single
+              .logicalDeviceId;
       expect(logicalDeviceId, isNotNull);
       await Future<void>.delayed(Duration.zero);
 
@@ -1144,8 +1019,10 @@ void main() {
       );
       final logicalDeviceId =
           container
-              .read(controllerConnectionFlowProvider)
-              .selectedLogicalDeviceId;
+              .read(deviceConnectionRuntimeCatalogProvider)
+              .devices
+              .single
+              .logicalDeviceId;
       expect(logicalDeviceId, isNotNull);
       await Future<void>.delayed(Duration.zero);
 
@@ -1177,6 +1054,7 @@ void main() {
       final manager = resources.own(
         _RecordingBleConnectionManager(
           profileId: OmaoOneBleProfileConfiguration.profileId,
+          discoveryProfileId: OmaoMioBleProfileConfiguration.profileId,
         ),
         (manager) => manager.dispose(),
       );
@@ -1209,10 +1087,30 @@ void main() {
       container.read(sessionLifecycleProvider).beginSession('controller-user');
       const candidate = BleDeviceCandidate(
         device: BleDevice(id: 'one-device', name: 'OMAO-ONE', rssi: -40),
+        candidateProducts: <OmaoProductId>{OmaoProductId.omaoMio},
       );
       final flow = container.read(controllerConnectionFlowProvider.notifier);
       await flow.startScan(targetProduct: OmaoProductId.omaoMio);
       await manager.waitForDiscoverySubscription();
+      final startedScan = container.read(controllerConnectionFlowProvider);
+      expect(
+        startedScan
+            .productView(
+              OmaoProductId.omaoMio,
+              container.read(deviceConnectionRuntimeCatalogProvider),
+            )
+            .connectionStatus,
+        DeviceConnectionStatus.connecting,
+      );
+      expect(
+        startedScan
+            .productView(
+              OmaoProductId.omaoOne,
+              container.read(deviceConnectionRuntimeCatalogProvider),
+            )
+            .connectionStatus,
+        DeviceConnectionStatus.disconnected,
+      );
       manager.emitScanResult(<BleDeviceCandidate>[
         candidate,
         _selectionCompanion(candidate),
@@ -1517,10 +1415,13 @@ Never _unusedManagerFactory() => throw UnimplementedError();
 class _RecordingBleConnectionManager extends BleConnectionManager {
   _RecordingBleConnectionManager({
     this.profileId = OmaoOneBleProfileConfiguration.profileId,
+    String? discoveryProfileId,
     Map<String, dynamic> deviceInfo = const {},
-  }) : _deviceInfoSnapshot = Map<String, dynamic>.from(deviceInfo);
+  }) : discoveryProfileId = discoveryProfileId ?? profileId,
+       _deviceInfoSnapshot = Map<String, dynamic>.from(deviceInfo);
 
   final String profileId;
+  final String discoveryProfileId;
   final _connectionStates = StreamController<BleConnectionState>.broadcast();
   final _deviceInfo = StreamController<Map<String, dynamic>>.broadcast();
   Map<String, dynamic> _deviceInfoSnapshot;
@@ -1531,6 +1432,18 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
     configuration: BleDeviceProfileConfig(
       id: profileId,
       modelName: 'Test flow profile',
+      signalEndpoints: const BleSignalEndpoints(
+        serviceUuid: 'test-service',
+        writeCharacteristicUuid: 'test-characteristic',
+      ),
+      matchRule: BleDeviceMatchRule(deviceNames: <String>['OMAO Test']),
+    ),
+    signalFrameEncoder: const _TestFrameEncoder(),
+  );
+  late final BleDeviceProfile _discoveryProfile = ConfiguredBleDeviceProfile(
+    configuration: BleDeviceProfileConfig(
+      id: discoveryProfileId,
+      modelName: 'Test discovery profile',
       signalEndpoints: const BleSignalEndpoints(
         serviceUuid: 'test-service',
         writeCharacteristicUuid: 'test-characteristic',
@@ -1597,7 +1510,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
         reason: _sessionFailureFor(failure),
       );
     }
-    _activeProfile = discoveredDevice.candidateProfiles.single;
+    _activeProfile = _profile;
     _sessionId++;
     return _activeProfile!;
   }
@@ -1643,7 +1556,8 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
                 name: candidate.device.name,
                 rssi: candidate.device.rssi,
               ),
-              candidateProfiles: <BleDeviceProfile>[_profile],
+              candidateProfiles: <BleDeviceProfile>[_discoveryProfile],
+              candidateProducts: candidate.candidateProducts,
             ),
           )
           .toList(growable: false),

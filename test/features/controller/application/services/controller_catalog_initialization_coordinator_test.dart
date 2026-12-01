@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/database/daos/controller_dao.dart';
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/services/controller_catalog_initialization_coordinator.dart';
 import 'package:omao_app/features/controller/application/services/controller_configuration_repair_coordinator.dart';
@@ -43,6 +45,62 @@ void main() {
       expect(
         await database.controllerDaoFor().getAllFavoriteSlots(),
         hasLength(2),
+      );
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.mio-scope.initializes-vibration-authority',
+    () async {
+      final catalog = [_catalog().last];
+      final result = await _coordinator(
+        database,
+        catalog,
+        () => 1,
+        dao: database.controllerDaoFor(ConfigurationScope.omaoMio),
+        targetChannels: const {WaveformChannel.vibration},
+      ).initialize(_request(lifecycle));
+
+      expect(result, isA<ControllerCatalogInitializationSuccess>());
+      expect(
+        await database
+            .controllerDaoFor(ConfigurationScope.omaoMio)
+            .getAllWaveforms(),
+        hasLength(1),
+      );
+      expect(
+        await database
+            .controllerDaoFor(ConfigurationScope.omaoMio)
+            .getFavoriteSlotsByChannel(WaveformChannel.vibration.name),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'controller.catalog-initialization.mio-scope.coexists-with-one-authority',
+    () async {
+      final one = await _coordinator(
+        database,
+        _catalog(),
+        () => 1,
+      ).initialize(_request(lifecycle));
+      final mio = await _coordinator(
+        database,
+        [_catalog().last],
+        () => 2,
+        dao: database.controllerDaoFor(ConfigurationScope.omaoMio),
+        targetChannels: const {WaveformChannel.vibration},
+      ).initialize(_request(lifecycle));
+
+      expect(one, isA<ControllerCatalogInitializationSuccess>());
+      expect(mio, isA<ControllerCatalogInitializationSuccess>());
+      expect(await database.controllerDaoFor().getAllWaveforms(), hasLength(2));
+      expect(
+        await database
+            .controllerDaoFor(ConfigurationScope.omaoMio)
+            .getAllWaveforms(),
+        hasLength(1),
       );
     },
   );
@@ -654,6 +712,11 @@ ControllerCatalogInitializationCoordinator _coordinator(
   ControllerConfigurationRepairCoordinator? repairCoordinator,
   OfficialCatalogCacheStore? cacheStore,
   BundledOfficialCatalogSource? bundledSource,
+  ControllerDao? dao,
+  Set<WaveformChannel> targetChannels = const {
+    WaveformChannel.swing,
+    WaveformChannel.vibration,
+  },
 }) => ControllerCatalogInitializationCoordinator(
   authorityResolver:
       authorityResolver ??
@@ -665,7 +728,10 @@ ControllerCatalogInitializationCoordinator _coordinator(
   snapshotValidator: const OfficialCatalogSnapshotValidator(),
   repairCoordinator:
       repairCoordinator ??
-      ControllerConfigurationRepairCoordinator(database.controllerDaoFor()),
+      ControllerConfigurationRepairCoordinator(
+        dao ?? database.controllerDaoFor(),
+      ),
+  targetChannels: targetChannels,
   publishReadRefresh: publish,
 );
 

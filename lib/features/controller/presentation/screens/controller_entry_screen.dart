@@ -2,9 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/storage/user_storage_service.dart';
-import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_product_providers.dart';
-import '../../../device/application/connection/device_runtime_catalog.dart';
 import '../models/controller_product.dart';
 import 'controller_product_page.dart';
 import 'controller_screen.dart';
@@ -85,17 +83,6 @@ class _ControllerEntryScreenState extends ConsumerState<ControllerEntryScreen> {
       connectDevicePageBuilder: ref.watch(
         controllerConnectDevicePageBuilderProvider,
       ),
-      onProductPageSelected: (product) {
-        final matches = ref
-            .read(deviceConnectionRuntimeCatalogProvider)
-            .devices
-            .where((device) => device.product == product.productId);
-        if (matches.length != 1) return;
-        final device = matches.single;
-        ref
-            .read(controllerConnectionFlowProvider.notifier)
-            .selectCurrentDevice(device.logicalDeviceId);
-      },
     );
   }
 }

@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 
 import '../../../core/devices/models/configuration_scope.dart';
 import '../../device/domain/models/device_capability.dart';
+import '../domain/models/configuration_scope_capabilities.dart';
 import '../domain/models/waveform.dart';
 import '../domain/services/official_catalog_authority_resolver.dart';
 import '../domain/services/official_catalog_snapshot_validator.dart';
@@ -13,7 +14,8 @@ import '../domain/services/scoped_official_catalog_source.dart';
 ///
 /// MIO can initially receive ONE's source and later an independent source
 /// implementing the same port, without changing consumers.
-class BundledScopedOfficialCatalogSource implements ScopedOfficialCatalogSource {
+class BundledScopedOfficialCatalogSource
+    implements ScopedOfficialCatalogSource {
   const BundledScopedOfficialCatalogSource({
     required this.scope,
     required this.capability,
@@ -26,10 +28,7 @@ class BundledScopedOfficialCatalogSource implements ScopedOfficialCatalogSource 
 
   @override
   Future<ScopedOfficialCatalogSnapshot> read() async {
-    final expected = switch (scope) {
-      ConfigurationScope.omaoOne => {WaveformChannel.swing, WaveformChannel.vibration},
-      ConfigurationScope.omaoMio => {WaveformChannel.vibration},
-    };
+    final expected = scope.supportedWaveformChannels;
     final channels = capability.supportedChannels.toSet();
     if (channels.length != expected.length || !channels.containsAll(expected)) {
       throw ArgumentError('Capability does not match configuration scope');
@@ -38,7 +37,8 @@ class BundledScopedOfficialCatalogSource implements ScopedOfficialCatalogSource 
     if (bundled.catalogRevision <= 0 || bundled.catalogHash.trim().isEmpty) {
       throw ArgumentError('Bundled catalog identity is invalid');
     }
-    final waveforms = bundled.catalog.where((w) => channels.contains(w.channel)).toList();
+    final waveforms =
+        bundled.catalog.where((w) => channels.contains(w.channel)).toList();
     final validated = const OfficialCatalogSnapshotValidator().validate(
       waveforms,
       requiredChannels: channels,
@@ -49,9 +49,15 @@ class BundledScopedOfficialCatalogSource implements ScopedOfficialCatalogSource 
     final canonical = validated.snapshot.waveforms;
     final defaults = <WaveformChannel, List<String>>{};
     for (final channel in WaveformChannel.values.where(channels.contains)) {
-      final keys = canonical.where((w) => w.channel == channel).map((w) => w.waveformKey).toSet();
-      final selected = bundled.defaultWaveformKeysByChannel[channel] ?? const <String>[];
-      if (selected.isEmpty || selected.length > 12 ||
+      final keys =
+          canonical
+              .where((w) => w.channel == channel)
+              .map((w) => w.waveformKey)
+              .toSet();
+      final selected =
+          bundled.defaultWaveformKeysByChannel[channel] ?? const <String>[];
+      if (selected.isEmpty ||
+          selected.length > 12 ||
           selected.toSet().length != selected.length ||
           selected.any((key) => !keys.contains(key))) {
         throw ArgumentError('Invalid default slots for ${channel.name}');
@@ -70,10 +76,15 @@ class BundledScopedOfficialCatalogSource implements ScopedOfficialCatalogSource 
             'signalIntervalMs': waveform.signalIntervalMs,
             'signalDelayMs': waveform.signalDelayMs,
             'contentRevision': waveform.contentRevision,
-            'keyframes': [for (final frame in waveform.keyframes) [frame.timeMs, frame.value]],
+            'keyframes': [
+              for (final frame in waveform.keyframes)
+                [frame.timeMs, frame.value],
+            ],
           },
       ],
-      'defaults': {for (final channel in defaults.keys) channel.name: defaults[channel]},
+      'defaults': {
+        for (final channel in defaults.keys) channel.name: defaults[channel],
+      },
     };
     return ScopedOfficialCatalogSnapshot(
       scope: scope,

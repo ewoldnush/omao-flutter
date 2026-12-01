@@ -1,4 +1,6 @@
+import '../../../../core/devices/models/configuration_scope.dart';
 import '../../../device/domain/models/device_capability.dart';
+import '../models/configuration_scope_capabilities.dart';
 import '../models/waveform.dart';
 import 'official_catalog_authority_resolver.dart';
 import 'official_catalog_snapshot_validator.dart';
@@ -23,33 +25,44 @@ class MioInitialCatalog {
     required BundledOfficialCatalogSnapshot source,
     required DeviceCapability capability,
   }) {
-    if (capability.supportedChannels.length != 1 ||
-        !capability.supportsChannel(WaveformChannel.vibration)) {
+    final supportedChannels =
+        ConfigurationScope.omaoMio.supportedWaveformChannels;
+    if (capability.supportedChannels.toSet().length !=
+            supportedChannels.length ||
+        !capability.supportedChannels.toSet().containsAll(supportedChannels)) {
       throw ArgumentError('MIO requires the vibration-only capability');
     }
     if (source.catalogRevision <= 0 || source.catalogHash.trim().isEmpty) {
       throw ArgumentError('Bundled catalog identity is invalid');
     }
     final waveforms = source.catalog
-        .where((waveform) => waveform.channel == WaveformChannel.vibration)
+        .where((waveform) => supportedChannels.contains(waveform.channel))
         .toList(growable: false);
     if (const OfficialCatalogSnapshotValidator().validate(
           waveforms,
-          requiredChannels: {WaveformChannel.vibration},
-        ) is! ValidOfficialCatalogSnapshot) {
+          requiredChannels: supportedChannels,
+        )
+        is! ValidOfficialCatalogSnapshot) {
       throw ArgumentError('MIO official catalog is invalid');
     }
-    if (waveforms.isEmpty || waveforms.any((waveform) =>
-        waveform.effectiveKind != WaveformKind.official ||
-        waveform.officialKey == null ||
-        waveform.officialKey!.trim().isEmpty ||
-        waveform.waveformKey != waveform.officialKey)) {
+    if (waveforms.isEmpty ||
+        waveforms.any(
+          (waveform) =>
+              waveform.effectiveKind != WaveformKind.official ||
+              waveform.officialKey == null ||
+              waveform.officialKey!.trim().isEmpty ||
+              waveform.waveformKey != waveform.officialKey,
+        )) {
       throw ArgumentError('MIO template contains an invalid official waveform');
     }
     final keys = waveforms.map((waveform) => waveform.waveformKey).toSet();
-    final defaults = source.defaultWaveformKeysByChannel[WaveformChannel.vibration] ?? const <String>[];
-    if (keys.length != waveforms.length || defaults.isEmpty ||
-        defaults.length > 12 || defaults.toSet().length != defaults.length ||
+    final defaults =
+        source.defaultWaveformKeysByChannel[WaveformChannel.vibration] ??
+        const <String>[];
+    if (keys.length != waveforms.length ||
+        defaults.isEmpty ||
+        defaults.length > 12 ||
+        defaults.toSet().length != defaults.length ||
         defaults.any((key) => !keys.contains(key))) {
       throw ArgumentError('MIO template has invalid default slots');
     }

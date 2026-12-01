@@ -112,7 +112,10 @@ class ControllerCatalogInitializationCoordinator {
         diagnostics: metadataIssues,
       );
     }
-    final validated = _snapshotValidator.validate(resolved.catalog);
+    final validated = _snapshotValidator.validate(
+      resolved.catalog,
+      requiredChannels: _targetChannels,
+    );
     if (!request.lease.isCurrent) return _stale();
     if (validated is InvalidOfficialCatalogSnapshot) {
       return ControllerCatalogInitializationFailure(

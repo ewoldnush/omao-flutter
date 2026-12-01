@@ -406,6 +406,141 @@ void main() {
   );
 
   test(
+    'device.connection-coordinator.product-intent-filters-before-discovery-policy',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final container = _container(discovery);
+      addTearDown(() async {
+        container.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      await container
+          .read(deviceConnectionActionsProvider)
+          .startDiscovery(productIntent: OmaoProductId.omaoOne);
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(
+          id: 'one',
+          name: 'OMAO-ONE',
+          rssi: -40,
+          product: OmaoProductId.omaoOne,
+        ),
+        _candidate(
+          id: 'mio',
+          name: 'OMAO-MIO',
+          rssi: -30,
+          product: OmaoProductId.omaoMio,
+        ),
+      ]);
+      await _flush();
+
+      final operation = container.read(deviceConnectionOperationStateProvider);
+      expect(operation, isA<DeviceDiscovering>());
+      expect(
+        (operation as DeviceDiscovering).candidates.map(
+          (candidate) => candidate.displayName,
+        ),
+        <String>['OMAO-ONE'],
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.product-intent-selects-only-matching-devices',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final container = _container(discovery);
+      addTearDown(() async {
+        container.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      await container
+          .read(deviceConnectionActionsProvider)
+          .startDiscovery(productIntent: OmaoProductId.omaoOne);
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(
+          id: 'one-a',
+          name: 'OMAO-ONE A',
+          rssi: -40,
+          product: OmaoProductId.omaoOne,
+        ),
+        _candidate(
+          id: 'one-b',
+          name: 'OMAO-ONE B',
+          rssi: -50,
+          product: OmaoProductId.omaoOne,
+        ),
+        _candidate(
+          id: 'mio',
+          name: 'OMAO-MIO',
+          rssi: -20,
+          product: OmaoProductId.omaoMio,
+        ),
+      ]);
+      await _flush();
+
+      final operation = container.read(deviceConnectionOperationStateProvider);
+      expect(operation, isA<DeviceCandidateSelectionRequired>());
+      expect(
+        (operation as DeviceCandidateSelectionRequired).candidates.map(
+          (candidate) => candidate.displayName,
+        ),
+        <String>['OMAO-ONE A', 'OMAO-ONE B'],
+      );
+    },
+  );
+
+  test(
+    'device.connection-coordinator.product-intent-completes-without-mismatched-device',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _PendingConnectRegistry(discovery);
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+      container.read(sessionLifecycleProvider).beginSession('device-user');
+
+      await container
+          .read(deviceConnectionActionsProvider)
+          .startDiscovery(productIntent: OmaoProductId.omaoOne);
+      await discovery.firstSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(
+          id: 'mio',
+          name: 'OMAO-MIO',
+          rssi: -30,
+          product: OmaoProductId.omaoMio,
+        ),
+      ]);
+      await _flush();
+      await discovery.close();
+      await _flush();
+
+      expect(registry.connectCalls, 0);
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceDiscoveryCompleted>().having(
+          (state) => state.reason,
+          'reason',
+          DeviceDiscoveryCompletionReason.noCandidates,
+        ),
+      );
+    },
+  );
+
+  test(
     'device.connection-policy.single-candidate.schedules-auto-connect',
     () async {
       final discovery = _RecordingDiscovery();
@@ -724,9 +859,17 @@ void main() {
       });
 
       await _connectConfirmed(container, discovery);
-      await container
+      final disconnect = container
           .read(deviceConnectionActionsProvider)
           .disconnect('device');
+      expect(
+        container
+            .read(deviceRuntimeStoreProvider)
+            .devicesByLogicalDeviceId['device']
+            ?.connectionState,
+        DeviceConnectionState.disconnecting,
+      );
+      await disconnect;
 
       expect(
         container.read(deviceRuntimeProvider('device'))?.connectionSessionId,
@@ -1989,9 +2132,20 @@ void main() {
             ),
           );
 
-      await container
+      final disconnect = container
           .read(deviceConnectionActionsProvider)
           .disconnect('device');
+
+      final disconnecting =
+          container
+              .read(deviceRuntimeStoreProvider)
+              .devicesByLogicalDeviceId['device'];
+      expect(
+        disconnecting?.connectionState,
+        DeviceConnectionState.disconnecting,
+      );
+      expect(disconnecting?.isOutputAvailable, isFalse);
+      await disconnect;
 
       expect(events, <String>['terminate:device#7', 'disconnect:device']);
       expect(registry.expectedConnectionSessionIds, <int?>[7]);
@@ -2077,6 +2231,12 @@ void main() {
             .containsKey('device'),
         isTrue,
       );
+      final restored =
+          container
+              .read(deviceRuntimeStoreProvider)
+              .devicesByLogicalDeviceId['device'];
+      expect(restored?.connectionState, DeviceConnectionState.ready);
+      expect(restored?.isOutputAvailable, isTrue);
     },
   );
 
@@ -2135,10 +2295,13 @@ BleDiscoveredDevice _candidate({
   required String id,
   required String name,
   required int rssi,
+  OmaoProductId? product,
 }) => BleDiscoveredDevice(
   device: BleDevice(id: id, name: name, rssi: rssi),
   advertisement: BleScanAdvertisement(deviceId: id, name: name, rssi: rssi),
   candidateProfiles: const [],
+  candidateProducts:
+      product == null ? const <OmaoProductId>{} : <OmaoProductId>{product},
 );
 
 Never _unusedManager() => throw UnimplementedError();
@@ -2155,7 +2318,12 @@ Future<void> _connectConfirmed(
   await actions.startDiscovery(productIntent: productIntent);
   await discovery.firstSubscription;
   discovery.emit(<BleDiscoveredDevice>[
-    _candidate(id: 'candidate', name: 'Confirmed OMAO', rssi: -40),
+    _candidate(
+      id: 'candidate',
+      name: 'Confirmed OMAO',
+      rssi: -40,
+      product: productIntent,
+    ),
   ]);
   await _flush();
   final ref =

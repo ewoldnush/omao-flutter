@@ -4,6 +4,7 @@ import '../../../../core/devices/models/omao_product_id.dart';
 import '../../../device/application/connection/device_runtime_catalog.dart';
 import '../../../controller/application/providers/controller_providers.dart';
 import '../../../controller/application/models/mio_controller_preset.dart';
+import '../../../controller/application/providers/mio_controller_preset_providers.dart';
 import '../../../controller/domain/models/controller_preset_candidates.dart';
 import '../../../controller/domain/models/waveform.dart';
 import '../models/resonance_motor.dart';
@@ -36,14 +37,15 @@ final activeResonanceMotorsProvider = Provider<List<ResonanceMotorDescriptor>>((
 
 /// Productized control read model used by the panel and preset picker.
 ///
-/// ONE adapts the existing Controller candidates and selection state, while
-/// MIO owns its own candidate/selection/intensity state. The return value stays
-/// asynchronous only when active ONE motors need their shared catalog.
+/// ONE and MIO both read candidates from committed scoped catalogs.
 final activeResonanceMotorControlsProvider =
     Provider<AsyncValue<List<ResonanceMotorControlState>>>((ref) {
       final motors = ref.watch(activeResonanceMotorsProvider);
       final includesOne = motors.any(
         (motor) => motor.product == OmaoProductId.omaoOne,
+      );
+      final includesMio = motors.any(
+        (motor) => motor.product == OmaoProductId.omaoMio,
       );
       final mioState = ref.watch(mioControllerStateNotifierProvider);
       final resonanceIntensity = ref.watch(resonanceIntensityNotifierProvider);
@@ -52,6 +54,7 @@ final activeResonanceMotorControlsProvider =
 
       List<ResonanceMotorControlState> controls(
         ControllerPresetCandidates? oneCandidates,
+        MioControllerPresetCandidates? mioCandidates,
       ) {
         return List<ResonanceMotorControlState>.unmodifiable([
           for (final motor in motors)
@@ -71,7 +74,7 @@ final activeResonanceMotorControlsProvider =
               ResonanceMotorId.mioSuction => ResonanceMotorControlState(
                 motor: motor,
                 candidates: List<ResonanceMotorPreset>.unmodifiable([
-                  for (final preset in mioControllerPresetCandidates.presets)
+                  for (final preset in mioCandidates!.presets)
                     ResonanceMotorPreset(
                       id: MioControllerPresetCandidates.idFor(preset),
                       name: preset.waveform.name,
@@ -91,10 +94,26 @@ final activeResonanceMotorControlsProvider =
         ]);
       }
 
-      if (!includesOne) return AsyncData(controls(null));
-      return ref
-          .watch(oneControllerPresetCandidatesProvider)
-          .whenData(controls);
+      final AsyncValue<ControllerPresetCandidates?> oneCandidates =
+          includesOne
+              ? ref.watch(oneControllerPresetCandidatesProvider)
+              : const AsyncData<ControllerPresetCandidates?>(null);
+      final AsyncValue<MioControllerPresetCandidates?> mioCandidates =
+          includesMio
+              ? ref.watch(mioControllerPresetCandidatesProvider)
+              : const AsyncData<MioControllerPresetCandidates?>(null);
+      if (oneCandidates.hasValue && mioCandidates.hasValue) {
+        return AsyncData(
+          controls(oneCandidates.requireValue, mioCandidates.requireValue),
+        );
+      }
+      if (oneCandidates case AsyncError(:final error, :final stackTrace)) {
+        return AsyncError(error, stackTrace);
+      }
+      if (mioCandidates case AsyncError(:final error, :final stackTrace)) {
+        return AsyncError(error, stackTrace);
+      }
+      return const AsyncLoading();
     });
 
 ResonanceMotorControlState _oneControl({

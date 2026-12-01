@@ -64,6 +64,7 @@ class AppDatabase extends _$AppDatabase {
         await customStatement('PRAGMA foreign_keys = ON');
         // Pre-release v15 development databases can lack the scope columns.
         await _ensureControllerConfigurationScopeColumns();
+        await _ensureScopedWaveformKeyUniqueness();
 
         await _ensureScopedOfficialCatalogState();
         await _ensureFavoriteSlotScopeTriggers();
@@ -193,6 +194,145 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// Repairs pre-release v15 databases that were already marked as v15 while
+  /// still carrying the former global `waveform_key` unique constraint.
+  ///
+  /// v15 is not released, so this is a startup preflight rather than a new
+  /// schema-version boundary. New and normally upgraded v15 databases already
+  /// have the composite constraint declared by [Waveforms].
+  Future<void> _ensureScopedWaveformKeyUniqueness() async {
+    if (!await _tableExists('waveforms')) return;
+
+    await transaction(() async {
+      final indexes = await customSelect('PRAGMA index_list(waveforms)').get();
+      final hasScopedUniqueKey = await Future.wait(
+        indexes.where((index) => index.read<int>('unique') == 1).map((
+          index,
+        ) async {
+          final name = index.read<String>('name');
+          final columns =
+              await customSelect(
+                'PRAGMA index_info(${_quoteIdentifier(name)})',
+              ).get();
+          final columnNames =
+              columns.map((column) => column.read<String>('name')).toSet();
+          return columnNames.length == 2 &&
+              columnNames.containsAll(const [
+                'configuration_scope',
+                'waveform_key',
+              ]);
+        }),
+      ).then((results) => results.any((result) => result));
+      if (hasScopedUniqueKey) return;
+
+      final waveforms = await _readControllerTableIfPresent('waveforms');
+      final keyframes = await _readControllerTableIfPresent(
+        'waveform_keyframes',
+      );
+      final slots = await _readControllerTableIfPresent('favorite_slots');
+
+      await customStatement('DROP TABLE IF EXISTS favorite_slots');
+      await customStatement('DROP TABLE IF EXISTS waveform_keyframes');
+      await customStatement('DROP TABLE IF EXISTS waveforms');
+      await customStatement('''
+      CREATE TABLE waveforms (
+        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        configuration_scope TEXT NOT NULL DEFAULT 'omao_one',
+        waveform_key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK (channel IN ('swing', 'vibration')),
+        duration_ms INTEGER NOT NULL DEFAULT 8000,
+        signal_interval_ms INTEGER NOT NULL DEFAULT 200,
+        signal_delay_ms INTEGER NOT NULL DEFAULT 0,
+        kind TEXT NOT NULL DEFAULT 'official' CHECK (kind IN ('official', 'custom')),
+        official_key TEXT,
+        content_revision INTEGER,
+        is_built_in INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        CHECK (
+          (kind = 'official' AND waveform_key GLOB 'official.?*'
+            AND official_key IS NOT NULL AND official_key = waveform_key
+            AND content_revision IS NOT NULL AND is_built_in = 1)
+          OR
+          (kind = 'custom' AND waveform_key GLOB 'custom:?*'
+            AND official_key IS NULL AND content_revision IS NULL AND is_built_in = 0)
+        ),
+        UNIQUE (configuration_scope, waveform_key)
+      )
+      ''');
+      await customStatement('''
+      CREATE TABLE waveform_keyframes (
+        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        waveform_id INTEGER NOT NULL REFERENCES waveforms(id),
+        time_ms INTEGER NOT NULL,
+        value INTEGER NOT NULL CHECK (value BETWEEN 0 AND 100),
+        UNIQUE (waveform_id, time_ms)
+      )
+      ''');
+      await customStatement('''
+      CREATE TABLE favorite_slots (
+        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        configuration_scope TEXT NOT NULL DEFAULT 'omao_one',
+        channel TEXT NOT NULL CHECK (channel IN ('swing', 'vibration')),
+        page INTEGER NOT NULL,
+        slot_index INTEGER NOT NULL,
+        waveform_id INTEGER NOT NULL REFERENCES waveforms(id) ON DELETE RESTRICT,
+        UNIQUE (configuration_scope, channel, page, slot_index),
+        UNIQUE (waveform_id)
+      )
+      ''');
+
+      for (final row in waveforms) {
+        await customStatement(
+          'INSERT INTO waveforms '
+          '(id, configuration_scope, waveform_key, name, channel, duration_ms, '
+          'signal_interval_ms, signal_delay_ms, kind, official_key, '
+          'content_revision, is_built_in, created_at, updated_at) '
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [
+            row['id'],
+            row['configuration_scope'] ?? 'omao_one',
+            row['waveform_key'],
+            row['name'],
+            row['channel'],
+            row['duration_ms'],
+            row['signal_interval_ms'],
+            row['signal_delay_ms'],
+            row['kind'],
+            row['official_key'],
+            row['content_revision'],
+            row['is_built_in'],
+            row['created_at'],
+            row['updated_at'],
+          ],
+        );
+      }
+      for (final row in keyframes) {
+        await customStatement(
+          'INSERT INTO waveform_keyframes (id, waveform_id, time_ms, value) '
+          'VALUES (?, ?, ?, ?)',
+          [row['id'], row['waveform_id'], row['time_ms'], row['value']],
+        );
+      }
+      for (final row in slots) {
+        await customStatement(
+          'INSERT INTO favorite_slots '
+          '(id, configuration_scope, channel, page, slot_index, waveform_id) '
+          'VALUES (?, ?, ?, ?, ?, ?)',
+          [
+            row['id'],
+            row['configuration_scope'] ?? 'omao_one',
+            row['channel'],
+            row['page'],
+            row['slot_index'],
+            row['waveform_id'],
+          ],
+        );
+      }
+    });
+  }
+
   /// Preserve the old ONE identity with its original hash scheme. The new
   /// scope-specific hash must not be compared to the old bundled hash.
   Future<void> _ensureScopedOfficialCatalogState() async {
@@ -217,8 +357,7 @@ class AppDatabase extends _$AppDatabase {
     ''');
   }
 
-  /// Tags existing v14 configuration as ONE. Composite uniqueness and
-  /// scoped queries are introduced separately before MIO storage is enabled.
+  /// Tags legacy controller configuration as ONE for pre-release v15 repair.
   Future<void> _ensureControllerConfigurationScopeColumns() async {
     for (final table in const [
       'waveforms',

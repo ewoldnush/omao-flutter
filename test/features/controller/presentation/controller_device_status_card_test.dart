@@ -1,3 +1,5 @@
+import 'dart:ui' show Tristate;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,9 +8,8 @@ import 'package:omao_app/features/controller/presentation/widgets/controller_dev
 
 void main() {
   testWidgets(
-    'controller.connection.current-device-selector.invokes-target-picker',
+    'controller.connection.status-card.omits-global-device-selector',
     (tester) async {
-      var didRequestPicker = false;
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
@@ -18,7 +19,6 @@ void main() {
                 batteryLevel: 80,
                 connectionStatus: DeviceConnectionStatus.connected,
                 onConnectionTap: () {},
-                onEditTap: () => didRequestPicker = true,
               ),
             ),
           ),
@@ -26,11 +26,46 @@ void main() {
       );
 
       final selector = find.bySemanticsLabel('选择当前操作设备');
-      expect(selector, findsOneWidget);
-
-      await tester.tap(selector);
-
-      expect(didRequestPicker, isTrue);
+      expect(selector, findsNothing);
     },
   );
+
+  testWidgets('controller.connection.status-card.transitions.disable-toggle', (
+    tester,
+  ) async {
+    var taps = 0;
+    for (final transition in <
+      (DeviceConnectionStatus status, String statusLabel, String buttonLabel)
+    >[
+      (DeviceConnectionStatus.connecting, '设备连接中', '连接中'),
+      (DeviceConnectionStatus.disconnecting, '设备正在断开', '断开中'),
+    ]) {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: ControllerDeviceStatusCard(
+                deviceName: 'OMAO MIO',
+                batteryLevel: 80,
+                connectionStatus: transition.$1,
+                onConnectionTap: () => taps++,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.bySemanticsLabel(transition.$2), findsOneWidget);
+      final toggle = find.bySemanticsLabel(transition.$3);
+      expect(
+        tester.getSemantics(toggle).flagsCollection.isEnabled,
+        Tristate.isFalse,
+      );
+
+      await tester.tap(toggle);
+      await tester.pump();
+    }
+
+    expect(taps, 0);
+  });
 }

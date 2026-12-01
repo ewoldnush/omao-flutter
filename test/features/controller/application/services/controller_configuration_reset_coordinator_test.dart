@@ -4,10 +4,13 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/database/app_database.dart'
     hide FavoriteSlot, Waveform, WaveformKeyframe;
+import 'package:omao_app/core/database/daos/controller_dao.dart';
+import 'package:omao_app/core/devices/models/configuration_scope.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/services/controller_configuration_repair_coordinator.dart';
 import 'package:omao_app/features/controller/application/services/controller_configuration_reset_coordinator.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
+import 'package:omao_app/features/controller/domain/models/configuration_scope_capabilities.dart';
 import 'package:omao_app/features/controller/domain/services/official_catalog_authority_resolver.dart';
 import 'package:omao_app/features/controller/domain/services/official_catalog_snapshot_validator.dart';
 
@@ -82,6 +85,33 @@ void main() {
       expect(
         success.repairSummary.usedAuthorityDefaultChannels,
         WaveformChannel.values.toSet(),
+      );
+    },
+  );
+
+  test(
+    'controller.configuration-reset.mio-scope.rebuilds-vibration-authority',
+    () async {
+      final mioDao = database.controllerDaoFor(ConfigurationScope.omaoMio);
+      final result = await _coordinator(
+        database,
+        [_catalog().last],
+        () => 1,
+        dao: mioDao,
+        targetChannels: ConfigurationScope.omaoMio.supportedWaveformChannels,
+      ).reset(_request(lifecycle));
+
+      expect(result, isA<ControllerConfigurationResetSuccess>());
+      expect(await mioDao.getAllWaveforms(), hasLength(1));
+      expect(
+        await mioDao.getFavoriteSlotsByChannel(WaveformChannel.vibration.name),
+        hasLength(1),
+      );
+      expect(
+        (result as ControllerConfigurationResetSuccess)
+            .repairSummary
+            .usedAuthorityDefaultChannels,
+        {WaveformChannel.vibration},
       );
     },
   );
@@ -381,6 +411,11 @@ ControllerConfigurationResetCoordinator _coordinator(
   ControllerConfigurationRepairCoordinator? repairCoordinator,
   OfficialCatalogCacheStore? cacheStore,
   BundledOfficialCatalogSource? bundledSource,
+  ControllerDao? dao,
+  Set<WaveformChannel> targetChannels = const {
+    WaveformChannel.swing,
+    WaveformChannel.vibration,
+  },
 }) => ControllerConfigurationResetCoordinator(
   authorityResolver:
       authorityResolver ??
@@ -392,7 +427,10 @@ ControllerConfigurationResetCoordinator _coordinator(
   snapshotValidator: const OfficialCatalogSnapshotValidator(),
   repairCoordinator:
       repairCoordinator ??
-      ControllerConfigurationRepairCoordinator(database.controllerDaoFor()),
+      ControllerConfigurationRepairCoordinator(
+        dao ?? database.controllerDaoFor(),
+      ),
+  targetChannels: targetChannels,
   publishReadRefresh: publish,
 );
 

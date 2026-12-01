@@ -78,7 +78,7 @@ void main() {
   });
 
   test('controller.catalog.scope.rejects-mismatched-capability', () async {
-    final source = const DeviceOfficialCatalogSources().forScope(
+    final source = DeviceOfficialCatalogSources().forScope(
       ConfigurationScope.omaoOne,
       mioCapability,
     );

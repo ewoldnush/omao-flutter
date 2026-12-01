@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
@@ -5,6 +7,11 @@ import 'package:omao_app/features/device/application/connection/device_runtime_c
 import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
 import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/providers/mio_controller_preset_providers.dart';
+import 'package:omao_app/features/controller/application/models/mio_controller_preset.dart';
+import 'package:omao_app/features/controller/domain/models/controller_preset_candidates.dart';
+import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
+import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/resonance/application/models/resonance_motor.dart';
 import 'package:omao_app/features/resonance/application/providers/resonance_motor_providers.dart';
 import 'package:riverpod/riverpod.dart';
@@ -82,15 +89,76 @@ void main() {
   });
 
   group('resonance.motor-controls', () {
-    test('keeps-mio-selection-and-intensity-independent-from-one', () {
+    test('mio-catalog-loading-blocks-controls', () async {
+      final candidates = Completer<MioControllerPresetCandidates>();
       final container = ProviderContainer(
         overrides: [
           activeResonanceMotorsProvider.overrideWithValue(const [
             ResonanceMotorDescriptor(ResonanceMotorId.mioSuction),
           ]),
+          mioControllerPresetCandidatesProvider.overrideWith(
+            (ref) => candidates.future,
+          ),
         ],
       );
       addTearDown(container.dispose);
+
+      expect(
+        container.read(activeResonanceMotorControlsProvider).isLoading,
+        isTrue,
+      );
+
+      candidates.complete(_mioCandidates());
+      await container.read(mioControllerPresetCandidatesProvider.future);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        container.read(activeResonanceMotorControlsProvider).requireValue,
+        hasLength(1),
+      );
+    });
+
+    test('mio-catalog-error-propagates', () async {
+      final container = ProviderContainer(
+        overrides: [
+          activeResonanceMotorsProvider.overrideWithValue(const [
+            ResonanceMotorDescriptor(ResonanceMotorId.mioSuction),
+          ]),
+          mioControllerPresetCandidatesProvider.overrideWith(
+            (ref) => Future<MioControllerPresetCandidates>.error(
+              StateError('catalog blocked'),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(mioControllerPresetCandidatesProvider.future),
+        throwsA(isA<StateError>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final controls = container.read(activeResonanceMotorControlsProvider);
+      expect(controls.hasError, isTrue);
+      expect(controls.error, isA<StateError>());
+    });
+
+    test('keeps-mio-selection-and-intensity-independent-from-one', () async {
+      final container = ProviderContainer(
+        overrides: [
+          activeResonanceMotorsProvider.overrideWithValue(const [
+            ResonanceMotorDescriptor(ResonanceMotorId.mioSuction),
+          ]),
+          mioControllerPresetCandidatesProvider.overrideWith(
+            (ref) async => _mioCandidates(),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(mioControllerPresetCandidatesProvider.future);
+      await Future<void>.delayed(Duration.zero);
 
       final initial =
           container
@@ -98,14 +166,14 @@ void main() {
               .requireValue
               .single;
       expect(initial.motor.id, ResonanceMotorId.mioSuction);
-      expect(initial.selectedPreset?.name, '默认吮吸');
+      expect(initial.selectedPreset, isNull);
       expect(initial.intensity, 0);
       expect(initial.isOutputImplemented, isTrue);
 
       final notifier = container.read(
         mioControllerStateNotifierProvider.notifier,
       );
-      expect(notifier.selectPreset('mio.suction.rhythm'), isTrue);
+      expect(notifier.selectPreset('official.vibration.2'), isTrue);
       expect(notifier.selectPreset('controller:1002'), isFalse);
       notifier.setStrength(123);
 
@@ -114,35 +182,68 @@ void main() {
               .read(activeResonanceMotorControlsProvider)
               .requireValue
               .single;
-      expect(updated.selectedPresetId, 'mio.suction.rhythm');
+      expect(updated.selectedPresetId, 'official.vibration.2');
       expect(updated.intensity, 100);
       expect(updated.candidates.map((candidate) => candidate.id), [
-        'mio.suction.default',
-        'mio.suction.rhythm',
+        'official.vibration.1',
+        'official.vibration.2',
       ]);
     });
 
-    test('resets-mio-state-when-account-session-terminates', () {
-      final container = ProviderContainer();
+    test('resets-mio-state-when-account-session-terminates', () async {
+      final container = ProviderContainer(
+        overrides: [
+          mioControllerPresetCandidatesProvider.overrideWith(
+            (ref) async => _mioCandidates(),
+          ),
+        ],
+      );
       addTearDown(container.dispose);
+      await container.read(mioControllerPresetCandidatesProvider.future);
       final lifecycle = container.read(sessionLifecycleProvider);
       final notifier = container.read(
         mioControllerStateNotifierProvider.notifier,
       );
 
       lifecycle.beginSession('mio-user');
-      expect(notifier.selectPreset('mio.suction.rhythm'), isTrue);
+      expect(notifier.selectPreset('official.vibration.2'), isTrue);
       notifier.setStrength(66);
       final termination = lifecycle.beginTermination(
         SessionTerminationReason.accountSwitch,
       );
 
       final resetState = container.read(mioControllerStateNotifierProvider);
-      expect(resetState.selectedPresetId, 'mio.suction.default');
+      expect(resetState.selectedPresetId, isNull);
       expect(resetState.intensity, 0);
       lifecycle.completeTermination(termination);
     });
   });
+}
+
+MioControllerPresetCandidates _mioCandidates() => MioControllerPresetCandidates(
+  presets: [
+    _mioPreset('official.vibration.1', '默认官方吮吸', 0),
+    _mioPreset('official.vibration.2', '律动官方吮吸', 1),
+  ],
+);
+
+ResolvedFavoriteSlotPreset _mioPreset(String key, String name, int index) {
+  final waveform = Waveform(
+    id: key.hashCode,
+    waveformKey: key,
+    officialKey: key,
+    name: name,
+    channel: WaveformChannel.vibration,
+  );
+  return ResolvedFavoriteSlotPreset(
+    slot: FavoriteSlot(
+      channel: WaveformChannel.vibration,
+      page: 0,
+      index: index,
+      waveformId: waveform.id,
+    ),
+    waveform: waveform,
+  );
 }
 
 DeviceRuntimeSnapshot _connection(OmaoProductId product) {

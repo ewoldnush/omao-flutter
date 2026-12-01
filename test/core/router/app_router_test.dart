@@ -58,6 +58,31 @@ void main() {
     await harness.dispose(tester);
   });
 
+  testWidgets('controller.editor.mio-offline-route-preserves-mio-scope', (
+    tester,
+  ) async {
+    final harness = _RouterHarness(
+      user: const User(id: '7', phone: '13800138000'),
+    );
+    await tester.pumpWidget(harness.widget);
+
+    const context = ControllerEditorRouteContext(
+      scope: ConfigurationScope.omaoMio,
+      channel: WaveformChannel.vibration,
+    );
+    harness.router.goNamed(RouteNames.editWaveformsMain, extra: context);
+    await tester.pumpAndSettle();
+
+    // The scope survives without a currently connected Device runtime entry;
+    // only device-context revalidation is skipped in this offline case.
+    final editor = tester.widget<EditWaveformsMainScreen>(
+      find.byType(EditWaveformsMainScreen),
+    );
+    expect(editor.routeContext?.scope, ConfigurationScope.omaoMio);
+    expect(editor.routeContext?.logicalDeviceId, isNull);
+    await harness.dispose(tester);
+  });
+
   testWidgets('core.router.unauthenticated.redirects-to-login', (tester) async {
     final harness = _RouterHarness(user: null);
     await tester.pumpWidget(harness.widget);

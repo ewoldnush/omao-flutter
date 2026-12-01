@@ -334,12 +334,13 @@ class DeviceControlManager {
     final key = '$logicalDeviceId#$connectionSessionId';
     late final StreamController<DeviceOutputDomainAvailability> controller;
     StreamSubscription<DeviceOutputDomainAvailability>? subscription;
-    controller = StreamController<DeviceOutputDomainAvailability>(
-      sync: true,
+    controller = StreamController<DeviceOutputDomainAvailability>.broadcast(
       onListen: () {
-        // StreamController invokes onListen synchronously from listen().
-        // Registration and the initial snapshot are therefore ordered before
-        // the caller can cause a state transition.
+        // A StreamProvider may detach and reattach while its target family
+        // changes during a disconnect. Keep this boundary broadcast and
+        // asynchronous: a synchronous initial value can otherwise mutate the
+        // Riverpod dependency graph while it is being iterated.
+        if (subscription != null) return;
         _watchSerial.run(() {
           if (_disposed || controller.isClosed) return;
           subscription = _domainController(
@@ -353,7 +354,11 @@ class DeviceControlManager {
           );
         });
       },
-      onCancel: () => subscription?.cancel(),
+      onCancel: () {
+        final active = subscription;
+        subscription = null;
+        if (active != null) unawaited(active.cancel());
+      },
     );
     return controller.stream;
   }
@@ -361,9 +366,9 @@ class DeviceControlManager {
   Stream<DeviceOutputControlState> watch(DeviceSignalControlTarget target) {
     late final StreamController<DeviceOutputControlState> controller;
     StreamSubscription<DeviceOutputControlState>? subscription;
-    controller = StreamController<DeviceOutputControlState>(
-      sync: true,
+    controller = StreamController<DeviceOutputControlState>.broadcast(
       onListen: () {
+        if (subscription != null) return;
         _watchSerial.run(() {
           if (_disposed || controller.isClosed) return;
           subscription = _stateController(
@@ -372,7 +377,11 @@ class DeviceControlManager {
           controller.add(stateOf(target));
         });
       },
-      onCancel: () => subscription?.cancel(),
+      onCancel: () {
+        final active = subscription;
+        subscription = null;
+        if (active != null) unawaited(active.cancel());
+      },
     );
     return controller.stream;
   }
@@ -624,7 +633,14 @@ class DeviceControlManager {
     if (slot == null) return _targetUnavailable();
     if (!slot.isActive(grant)) return _grantRevoked();
     if (!_isValid(frame)) return _invalidFrame();
-    if (!frame.levels.keys.every(slot.adapter.supportedChannels.contains)) {
+    // Schedulers emit a complete logical frame so multi-motor devices receive
+    // both channels together. A single-motor target must be allowed to ignore
+    // a zero-strength placeholder for its absent channel (for example MIO
+    // receives `{swing: 0, vibration: n}`). A non-zero value for an absent
+    // channel remains an explicit unsupported-output error.
+    if (!frame.levels.entries
+        .where((entry) => entry.value != 0)
+        .every((entry) => slot.adapter.supportedChannels.contains(entry.key))) {
       return _unsupportedChannel();
     }
     final result = await _scheduleFrame(slot, grant, frame);
@@ -700,14 +716,21 @@ class DeviceControlManager {
     );
     slot.frame = task;
 
-    // Do not leave an already-running frame active during a new frame's
-    // delay. The queued start below is ordered after this safety stop.
-    if (previousWasStarted) {
+    final acceptedAt = _clock.now;
+    final delay = Duration(milliseconds: frame.delayMs ?? 0);
+    // A continuous, immediately-starting refresh replaces the sender's
+    // current frame directly. Stopping it in between cancels the sender's
+    // 200ms write tick, so a controller scheduler at the same cadence can
+    // repeatedly emit only zero-strength safety frames and never reach the
+    // peripheral with its non-zero frame.
+    //
+    // A delayed replacement is different: the existing frame must be stopped
+    // before the requested delay begins, otherwise it would keep running
+    // during the gap. The queued start below remains ordered after that stop.
+    if (previousWasStarted && delay > Duration.zero) {
       unawaited(_stopReplacedFrame(slot));
     }
 
-    final acceptedAt = _clock.now;
-    final delay = Duration(milliseconds: frame.delayMs ?? 0);
     final duration =
         frame.durationMs == null
             ? null

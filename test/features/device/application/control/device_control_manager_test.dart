@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_output_stop_registry.dart';
@@ -252,6 +253,46 @@ void main() {
   });
 
   test(
+    'device.control-manager.accepts-zero-placeholder-for-unsupported-channel',
+    () async {
+      final submitted = <DeviceSignalFrame>[];
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, _) async => const DeviceOutputStopSucceeded(),
+          supportedChannels: const <WaveformChannel>{WaveformChannel.vibration},
+          onSubmit: (_, frame) async {
+            submitted.add(frame);
+            return const DeviceOutputAdapterSubmitted();
+          },
+        ),
+      );
+      final target = _target(session: 1);
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+      final grant =
+          (await manager.acquireOutput(
+                    target: target,
+                    owner: DeviceOutputOwner.preset,
+                  )
+                  as DeviceOutputGranted)
+              .grant;
+
+      expect(
+        (await grant.output.submit(
+          DeviceSignalFrame(
+            levels: const <WaveformChannel, int>{
+              WaveformChannel.swing: 0,
+              WaveformChannel.vibration: 66,
+            },
+          ),
+        )).status,
+        DeviceOutputSubmissionStatus.accepted,
+      );
+      expect(submitted, hasLength(1));
+      expect(submitted.single.levelOf(WaveformChannel.vibration), 66);
+    },
+  );
+
+  test(
     'device.control-manager.owns-delay-and-duration-with-injected-clock',
     () async {
       final clock = _FakeClock();
@@ -361,6 +402,52 @@ void main() {
 
       clock.elapse(const Duration(milliseconds: 20));
       await _flush();
+      expect(submitted, hasLength(2));
+      expect(submitted.last.levelOf(WaveformChannel.vibration), 90);
+    },
+  );
+
+  test(
+    'device.control-manager.immediate-frame-refresh-does-not-safety-stop',
+    () async {
+      var idleCalls = 0;
+      final submitted = <DeviceSignalFrame>[];
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, _) async => const DeviceOutputStopSucceeded(),
+          onSubmit: (_, frame) async {
+            submitted.add(frame);
+            return const DeviceOutputAdapterSubmitted();
+          },
+          onIdle: (_) async {
+            idleCalls += 1;
+            return const DeviceOutputAdapterSubmitted();
+          },
+        ),
+      );
+      final target = _target(session: 1);
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+      final grant =
+          (await manager.acquireOutput(
+                    target: target,
+                    owner: DeviceOutputOwner.preset,
+                  )
+                  as DeviceOutputGranted)
+              .grant;
+
+      await grant.output.submit(
+        DeviceSignalFrame(
+          levels: const <WaveformChannel, int>{WaveformChannel.vibration: 40},
+        ),
+      );
+      await grant.output.submit(
+        DeviceSignalFrame(
+          levels: const <WaveformChannel, int>{WaveformChannel.vibration: 90},
+        ),
+      );
+      await _flush();
+
+      expect(idleCalls, 0);
       expect(submitted, hasLength(2));
       expect(submitted.last.levelOf(WaveformChannel.vibration), 90);
     },
@@ -835,6 +922,95 @@ void main() {
   );
 
   test(
+    'device.control-manager.watch.allows-provider-relisten-after-disconnect',
+    () async {
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, _) async => const DeviceOutputStopSucceeded(),
+        ),
+      );
+      final target = _target(session: 1);
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+
+      final states = manager.watch(target);
+      final first = <DeviceOutputControlState>[];
+      final second = <DeviceOutputControlState>[];
+      final firstSubscription = states.listen(first.add);
+      final secondSubscription = states.listen(second.add);
+      await _flush();
+
+      expect(first.single.status, DeviceOutputControlStatus.idle);
+      expect(second, isEmpty);
+      manager.setProductConflictFence(
+        keys: const <DeviceExactSessionKey>[
+          DeviceExactSessionKey(
+            logicalDeviceId: 'device',
+            connectionSessionId: 1,
+          ),
+        ],
+        active: true,
+      );
+      await _flush();
+      expect(first.last.status, DeviceOutputControlStatus.revoked);
+      expect(second.single.status, DeviceOutputControlStatus.revoked);
+
+      await firstSubscription.cancel();
+      await secondSubscription.cancel();
+
+      expect((await states.first).status, DeviceOutputControlStatus.revoked);
+    },
+  );
+
+  test(
+    'device.control-manager.watch.provider-rebuilds-after-external-disconnect',
+    () async {
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, _) async => const DeviceOutputStopSucceeded(),
+        ),
+      );
+      final target = _target(session: 1);
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+      final activeTarget = StateProvider<DeviceSignalControlTarget?>(
+        (_) => target,
+      );
+      var builds = 0;
+      final observed = StreamProvider.autoDispose<DeviceOutputControlState>((
+        ref,
+      ) {
+        builds++;
+        final currentTarget = ref.watch(activeTarget);
+        return currentTarget == null
+            ? const Stream<DeviceOutputControlState>.empty()
+            : manager.watch(currentTarget);
+      });
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final snapshots = <AsyncValue<DeviceOutputControlState>>[];
+      final listener = container.listen<AsyncValue<DeviceOutputControlState>>(
+        observed,
+        (_, next) => snapshots.add(next),
+        fireImmediately: true,
+      );
+      addTearDown(listener.close);
+      await _flush();
+
+      container.read(activeTarget.notifier).state = null;
+      await _flush();
+      await _flush();
+      container.read(activeTarget.notifier).state = target;
+      await _flush();
+      await _flush();
+      container.invalidate(observed);
+      await _flush();
+      await _flush();
+
+      expect(builds, greaterThanOrEqualTo(3));
+      expect(snapshots.where((value) => value.hasError), isEmpty);
+    },
+  );
+
+  test(
     'device.control-manager.watch.delivers-atomic-initial-snapshot-and-revisions',
     () async {
       final manager = _createManager(
@@ -955,6 +1131,48 @@ void main() {
             is DeviceOutputDomainUnavailable,
         isTrue,
       );
+    },
+  );
+
+  test(
+    'device.control-manager.domain-watch.allows-provider-relisten-after-disconnect',
+    () async {
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, _) async => const DeviceOutputStopSucceeded(),
+        ),
+      );
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+
+      final domains = manager.watchOutputDomain(
+        logicalDeviceId: 'device',
+        connectionSessionId: 1,
+      );
+      final first = <DeviceOutputDomainAvailability>[];
+      final second = <DeviceOutputDomainAvailability>[];
+      final firstSubscription = domains.listen(first.add);
+      final secondSubscription = domains.listen(second.add);
+      await _flush();
+
+      expect(first.single, isA<DeviceOutputDomainReady>());
+      expect(second, isEmpty);
+      manager.setProductConflictFence(
+        keys: const <DeviceExactSessionKey>[
+          DeviceExactSessionKey(
+            logicalDeviceId: 'device',
+            connectionSessionId: 1,
+          ),
+        ],
+        active: true,
+      );
+      await _flush();
+      expect(first.last, isA<DeviceOutputDomainUnavailable>());
+      expect(second.single, isA<DeviceOutputDomainUnavailable>());
+
+      await firstSubscription.cancel();
+      await secondSubscription.cancel();
+
+      expect(await domains.first, isA<DeviceOutputDomainUnavailable>());
     },
   );
 

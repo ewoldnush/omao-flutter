@@ -18,8 +18,10 @@ class ControllerEditorContextGate extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final logicalDeviceId = routeContext.logicalDeviceId;
+    if (logicalDeviceId == null) return child;
     return ref
-        .watch(deviceContextProvider(routeContext.logicalDeviceId))
+        .watch(deviceContextProvider(logicalDeviceId))
         .when(
           loading:
               () => const Scaffold(

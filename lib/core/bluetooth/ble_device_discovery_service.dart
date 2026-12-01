@@ -4,24 +4,29 @@ import 'ble_device_profile.dart';
 import 'ble_device_profile_resolver.dart';
 import 'ble_scanner.dart';
 import 'models/ble_device.dart';
+import '../devices/models/omao_product_id.dart';
+import '../devices/profile_product_mapping.dart';
 
 class BleDiscoveredDevice {
   const BleDiscoveredDevice({
     required this.device,
     required this.advertisement,
     required this.candidateProfiles,
+    this.candidateProducts = const <OmaoProductId>{},
   });
 
   final BleDevice device;
   final BleScanAdvertisement advertisement;
   final List<BleDeviceProfile> candidateProfiles;
+  final Set<OmaoProductId> candidateProducts;
 
   /// Presentation-safe projection for a feature-facing connection gateway.
   ///
   /// The complete advertisement and profile candidates stay in Core BLE for
   /// post-connect validation; they must not be used by a feature to choose a
   /// device protocol.
-  BleDeviceCandidate get candidate => BleDeviceCandidate(device: device);
+  BleDeviceCandidate get candidate =>
+      BleDeviceCandidate(device: device, candidateProducts: candidateProducts);
 }
 
 /// A scan candidate that a feature may display and select.
@@ -30,9 +35,19 @@ class BleDiscoveredDevice {
 /// connection manager retains the matching [BleDiscoveredDevice] and uses it
 /// when establishing the selected device session.
 class BleDeviceCandidate {
-  const BleDeviceCandidate({required this.device});
+  const BleDeviceCandidate({
+    required this.device,
+    this.candidateProducts = const <OmaoProductId>{},
+  });
 
   final BleDevice device;
+
+  /// Product families inferred from advertisement-matched Profiles.
+  ///
+  /// This is safe for Device discovery policy: it exposes product identity,
+  /// not profile IDs, protocol metadata, or a way for callers to select an
+  /// encoder.
+  final Set<OmaoProductId> candidateProducts;
 }
 
 /// Discovery boundary consumed by connection orchestration.
@@ -80,6 +95,11 @@ class BleDeviceDiscoveryService implements BleDeviceDiscovery {
           ),
           advertisement: advertisement,
           candidateProfiles: List.unmodifiable(candidates),
+          candidateProducts: Set<OmaoProductId>.unmodifiable(
+            candidates
+                .map((profile) => productForBleProfile(profile.id))
+                .whereType<OmaoProductId>(),
+          ),
         );
         yield List.unmodifiable(devices.values.toList());
       }

@@ -22,6 +22,13 @@ class ControllerCatalogInitializationSucceeded
   final int authorityRevision;
   final String authorityHash;
   final int readRefreshRevision;
+
+  @override
+  String toString() =>
+      'ControllerCatalogInitializationSucceeded('
+      'authoritySource: $authoritySource, '
+      'authorityRevision: $authorityRevision, '
+      'readRefreshRevision: $readRefreshRevision)';
 }
 
 class ControllerCatalogInitializationFailed
@@ -35,11 +42,19 @@ class ControllerCatalogInitializationFailed
   final ControllerCatalogInitializationFailureCode code;
   final ControllerCatalogInitializationPhase phase;
   final List<Object> diagnostics;
+
+  @override
+  String toString() =>
+      'ControllerCatalogInitializationFailed('
+      'code: $code, phase: $phase, diagnostics: $diagnostics)';
 }
 
 class ControllerCatalogInitializationStale
     extends ControllerCatalogInitializationResult {
   const ControllerCatalogInitializationStale();
+
+  @override
+  String toString() => 'ControllerCatalogInitializationStale()';
 }
 
 enum ControllerCatalogInitializationFailureCode {

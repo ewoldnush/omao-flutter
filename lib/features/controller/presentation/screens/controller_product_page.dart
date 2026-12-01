@@ -19,6 +19,7 @@ import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../application/providers/mio_controller_preset_providers.dart';
 import '../../application/models/controller_catalog_initialization_result.dart';
+import '../../application/models/mio_controller_preset.dart';
 import '../../application/services/controller_catalog_initialization_recovery_policy.dart';
 import '../../application/services/controller_configuration_reset_coordinator.dart';
 import '../../application/services/controller_sync_presentation_gate.dart';
@@ -108,24 +109,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
         unawaited(_backgroundControlNotifier.disableSwitch());
         _retryFailedCatalogInitializationIfAllowed(_providerContainer);
       });
-    } else {
-      // MIO's catalog must be initialized even when its Future completed
-      // before this page was built.  The old build-time listener did not fire
-      // for that already-completed state, leaving the two temporary seed
-      // presets on screen instead of the scoped 12-item official directory.
-      ref.listenManual<AsyncValue<ControllerCatalogInitializationResult>>(
-        mioControllerCatalogInitializationProvider,
-        (_, next) {
-          if (next.valueOrNull is ControllerCatalogInitializationSucceeded) {
-            unawaited(
-              ref
-                  .read(mioControllerPresetCandidatesProvider.notifier)
-                  .refreshFromOfficialCatalog(),
-            );
-          }
-        },
-        fireImmediately: true,
-      );
     }
 
     ref.listenManual<ControllerConnectionFlowState>(
@@ -564,9 +547,34 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     ControllerProductConnectionView connectionFlow,
   ) {
     final uiState = ref.watch(mioControllerStateNotifierProvider);
-    final candidates = ref.watch(mioControllerPresetCandidatesProvider);
-    final isSelectedTarget =
-        connectionFlow.isConnected && connectionFlow.isSelectedControlTarget;
+    final candidatesAsync = ref.watch(mioControllerPresetCandidatesProvider);
+    return candidatesAsync.when(
+      data:
+          (candidates) => _buildMioProductReadyContent(
+            candidates: candidates,
+            uiState: uiState,
+            connectionFlow: connectionFlow,
+          ),
+      loading: () => _buildMioProductFallback(connectionFlow, const Center()),
+      error:
+          (_, __) => _buildMioProductFallback(
+            connectionFlow,
+            _buildWaveformLoadFailure(
+              message: 'MIO 官方目录暂不可用',
+              retryLabel: '重新加载',
+              onRetry:
+                  () => ref.invalidate(mioControllerPresetCandidatesProvider),
+            ),
+          ),
+    );
+  }
+
+  Widget _buildMioProductReadyContent({
+    required MioControllerPresetCandidates candidates,
+    required MioControllerUiState uiState,
+    required ControllerProductConnectionView connectionFlow,
+  }) {
+    final isConnected = connectionFlow.isConnected;
     final notifier = ref.read(mioControllerStateNotifierProvider.notifier);
     return _buildProductContent(
       product: ControllerProduct.omaoMio,
@@ -576,12 +584,13 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
           candidates: candidates,
           selectedPresetId: uiState.selectedPresetId,
           strengthIndex: _strengthIndexFromValue(uiState.intensity),
-          isEnabled: isSelectedTarget,
-          visualState:
-              isSelectedTarget
-                  ? ControllerMotorWaveformCardVisualState.ready
-                  : ControllerMotorWaveformCardVisualState.disabled,
-          unavailableMessage: isSelectedTarget ? null : '请将 MIO 设为当前控制设备',
+          // MIO follows the same split as ONE: committed configuration is
+          // always usable locally; only strength requires BLE output.
+          visualState: ControllerMotorWaveformCardVisualState.ready,
+          isStrengthEnabled: isConnected,
+          onStrengthDisabledInteraction:
+              isConnected ? null : _showConnectRequiredToast,
+          strengthSemanticHint: isConnected ? null : '请先连接设备',
           onPresetSelected: (presetId) {
             notifier.selectPreset(
               presetId,
@@ -609,23 +618,35 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     );
   }
 
+  Widget _buildMioProductFallback(
+    ControllerProductConnectionView connectionFlow,
+    Widget content,
+  ) => _buildProductContent(
+    product: ControllerProduct.omaoMio,
+    connectionFlow: connectionFlow,
+    cards: [content],
+  );
+
   Widget _buildOneProductContent(
     ControllerPresetCandidates candidates,
     OneControllerUiState uiState,
     ControllerProductConnectionView connectionFlow,
   ) {
     final isStoryControl =
-        ref.watch(controllerSelectedOutputControlStateProvider)?.activeOwner ==
+        ref
+            .watch(
+              controllerProductOutputControlStateProvider(
+                ControllerProduct.omaoOne.productId,
+              ),
+            )
+            ?.activeOwner ==
         DeviceOutputOwner.story;
-    final strengthEnabled =
-        connectionFlow.isConnected &&
-        connectionFlow.isSelectedControlTarget &&
-        !isStoryControl;
+    final strengthEnabled = connectionFlow.isConnected && !isStoryControl;
     final disabledHint =
         isStoryControl
             ? '剧情进行中，暂不可调整设备控制'
             : connectionFlow.isConnected
-            ? '请将该设备设为当前控制设备'
+            ? '请先连接设备'
             : '请先连接设备';
     final swingPresets = candidates.resolvedForChannel(WaveformChannel.swing);
     final vibrationPresets = candidates.resolvedForChannel(
@@ -700,9 +721,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
             onHelpTap: () => context.pushNamed(RouteNames.overlayHelp),
             onSwitchTap:
                 () => _handleBackgroundControlSwitchTap(
-                  isConnected:
-                      connectionFlow.isConnected &&
-                      connectionFlow.isSelectedControlTarget,
+                  isConnected: connectionFlow.isConnected,
                   isSwitchOn:
                       ref.read(backgroundDeviceControlProvider).isSwitchOn,
                 ),
@@ -741,7 +760,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
               batteryLevel: connectionFlow.batteryLevel,
               connectionStatus: connectionFlow.connectionStatus,
               onConnectionTap: () => _handleConnectionTap(connectionFlow),
-              onEditTap: () => _showCurrentDevicePicker(connectionFlow),
             ),
             ..._withSpacing(cards),
             ..._withSpacing(footer),
@@ -1049,14 +1067,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     if (connectionFlow.isConnected) {
       final logicalDeviceId = connectionFlow.productLogicalDeviceId;
       if (logicalDeviceId == null) return;
-      if (connectionFlow.isSelectedControlTarget) {
-        await notifier.disconnectDevice(logicalDeviceId);
-      } else {
-        notifier.selectCurrentDevice(logicalDeviceId);
-        if (mounted) {
-          TopBannerToast.show(context, message: '已切换为当前控制设备', isError: false);
-        }
-      }
+      await notifier.disconnectDevice(logicalDeviceId);
       return;
     }
 
@@ -1110,10 +1121,8 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     ControllerProductConnectionView connectionFlow,
     WaveformChannel channel,
   ) {
-    final deviceId = connectionFlow.productLogicalDeviceId;
-    if (deviceId == null) return channel;
     return ControllerEditorRouteContext(
-      logicalDeviceId: deviceId,
+      logicalDeviceId: connectionFlow.productLogicalDeviceId,
       scope: ConfigurationScopeForProduct.resolve(widget.product.productId),
       channel: channel,
     );
@@ -1151,32 +1160,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     if (_isOneProduct && mounted) unawaited(_offerPendingRemoteConfig());
   }
 
-  /// Lets the user choose the Entry this Controller page operates on. This is
-  /// intentionally a UI/business selection only; the callback below never
-  /// requests a Registry connect, disconnect, replacement, or disposal.
-  Future<void> _showCurrentDevicePicker(
-    ControllerProductConnectionView connectionFlow,
-  ) async {
-    final connections = connectionFlow.connectedDevices;
-    if (connections.isEmpty || !mounted) return;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder:
-          (context) => _ControllerCurrentDevicePicker(
-            connections: connections,
-            selectedLogicalDeviceId: connectionFlow.selectedLogicalDeviceId,
-            onSelected: (logicalDeviceId) {
-              ref
-                  .read(controllerConnectionFlowProvider.notifier)
-                  .selectCurrentDevice(logicalDeviceId);
-              Navigator.of(context).pop();
-            },
-          ),
-    );
-  }
-
   void _selectWaveform({
     required WaveformChannel channel,
     required Waveform waveform,
@@ -1193,70 +1176,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     }
     notifier.selectVibrationWaveform(waveform);
   }
-}
-
-class _ControllerCurrentDevicePicker extends StatelessWidget {
-  const _ControllerCurrentDevicePicker({
-    required this.connections,
-    required this.selectedLogicalDeviceId,
-    required this.onSelected,
-  });
-
-  final List<DeviceRuntimeSnapshot> connections;
-  final String? selectedLogicalDeviceId;
-  final ValueChanged<String> onSelected;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    decoration: const BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-    ),
-    padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-    child: SafeArea(
-      top: false,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            '选择当前操作设备',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            '切换不会改变其他设备的蓝牙连接。',
-            style: TextStyle(color: Color(0xFF666666), fontSize: 13),
-          ),
-          const SizedBox(height: 12),
-          ...connections.map(
-            (connection) => Semantics(
-              button: true,
-              selected: connection.logicalDeviceId == selectedLogicalDeviceId,
-              identifier:
-                  'controller.connection.device-option.'
-                  '${connection.logicalDeviceId}',
-              child: ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(connection.displayName),
-                subtitle: Text(
-                  '${connection.connectionState.name} · ${connection.logicalDeviceId}',
-                ),
-                trailing:
-                    connection.logicalDeviceId == selectedLogicalDeviceId
-                        ? const Icon(
-                          Icons.check,
-                          color: ControllerAssets.accent,
-                        )
-                        : null,
-                onTap: () => onSelected(connection.logicalDeviceId),
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }
 
 class _ControllerDeviceSheet extends ConsumerStatefulWidget {

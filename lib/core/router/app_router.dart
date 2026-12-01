@@ -197,13 +197,16 @@ GoRouter appRouter(Ref ref) {
         builder: (context, state) {
           final extra = state.extra;
           if (extra is ControllerEditorRouteContext) {
-            return ControllerEditorContextGate(
+            final editor = EditWaveformsMainScreen(
+              initialChannel: extra.channel,
               routeContext: extra,
-              child: EditWaveformsMainScreen(
-                initialChannel: extra.channel,
-                routeContext: extra,
-              ),
             );
+            return extra.hasDeviceContext
+                ? ControllerEditorContextGate(
+                  routeContext: extra,
+                  child: editor,
+                )
+                : editor;
           }
           final initialChannel =
               extra is WaveformChannel
@@ -248,10 +251,12 @@ GoRouter appRouter(Ref ref) {
                 body: Center(child: Text('设备配置暂不可用，请重新连接设备')),
               );
             }
-            return ControllerEditorContextGate(
-              routeContext: deviceContext,
-              child: editor,
-            );
+            return deviceContext.hasDeviceContext
+                ? ControllerEditorContextGate(
+                  routeContext: deviceContext,
+                  child: editor,
+                )
+                : editor;
           }
           return editor;
         },
