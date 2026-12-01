@@ -13,37 +13,47 @@ import 'package:omao_app/features/device/application/control/device_control_targ
 import 'package:omao_app/features/device/application/control/device_output_contract.dart';
 
 void main() {
-  test('device.control-manager.issues-grant-and-release-ends-idle', () async {
-    final manager = _createManager(
-      adapterFactory: _RecordingAdapterFactory(
-        stop: (_, _) async => const DeviceOutputStopSucceeded(),
-      ),
-    );
-    final target = _target(session: 1);
-    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+  test(
+    'device.output.preset-last-strength-off.releases-through-safety-stop',
+    () async {
+      final stopReasons = <DeviceOutputStopReason>[];
+      final manager = _createManager(
+        adapterFactory: _RecordingAdapterFactory(
+          stop: (_, reason) async {
+            stopReasons.add(reason);
+            return const DeviceOutputStopSucceeded();
+          },
+        ),
+      );
+      final target = _target(session: 1);
+      await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
 
-    final result = await manager.acquireOutput(
-      target: target,
-      owner: DeviceOutputOwner.resonance,
-    );
-    final grant = (result as DeviceOutputGranted).grant;
-    expect(manager.stateOf(target).isActive(grant), isTrue);
-    expect(
-      (await grant.output.submit(
-        DeviceSignalFrame(levels: const {WaveformChannel.vibration: 60}),
-      )).status,
-      DeviceOutputSubmissionStatus.accepted,
-    );
+      final result = await manager.acquireOutput(
+        target: target,
+        owner: DeviceOutputOwner.preset,
+      );
+      final grant = (result as DeviceOutputGranted).grant;
+      expect(manager.stateOf(target).isActive(grant), isTrue);
+      expect(
+        (await grant.output.submit(
+          DeviceSignalFrame(levels: const {WaveformChannel.vibration: 60}),
+        )).status,
+        DeviceOutputSubmissionStatus.accepted,
+      );
 
-    await manager.releaseOutput(grant);
-    expect(manager.stateOf(target).status, DeviceOutputControlStatus.idle);
-    expect(
-      (await grant.output.submit(
-        DeviceSignalFrame(levels: const {WaveformChannel.vibration: 60}),
-      )).status,
-      DeviceOutputSubmissionStatus.grantRevoked,
-    );
-  });
+      await manager.releaseOutput(grant);
+      expect(stopReasons, <DeviceOutputStopReason>[
+        DeviceOutputStopReason.released,
+      ]);
+      expect(manager.stateOf(target).status, DeviceOutputControlStatus.idle);
+      expect(
+        (await grant.output.submit(
+          DeviceSignalFrame(levels: const {WaveformChannel.vibration: 60}),
+        )).status,
+        DeviceOutputSubmissionStatus.grantRevoked,
+      );
+    },
+  );
 
   test(
     'device.control-manager.story-owner-excludes-interactive-owner',
@@ -995,6 +1005,21 @@ void main() {
       addTearDown(listener.close);
       await _flush();
 
+      // This is the path taken when the last controller strength is closed:
+      // release performs a safety stop and publishes transitioning/idle while
+      // a StreamProvider is rebuilding from the same Manager observation.
+      final grant =
+          (await manager.acquireOutput(
+                    target: target,
+                    owner: DeviceOutputOwner.preset,
+                  )
+                  as DeviceOutputGranted)
+              .grant;
+      await _flush();
+      await manager.releaseOutput(grant);
+      await _flush();
+      await _flush();
+
       container.read(activeTarget.notifier).state = null;
       await _flush();
       await _flush();
@@ -1007,6 +1032,15 @@ void main() {
 
       expect(builds, greaterThanOrEqualTo(3));
       expect(snapshots.where((value) => value.hasError), isEmpty);
+      expect(
+        snapshots
+            .map((value) => value.valueOrNull?.status)
+            .whereType<DeviceOutputControlStatus>(),
+        containsAll(<DeviceOutputControlStatus>[
+          DeviceOutputControlStatus.transitioning,
+          DeviceOutputControlStatus.idle,
+        ]),
+      );
     },
   );
 

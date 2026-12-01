@@ -16,7 +16,7 @@
 |---|---|---|---|---|
 | `device.output.resonance-to-preset.revokes-previous-grant` | 共鸣已有授权时，预设申请必须按仲裁策略撤销旧 exact-target grant、停止共鸣输出，并只启动预设播放器。 | Device manager + Feature services fake | 🟡 | 待补充 |
 | `device.output.preset-to-resonance.revokes-previous-grant` | 预设已有授权时，共鸣申请必须按仲裁策略撤销旧 exact-target grant、停止预设播放器，并保留新的共鸣强度。 | 同上 | 🟡 | 待补充 |
-| `device.output.preset-last-strength-off.releases-through-safety-stop` | 预设最后一个非零频道关闭时，必须归还 grant，并经 Device 安全停止写出标准双零帧，不能只停止本地定时器。 | Device manager + fake BLE | 🟡 | 待补充 |
+| `device.output.preset-last-strength-off.releases-through-safety-stop` | 预设最后一个非零频道关闭时，必须归还 grant，并经 Device 安全停止写出标准双零帧，不能只停止本地定时器。 | Device manager + fake BLE | ✅ | `test/features/device/application/control/device_control_manager_test.dart` |
 | `signal.mode.resonance-last-strength-off-releases-output-through-safety-stop` | 共鸣最后一个非零频道关闭时，必须切换至 off、撤销输出 lease，并经仲裁器写出标准双零安全包，不能只停止同步定时器 | Provider + 仲裁器 + fake BLE | ✅ | 同上 |
 | `signal.mode.audio-playback-only-controls-sync-mode` | 音频播放/暂停仅在同步共鸣模式下恢复/暂停同步服务，预设模式不受影响 | Provider / 状态机 | ✅ | 同上 |
 | `signal.mode.automatic-playback-events-keep-strengths-off` | 初始关闭状态下，音频引擎自动播放/暂停事件不得开启预设或同步共鸣强度、启动预设播放器或恢复同步服务 | Provider / 状态机 | ✅ | 同上 |
@@ -327,6 +327,7 @@
 | `core.bluetooth.sender.profile-output.waits-for-ready-and-keeps-latest-signal` | Profile-aware sender 在 transport 未就绪时不得输出；恢复可写后只编码并路由最新一条 `DeviceSignal`，不补发过期强度 | Service + controllable fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
 | `core.bluetooth.sender.profile-output.termination-sends-zero-safety-output` | Profile-aware sender 结束账户会话时，必须经 Profile 编码并路由一次零强度安全输出，随后关闭正常输出门禁 | Service + fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
 | `core.bluetooth.sender.profile-output.slow-write-keeps-latest-signal` | Profile output 写入未完成时不得发生重叠写；期间更新的逻辑强度在前一写完成后的下一 tick 只发送最新值 | Service + controllable fake profile output transport | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
+| `core.bluetooth.sender.dispatch-writes-before-the-periodic-refresh` | Device 调度帧到达时必须在同一事件循环尽快写出非零 `profileWrite`，不得等待同为 200ms 的 Sender 定时器而被下一帧代际替换饿死；写入强度必须保持原样，且不得被标记为安全停止。 | Service + fake profile output transport | ✅ | 同上 |
 | `core.bluetooth.sender.dispatch-write-failure-revokes-once-and-stops-refreshes` | Manager 代际仍有效时，最终 transport 返回 `false` 必须只回报一次物理写失败并停止周期刷新；不得继续写入旧帧 | Service + failing fake profile output transport | ✅ | 同上 |
 | `core.bluetooth.sender.dispatch-write-error-revokes-once` | 最终 transport 异步抛错必须等价于一次物理写失败：回调一次、停止发送器且不遗留未处理异步异常 | Service + throwing fake profile output transport | ✅ | 同上 |
 | `core.bluetooth.sender.stale-dispatch-never-reaches-transport` | dispatch 代际在首个 tick 前失效时，Sender 不得编码或调用 transport，也不得将其误报为写失败 | Service + stale dispatch + fake profile output transport | ✅ | 同上 |

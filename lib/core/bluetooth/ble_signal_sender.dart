@@ -145,6 +145,15 @@ class BleSignalSender {
     _stopAfterCurrentSend = _isIdleDeviceSignal(signal);
     _hasLoggedDisconnectedSkip = false;
     if (_timer == null) start();
+    // Device schedules Controller waveform frames at the same 200ms cadence
+    // as this sender. Waiting exclusively for this timer can starve a
+    // dispatch: the next Device frame invalidates it immediately before this
+    // timer observes it, then the pattern repeats forever. Send a newly
+    // authorized Device dispatch once now; the periodic timer continues to
+    // refresh it afterwards.
+    // Queue rather than invoke inline so a caller that invalidates the
+    // dispatch before yielding cannot race a stale write onto the transport.
+    if (dispatch != null) unawaited(Future.microtask(_sendSignal));
   }
 
   Future<void> _sendSignal() async {

@@ -239,6 +239,38 @@ void main() {
   );
 
   test(
+    'core.bluetooth.sender.dispatch-writes-before-the-periodic-refresh',
+    () async {
+      final transport = _ProfileTransport();
+      final sender = BleSignalSender.forProfile(
+        transport,
+        LegacyDualMotorBleDeviceProfile(),
+      );
+      sender.activateSessionOutput();
+      addTearDown(sender.stop);
+
+      sender.updateDeviceSignal(
+        DeviceSignal(
+          levels: const {
+            DeviceSignalOutput.swing: 21,
+            DeviceSignalOutput.vibration: 34,
+          },
+        ),
+        dispatch: BleOutputDispatch(
+          generation: 1,
+          isStillCurrent: () => true,
+          onWriteFailed: () {},
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(transport.outputs, hasLength(1));
+      expect(transport.outputs.single.payload.sublist(0, 2), [21, 34]);
+      expect(transport.outputSafetyFlags, [false]);
+    },
+  );
+
+  test(
     'core.bluetooth.sender.profile-output.waits-for-ready-and-keeps-latest-signal',
     () async {
       final transport =

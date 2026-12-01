@@ -341,18 +341,18 @@ class DeviceControlManager {
         // asynchronous: a synchronous initial value can otherwise mutate the
         // Riverpod dependency graph while it is being iterated.
         if (subscription != null) return;
-        _watchSerial.run(() {
-          if (_disposed || controller.isClosed) return;
-          subscription = _domainController(
-            key,
-          ).stream.listen(controller.add, onError: controller.addError);
-          controller.add(
-            outputDomainOf(
-              logicalDeviceId: logicalDeviceId,
-              connectionSessionId: connectionSessionId,
-            ),
-          );
-        });
+        final initial = outputDomainOf(
+          logicalDeviceId: logicalDeviceId,
+          connectionSessionId: connectionSessionId,
+        );
+        if (_disposed || controller.isClosed) return;
+        subscription = _domainController(
+          key,
+        ).stream.listen(controller.add, onError: controller.addError);
+        // This outer broadcast controller is asynchronous. Capturing and
+        // enqueueing its initial snapshot here preserves first-listener
+        // semantics without synchronously notifying Riverpod.
+        controller.add(initial);
       },
       onCancel: () {
         final active = subscription;
@@ -369,13 +369,12 @@ class DeviceControlManager {
     controller = StreamController<DeviceOutputControlState>.broadcast(
       onListen: () {
         if (subscription != null) return;
-        _watchSerial.run(() {
-          if (_disposed || controller.isClosed) return;
-          subscription = _stateController(
-            target,
-          ).stream.listen(controller.add, onError: controller.addError);
-          controller.add(stateOf(target));
-        });
+        final initial = stateOf(target);
+        if (_disposed || controller.isClosed) return;
+        subscription = _stateController(
+          target,
+        ).stream.listen(controller.add, onError: controller.addError);
+        controller.add(initial);
       },
       onCancel: () {
         final active = subscription;
@@ -968,18 +967,18 @@ class DeviceControlManager {
 
   void _publish(_TargetControlSlot slot, DeviceOutputControlState state) {
     if (_disposed) return;
+    final previous = _lastPublishedStates[slot.target.key];
+    if (previous != null && _sameControlState(previous, state)) return;
+    slot.revision += 1;
+    final published = state.withRevision(slot.revision);
+    slot.state = published;
+    _lastPublishedStates[slot.target.key] = published;
+    // The synchronous state transition remains the Manager's authoritative
+    // fact. Only observer delivery is deferred so Riverpod never has its
+    // dependency graph mutated in the middle of a rebuild.
+    _publishDomain(slot.target.key);
     _watchSerial.run(() {
-      if (_disposed) return;
-      final previous = _lastPublishedStates[slot.target.key];
-      if (previous != null && _sameControlState(previous, state)) return;
-      slot.revision += 1;
-      slot.state = state.withRevision(slot.revision);
-      _lastPublishedStates[slot.target.key] = slot.state;
-      // Queue the domain projection before notifying state listeners. A
-      // listener that subscribes reentrantly therefore sees the same state
-      // as its first domain snapshot, never a stale intermediate one.
-      _publishDomain(slot.target.key);
-      _stateController(slot.target).add(slot.state);
+      if (!_disposed) _stateController(slot.target).add(published);
     });
   }
 
@@ -999,20 +998,19 @@ class DeviceControlManager {
 
   void _publishDomain(String key) {
     if (_disposed) return;
+    final parts = key.lastIndexOf('#');
+    if (parts < 1) return;
+    final sessionId = int.tryParse(key.substring(parts + 1));
+    if (sessionId == null) return;
+    final availability = outputDomainOf(
+      logicalDeviceId: key.substring(0, parts),
+      connectionSessionId: sessionId,
+    );
+    final previous = _lastPublishedDomains[key];
+    if (_sameDomainAvailability(previous, availability)) return;
+    _lastPublishedDomains[key] = availability;
     _watchSerial.run(() {
-      if (_disposed) return;
-      final parts = key.lastIndexOf('#');
-      if (parts < 1) return;
-      final sessionId = int.tryParse(key.substring(parts + 1));
-      if (sessionId == null) return;
-      final availability = outputDomainOf(
-        logicalDeviceId: key.substring(0, parts),
-        connectionSessionId: sessionId,
-      );
-      final previous = _lastPublishedDomains[key];
-      if (_sameDomainAvailability(previous, availability)) return;
-      _lastPublishedDomains[key] = availability;
-      _domainController(key).add(availability);
+      if (!_disposed) _domainController(key).add(availability);
     });
   }
 
@@ -1022,11 +1020,11 @@ class DeviceControlManager {
       target,
       revision: revision == null ? 0 : revision + 1,
     );
+    final previous = _lastPublishedStates[target.key];
+    if (previous != null && _sameControlState(previous, state)) return;
+    _lastPublishedStates[target.key] = state;
     _watchSerial.run(() {
-      final previous = _lastPublishedStates[target.key];
-      if (previous != null && _sameControlState(previous, state)) return;
-      _lastPublishedStates[target.key] = state;
-      _stateController(target).add(state);
+      if (!_disposed) _stateController(target).add(state);
     });
   }
 
@@ -1061,25 +1059,40 @@ class DeviceControlManager {
   );
 }
 
-/// A tiny FIFO used solely for observer boundaries. State itself remains
-/// synchronous, but an observer's registration, initial snapshot and every
-/// subsequent notification are ordered on one queue.
+/// A tiny FIFO used solely for deferred observer notifications. State and the
+/// initial watch snapshot remain synchronous; later notifications are deferred
+/// so they cannot mutate Riverpod's dependency graph during a provider flush.
 class _ControlWatchSerialExecutor {
   final Queue<void Function()> _pending = Queue<void Function()>();
-  var _running = false;
+  var _scheduled = false;
   var _closed = false;
 
   void run(void Function() action) {
     if (_closed) return;
     _pending.add(action);
-    if (_running) return;
-    _running = true;
+    if (_scheduled) return;
+    _scheduled = true;
+    Future<void>.microtask(_drain);
+  }
+
+  void _drain() {
+    if (_closed) {
+      _scheduled = false;
+      return;
+    }
     try {
       while (_pending.isNotEmpty) {
         _pending.removeFirst()();
       }
     } finally {
-      _running = false;
+      _scheduled = false;
+      // A listener can enqueue a later notification while the final callback
+      // is completing. Schedule a fresh asynchronous drain for it instead of
+      // publishing into Riverpod's active dependency traversal.
+      if (!_closed && _pending.isNotEmpty) {
+        _scheduled = true;
+        Future<void>.microtask(_drain);
+      }
     }
   }
 
