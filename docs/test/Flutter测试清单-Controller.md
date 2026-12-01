@@ -554,7 +554,8 @@
 | `controller.mio-state.candidates-refresh.clears-empty-selection` | MIO 候选刷新为空时，当前选择清空且强度归零。 | Provider | ✅ | 同上 |
 | `controller.mio-state.strength.clamps-value` | MIO 强度必须限制在 0–100，超出上下界的输入不得泄漏到 UI 状态。 | Provider | ✅ | 同上 |
 | `controller.mio-state.page.rejects-negative-position` | MIO 卡片页面位置只接受非负索引，非法负值不得覆盖当前页面状态。 | Provider | ✅ | 同上 |
-| `controller.mio-state.target-unavailable.resets-local-state` | MIO 对应设备断开、降级或失去 output availability 时，target/session、预设与强度必须清除至安全默认值。 | Provider + runtime connection fake | ✅ | 同上 |
+| `controller.mio-state.output-unavailable.resets-local-state` | MIO 输出域出现非短暂不可用（如安全停止失败或已失效）时，target/session、预设与强度必须清除至安全默认值。 | Provider + runtime/domain availability fake | ✅ | `test/features/controller/application/mio_controller_preset_providers_test.dart` |
+| `controller.mio-state.output-stop-pending-preserves-selection` | 最后一个强度关闭使 Device 输出域进入短暂 `stopPending` 时，MIO 必须保留同一 ready session 的已选 preset、页码与零强度；安全停止完成恢复 target 后仍映射该 preset，不能回退第一个槽位。 | Provider + runtime/domain availability fake | ✅ | 同上 |
 | `controller.mio-state.session-termination.resets-local-state` | 账号会话终止时，MIO 的本地选择与强度立即恢复安全默认值，不能泄漏到后续账号。 | Provider + SessionLifecycle | ✅ | 同上 |
 | `controller.one-state.clear-for-target-session.rejects-stale-session` | ONE 显式清理接口拒绝旧 target/session，并只清理当前 session 的输出强度。 | Provider + fake BLE | ✅ | 同上 |
 
@@ -568,6 +569,8 @@
 | `controller.mio-candidates.committed-refresh-reprojects-presets` | 已提交的 MIO 波形或槽位刷新后，候选必须重新投影新快照，不能缓存旧 seed 或旧候选。 | Provider | ✅ | 同上 |
 | `controller.mio-candidates.slot-read-failure-never-publishes-seed` | MIO 常用槽位读取失败必须向上游暴露错误，绝不降级发布迁移期 seed。 | Provider | ✅ | 同上 |
 | `controller.mio-state.committed-refresh-clears-stale-selection` | 生产目录刷新移除当前 MIO 选择时，状态回退至新的已提交候选且强度归零。 | Provider | ✅ | 同上 |
+| `controller.mio-state.strength-off-and-loading-refresh-preserve-committed-selection` | 关闭 MIO 强度只清零强度、不改选中 preset；其后候选重读进入 loading、且成功结果仍包含当前选择时，不得把 loading 当空目录清除选择或回退至第一个槽位。 | Provider | ✅ | 同上 |
+| `controller.mio-state.error-refresh-preserves-committed-selection` | MIO 候选重读失败时必须向 UI 暴露错误，但不得将 error 当空目录清除已选 preset 或当前本地强度。 | Provider | ✅ | 同上 |
 
 ##### MIO Controller 输出意图边界
 

@@ -42,6 +42,7 @@ import '../../../device/application/connection/device_runtime_catalog.dart';
 import '../../../device/application/connection/device_context_provider.dart';
 import '../../../device/domain/models/device_context.dart';
 import '../../../device/domain/models/device_capability.dart';
+import '../../../device/domain/models/device_connection_state.dart';
 import '../../../device/application/control/device_target_provider.dart';
 import '../../../device/application/control/device_control_actions.dart';
 import '../../../device/application/control/device_control_target.dart';
@@ -1659,11 +1660,14 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
     );
     ref.listen<AsyncValue<MioControllerPresetCandidates>>(
       mioControllerPresetCandidatesProvider,
-      (_, next) => _deferProviderReaction(
-        () => _syncCandidates(
-          next.valueOrNull ?? const MioControllerPresetCandidates(),
-        ),
-      ),
+      (_, next) {
+        // Loading/error is not an empty committed MIO catalog. Treating it as
+        // one clears the in-memory selection and makes the next successful
+        // read fall back to its first slot.
+        final candidates = next.valueOrNull;
+        if (candidates == null) return;
+        _deferProviderReaction(() => _syncCandidates(candidates));
+      },
     );
     ref.listen<DeviceOutputControlState?>(
       controllerProductOutputControlStateProvider(OmaoProductId.omaoMio),
@@ -1785,6 +1789,14 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
       return;
     }
     if (!selected.isOutputAvailable) {
+      // Releasing the last strength makes Device's output domain temporarily
+      // unavailable while its safety-stop is in flight. The BLE session is
+      // still ready in that interval, so this is not a MIO session loss and
+      // must not replace the user's selected preset with the default slot.
+      if (_isPendingOutputStopForCurrentSession(selected)) {
+        state = state.copyWith(isSelectedTarget: false);
+        return;
+      }
       state = const MioControllerUiState();
       return;
     }
@@ -1803,6 +1815,20 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
       selectedPresetId: _defaultMioPresetId,
     );
     _syncOutput();
+  }
+
+  bool _isPendingOutputStopForCurrentSession(
+    ControllerSelectedDeviceContext selected,
+  ) {
+    final runtime = selected.runtime;
+    return runtime != null &&
+        selected.target is DeviceTargetUnavailable &&
+        (selected.target as DeviceTargetUnavailable).reason ==
+            DeviceTargetUnavailableReason.outputStopping &&
+        runtime.connectionState == DeviceConnectionState.ready &&
+        runtime.isOutputAvailable &&
+        state.logicalDeviceId == runtime.logicalDeviceId &&
+        state.connectionSessionId == runtime.connectionSessionId;
   }
 
   bool _acceptMioTargetSession(

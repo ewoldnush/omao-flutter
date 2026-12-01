@@ -11,6 +11,10 @@ enum DeviceTargetUnavailableReason {
   productUnknown,
   productConflict,
   connectionNotReady,
+
+  /// The exact output domain is performing its normal safety stop and will
+  /// become targetable again when that stop completes.
+  outputStopping,
   outputUnavailable,
 }
 
@@ -89,6 +93,13 @@ DeviceTargetAvailability resolveDeviceTargetAvailability(
     throw StateError('invalid Device runtime session');
   }
   final domain = outputDomain ?? const DeviceOutputDomainReady();
+  if (domain case DeviceOutputDomainUnavailable(
+    reason: DeviceOutputDomainUnavailableReason.stopPending,
+  )) {
+    return const DeviceTargetUnavailable(
+      DeviceTargetUnavailableReason.outputStopping,
+    );
+  }
   if (domain is! DeviceOutputDomainReady) {
     return const DeviceTargetUnavailable(
       DeviceTargetUnavailableReason.outputUnavailable,

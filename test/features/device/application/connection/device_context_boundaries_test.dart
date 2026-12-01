@@ -30,6 +30,47 @@ import '../../../../support/test_resources.dart';
 
 void main() {
   test(
+    'device.target.output-domain.projects-stopping-separately-from-failure',
+    () {
+      const runtime = DeviceRuntimeSnapshot(
+        logicalDeviceId: 'mio',
+        connectionSessionId: 1,
+        connectionState: DeviceConnectionState.ready,
+        displayName: 'MIO',
+        isOutputAvailable: true,
+        product: OmaoProductId.omaoMio,
+      );
+
+      expect(
+        resolveDeviceTargetAvailability(
+          runtime,
+          outputDomain: const DeviceOutputDomainUnavailable(
+            DeviceOutputDomainUnavailableReason.stopPending,
+          ),
+        ),
+        isA<DeviceTargetUnavailable>().having(
+          (value) => value.reason,
+          'reason',
+          DeviceTargetUnavailableReason.outputStopping,
+        ),
+      );
+      expect(
+        resolveDeviceTargetAvailability(
+          runtime,
+          outputDomain: const DeviceOutputDomainUnavailable(
+            DeviceOutputDomainUnavailableReason.safetyStopFailed,
+          ),
+        ),
+        isA<DeviceTargetUnavailable>().having(
+          (value) => value.reason,
+          'reason',
+          DeviceTargetUnavailableReason.outputUnavailable,
+        ),
+      );
+    },
+  );
+
+  test(
     'device.context.binding.rejects-untrusted-identity-and-capability',
     () async {
       final cases = <(DeviceBinding?, DeviceContextUnavailableReason)>[
