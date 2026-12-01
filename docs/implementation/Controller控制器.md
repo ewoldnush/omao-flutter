@@ -3933,6 +3933,9 @@ Controller UI / Sync coordinator / Usage-log service
     - ONE → ControllerProductPage 的 ONE 内容
     - MIO → ControllerProductPage 的 MIO 内容
 - 同一 `storageEpoch` 内产品历史刷新时保留已展示的 `ControllerScreen`，使身份化分页恢复可以接收新集合；首次读取、账号/存储 epoch 切换或读取 error 保持加载态，避免读取失败或旧账号数据被误判成“从未连接”。
+- **连接成功后的产品聚焦门控：** `ControllerEntryScreen` 同时观察产品集合和 `ControllerConnectionFlowController` 发布的一次性 `ControllerProductPageFocusIntent(product, successToken)`。若目标产品已在 `products` 中（历史已有产品重新连接），立即将意图传给 `ControllerScreen`；若目标页尚不存在（首次连接），只在产品历史写入完成、刷新结果包含该产品后再传递。它不操作 `PageController`、不从连接状态推导产品页资格；会话终止时连接流会清除未消费意图，旧会话不得影响新页面。
+
+`successToken` 是 Controller presentation 的一次性事件序号，不属于 Device 的 UI 契约。Device 只确认本次连接的 exact session 和已识别 `product`；`ControllerConnectionFlowController` 在收到 `DeviceConnectionCompleted` 后以该 confirmed product 生成聚焦意图。产品历史仍只决定页面集合，Runtime 连接状态仍只决定产品页内的在线/输出状态。
 
 
 **页面层级**
@@ -4076,12 +4079,13 @@ ControllerScreen
 ```
 
 - `ControllerScreen` 是唯一的产品数量容器：按 `ControllerProduct.values` 固定顺序去重，创建“产品数 + 1”的横向 `PageView`，最后一页固定为新增设备页。因此只要存在一个历史产品就至少有两页并显示页码指示器；新增设备页不计入产品排序或去重。
-- 它接收产品集合、产品页构造器及可选的返回意图；不读取产品历史、设备状态、波形候选、强度、BLE、Repository 或播放器状态。
+- 它接收产品集合、产品页构造器、可选返回意图以及由 `ControllerEntryScreen` 门控后的 `ControllerProductPageFocusIntent`；不读取产品历史、设备状态、波形候选、强度、BLE、Repository 或播放器状态。
+- **连接成功定位：** `ControllerScreen` 是唯一持有 `PageController` 的组件。收到目标产品已存在于当前 products 的、尚未消费的 `successToken` 时，它定位到该产品页并记录 token 已消费；`ControllerEntryScreen` 在首帧交付后向连接流确认消费并清除该 token。相同 token 的普通 rebuild、手动横向翻页、历史刷新或页面实例重建均不得再次抢回页面。此规则同时适用于首次连接后创建容器，以及已有产品历史时从“新增设备”页或另一产品页重新连接。连接页、产品页、连接流和 Device 均不得直接导航或调用 `PageController`。
 - 初始页固定 ONE。新增产品只需补产品配置和内容映射，不能再新增按产品数量区分的页面容器。
 - 产品内容只根据 `ControllerProduct` 选择状态卡与电机卡片模型和数量，并持有自己的 `SingleChildScrollView`。各产品保有独立纵向滚动位置。
 - `ControllerScreen` 只负责产品分页和页码状态；固定视觉层由 `ControllerPageShell` 提供，`PageView` 位于其 AppBar 下方的 `Expanded` 内容槽。
 - `ControllerDeviceStatusCard` 保持“纯输入 + 连接意图回调”职责，但产品页负责选择具体状态卡实现。当前 ONE 使用既有卡片；MIO 可替换为不同信息或布局的卡片。产品历史表示可展示资格，BLE 在线/断开仍由对应产品页的连接流显示。
-- `ControllerConnectionFlowController` 仍只管理一份实际扫描/连接流程，不为 ONE、MIO 分别创建连接器。其状态携带已确认的 `connectedProduct` 与本次操作的 `operationProduct`；每个 `ControllerProductPage` 必须调用 `forProduct(productId)` 取得产品视图。非本产品的已连接设备、设备名称、电量、扫描候选与连接中状态一律投影为未连接，不能跨产品展示。
+- `ControllerConnectionFlowController` 仍只管理一份实际扫描/连接流程，不为 ONE、MIO 分别创建连接器。其状态携带已确认的 `connectedProduct` 与本次操作的 `operationProduct`；每次 `DeviceConnectionCompleted` 依据 exact runtime 的 confirmed product 发布递增的 `ControllerProductPageFocusIntent`，但不持有或操作 `PageController`。每个 `ControllerProductPage` 必须调用 `forProduct(productId)` 取得产品视图。非本产品的已连接设备、设备名称、电量、扫描候选与连接中状态一律投影为未连接，不能跨产品展示。
 - 从产品状态卡发起扫描时传入该产品的 `operationProduct`。已有另一产品连接时，当前页只提示用户先断开，不能抢占或隐式断开；确认 Profile 与发起产品不一致时，连接流主动断开并报出不匹配错误，不写绑定、产品历史或后端连接记录。新增设备末页不带产品意图，仍按实际确认产品处理。
 - `ControllerStrengthSlider`、波形槽位单元、编辑按钮等现有下层视觉组件可继续由通用卡片复用；它们不得新增产品识别、Repository 或 BLE 依赖。
 - `ControllerPageShell` 的背景和 AppBar 不参与横向滚动；`PageView` 固定在其 AppBar 下方的 `Expanded` 区域。状态卡随各产品内容横向切换。

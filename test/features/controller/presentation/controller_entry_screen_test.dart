@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
+import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_product_providers.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_product.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_entry_screen.dart';
@@ -199,6 +201,90 @@ void main() {
     expect(_pageIndicator(tester, 2).properties.selected, isFalse);
   });
 
+  testWidgets('controller.entry.connection-success.waits-for-product-history', (
+    tester,
+  ) async {
+    final productsProvider = StateProvider<List<ControllerProduct>>(
+      (ref) => const [ControllerProduct.omaoOne],
+    );
+    final container = ProviderContainer(
+      overrides: [
+        connectedControllerProductsProvider.overrideWith(
+          (ref) async => ref.watch(productsProvider),
+        ),
+        controllerConnectionFlowProvider.overrideWith(_MioFocusIntentFlow.new),
+        controllerProductPageBuilderProvider.overrideWithValue(
+          (_, product) =>
+              Center(child: Text('${product.pageConfiguration.title} 内容')),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: ControllerEntryScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('OMAO-ONE 内容'), findsOneWidget);
+    expect(find.text('OMAO-MIO 内容'), findsNothing);
+
+    container.read(productsProvider.notifier).state = const [
+      ControllerProduct.omaoOne,
+      ControllerProduct.omaoMio,
+    ];
+    await tester.pumpAndSettle();
+
+    expect(find.text('OMAO-MIO 内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 1).properties.selected, isTrue);
+    expect(
+      container.read(controllerConnectionFlowProvider).productPageFocusIntent,
+      isNull,
+    );
+  });
+
+  testWidgets(
+    'controller.entry.connection-success.focuses-known-product-immediately',
+    (tester) async {
+      final container = ProviderContainer(
+        overrides: [
+          connectedControllerProductsProvider.overrideWith(
+            (ref) async => const [
+              ControllerProduct.omaoOne,
+              ControllerProduct.omaoMio,
+            ],
+          ),
+          controllerConnectionFlowProvider.overrideWith(
+            _MioFocusIntentFlow.new,
+          ),
+          controllerProductPageBuilderProvider.overrideWithValue(
+            (_, product) =>
+                Center(child: Text('${product.pageConfiguration.title} 内容')),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: ControllerEntryScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('OMAO-MIO 内容'), findsOneWidget);
+      expect(_pageIndicator(tester, 1).properties.selected, isTrue);
+      expect(
+        container.read(controllerConnectionFlowProvider).productPageFocusIntent,
+        isNull,
+      );
+    },
+  );
+
   testWidgets('controller.entry.storage-epoch.hides-previous-products', (
     tester,
   ) async {
@@ -248,3 +334,13 @@ Semantics _pageIndicator(WidgetTester tester, int index) =>
                 'controller.products.page-indicator.$index',
       ),
     );
+
+class _MioFocusIntentFlow extends ControllerConnectionFlowController {
+  @override
+  ControllerConnectionFlowState build() => const ControllerConnectionFlowState(
+    productPageFocusIntent: ControllerProductPageFocusIntent(
+      product: OmaoProductId.omaoMio,
+      successToken: 1,
+    ),
+  );
+}

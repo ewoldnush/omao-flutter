@@ -843,7 +843,7 @@ target 只能是两个事实源的交集，职责固定如下：
 | `DeviceConnectionRuntimeCatalog` | 指定 ID 是否仍有当前 exact session、该 session 是否 `ready`、`isOutputAvailable` 是否为 `true`，以及产品冲突。 | 输出槽位是否已建立、是否正在安全停止、是否已被 invalidated。 |
 | `DeviceControlManager` 的内部输出域查询 | 同一 exact session 是否存在可授权槽位，及其是否处于 `ready`、`stopPending`、`safetyStopFailed` 或 `outputInvalidated`。 | 设备是否仍在 Catalog、连接/产品准入或业务选择。 |
 
-Provider 先按 3.4.1 的 Catalog 优先级判断；仅当 Catalog 给出当前 ready 且可输出的 exact session 时，才以该 session 查询 Manager 输出域。输出域不是 `ready` 时返回 `DeviceTargetUnavailable(outputUnavailable)`；两者均为 ready 时才由内部签发器创建 target。Provider 必须同时订阅 Catalog 和该 exact session 的内部输出域变化，任一事实变化都重新解析；这个内部查询不导出给 Feature，也不是第二个对外 Provider。
+Provider 先按 3.4.1 的 Catalog 优先级判断；仅当 Catalog 给出当前 ready 且可输出的 exact session 时，才以该 session 查询 Manager 输出域。内部 `stopPending` 对外归约为 `DeviceTargetUnavailable(outputStopping)`，表示安全停止中的短暂不可用；`slotMissing`、`safetyStopFailed` 和 `outputInvalidated` 仍归约为 `DeviceTargetUnavailable(outputUnavailable)`。两者均为 ready 时才由内部签发器创建 target。Provider 必须同时订阅 Catalog 和该 exact session 的内部输出域变化，任一事实变化都重新解析；这个内部查询不导出给 Feature，也不是第二个对外 Provider。
 
 ```dart
 switch (availability) {

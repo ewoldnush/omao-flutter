@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/storage/user_storage_service.dart';
 import '../../application/providers/controller_product_providers.dart';
+import '../../application/providers/controller_connection_flow.dart';
 import '../models/controller_product.dart';
 import 'controller_product_page.dart';
 import 'controller_screen.dart';
@@ -45,6 +46,11 @@ class _ControllerEntryScreenState extends ConsumerState<ControllerEntryScreen> {
   @override
   Widget build(BuildContext context) {
     final productsAsync = ref.watch(connectedControllerProductsProvider);
+    final focusIntent = ref.watch(
+      controllerConnectionFlowProvider.select(
+        (state) => state.productPageFocusIntent,
+      ),
+    );
     final storageEpoch = ref.watch(userStorageEpochProvider);
 
     return productsAsync.when(
@@ -53,7 +59,7 @@ class _ControllerEntryScreenState extends ConsumerState<ControllerEntryScreen> {
           storageEpoch: storageEpoch,
           products: products,
         );
-        return _buildProductsPage(products, storageEpoch);
+        return _buildProductsPage(products, storageEpoch, focusIntent);
       },
       loading: () {
         final lastSuccessfulProducts = _lastSuccessfulProducts;
@@ -61,6 +67,7 @@ class _ControllerEntryScreenState extends ConsumerState<ControllerEntryScreen> {
           return _buildProductsPage(
             lastSuccessfulProducts!.products,
             storageEpoch,
+            focusIntent,
           );
         }
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -74,11 +81,28 @@ class _ControllerEntryScreenState extends ConsumerState<ControllerEntryScreen> {
   Widget _buildProductsPage(
     List<ControllerProduct> products,
     int storageEpoch,
+    ControllerProductPageFocusIntent? focusIntent,
   ) {
     if (products.isEmpty) return const FirstConnectionScreen();
+    final eligibleFocusIntent =
+        focusIntent != null &&
+                products.contains(
+                  ControllerProduct.fromOmaoProductId(focusIntent.product),
+                )
+            ? focusIntent
+            : null;
+    if (eligibleFocusIntent != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref
+            .read(controllerConnectionFlowProvider.notifier)
+            .consumeProductPageFocusIntent(eligibleFocusIntent.successToken);
+      });
+    }
     return ControllerScreen(
       key: ValueKey('controller.screen.storage-epoch.$storageEpoch'),
       products: products,
+      productPageFocusIntent: eligibleFocusIntent,
       productPageBuilder: ref.watch(controllerProductPageBuilderProvider),
       connectDevicePageBuilder: ref.watch(
         controllerConnectDevicePageBuilderProvider,

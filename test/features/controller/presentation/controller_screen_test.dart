@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
+import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_product.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/first_connection_screen.dart';
@@ -166,6 +168,50 @@ void main() {
     expect(_pageIndicator(tester, 1).properties.selected, isTrue);
   });
 
+  testWidgets('controller.screen.connection-success.focuses-known-product', (
+    tester,
+  ) async {
+    await _pumpScreen(tester, const [
+      ControllerProduct.omaoOne,
+      ControllerProduct.omaoMio,
+    ]);
+    await tester.drag(find.byType(PageView), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(PageView), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('新增设备内容'), findsOneWidget);
+
+    await _pumpScreen(
+      tester,
+      const [ControllerProduct.omaoOne, ControllerProduct.omaoMio],
+      productPageFocusIntent: const ControllerProductPageFocusIntent(
+        product: OmaoProductId.omaoMio,
+        successToken: 1,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('OMAO-MIO 内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 1).properties.selected, isTrue);
+
+    await tester.drag(find.byType(PageView), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('新增设备内容'), findsOneWidget);
+
+    await _pumpScreen(
+      tester,
+      const [ControllerProduct.omaoOne, ControllerProduct.omaoMio],
+      productPageFocusIntent: const ControllerProductPageFocusIntent(
+        product: OmaoProductId.omaoMio,
+        successToken: 1,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('新增设备内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 2).properties.selected, isTrue);
+  });
+
   testWidgets('controller.screen.back.invokes-provided-intent', (tester) async {
     var backInvoked = false;
     await tester.pumpWidget(
@@ -229,12 +275,14 @@ void main() {
 
 Future<void> _pumpScreen(
   WidgetTester tester,
-  List<ControllerProduct> products,
-) => tester.pumpWidget(
+  List<ControllerProduct> products, {
+  ControllerProductPageFocusIntent? productPageFocusIntent,
+}) => tester.pumpWidget(
   ProviderScope(
     child: MaterialApp(
       home: ControllerScreen(
         products: products,
+        productPageFocusIntent: productPageFocusIntent,
         productPageBuilder:
             (_, product) =>
                 Center(child: Text('${product.pageConfiguration.title} 内容')),

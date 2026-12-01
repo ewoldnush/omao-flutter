@@ -17,6 +17,7 @@ import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
 import 'package:omao_app/features/controller/application/providers/controller_product_providers.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
@@ -25,6 +26,7 @@ import 'package:omao_app/features/device/application/providers/device_history_pr
 import 'package:omao_app/features/device/application/providers/device_binding_providers.dart';
 import 'package:omao_app/features/device/application/providers/device_product_history_providers.dart';
 import 'package:omao_app/features/device/application/connection/device_connection_orchestrator.dart';
+import 'package:omao_app/features/device/application/connection/device_connection_policy.dart';
 import 'package:omao_app/features/device/data/device_binding_repository_impl.dart';
 import 'package:omao_app/features/device/domain/models/device_binding.dart'
     as device_binding;
@@ -894,7 +896,12 @@ void main() {
         ),
         (manager) => manager.dispose(),
       );
-      final products = _RecordingDeviceProductHistoryRepository();
+      final recordStarted = Completer<void>();
+      final releaseProductHistoryWrite = Completer<void>();
+      final products = _RecordingDeviceProductHistoryRepository(
+        recordStarted: recordStarted,
+        recordGate: releaseProductHistoryWrite,
+      );
       final repository = ControllerRepositoryImpl(
         database.controllerDaoFor(),
         database.db.userDao,
@@ -913,6 +920,15 @@ void main() {
             _NoopDeviceHistoryRepository(),
           ),
           deviceProductHistoryRepositoryProvider.overrideWithValue(products),
+          deviceConnectionPolicyProvider.overrideWithValue(
+            const DeviceConnectionPolicy(
+              autoConnectDelay: Duration.zero,
+              maxActiveConnectionsByProduct: <OmaoProductId, int>{
+                OmaoProductId.omaoOne: 1,
+                OmaoProductId.omaoMio: 1,
+              },
+            ),
+          ),
           oneControllerStateNotifierProvider.overrideWith(
             _FixedControllerStateNotifier.new,
           ),
@@ -927,14 +943,15 @@ void main() {
       final flow = container.read(controllerConnectionFlowProvider.notifier);
       await flow.startScan();
       await manager.waitForDiscoverySubscription();
-      manager.emitScanResult(<BleDeviceCandidate>[
-        candidate,
-        _selectionCompanion(candidate),
-      ]);
-      await Future<void>.delayed(Duration.zero);
-      await flow.connectCandidate(
-        _publicCandidate(container, candidate.device.name),
+      manager.emitScanResult(<BleDeviceCandidate>[candidate]);
+      await manager.connectStarted.future;
+      await recordStarted.future;
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isNot(isA<DeviceConnectionCompleted>()),
       );
+      releaseProductHistoryWrite.complete();
+      await Future<void>.delayed(Duration.zero);
       final logicalDeviceId =
           container
               .read(deviceConnectionRuntimeCatalogProvider)
@@ -958,6 +975,29 @@ void main() {
       expect(
         container.read(controllerConnectionFlowProvider).connectedProduct,
         OmaoProductId.omaoOne,
+      );
+      expect(
+        container
+            .read(controllerConnectionFlowProvider)
+            .productPageFocusIntent
+            ?.product,
+        OmaoProductId.omaoOne,
+      );
+      expect(
+        container
+            .read(controllerConnectionFlowProvider)
+            .productPageFocusIntent
+            ?.successToken,
+        1,
+      );
+
+      container
+          .read(sessionLifecycleProvider)
+          .beginTermination(SessionTerminationReason.userLogout);
+
+      expect(
+        container.read(controllerConnectionFlowProvider).productPageFocusIntent,
+        isNull,
       );
     },
   );
@@ -1039,6 +1079,128 @@ void main() {
       expect(
         container.read(controllerConnectionFlowProvider).connectedProduct,
         OmaoProductId.omaoMio,
+      );
+      expect(
+        container
+            .read(controllerConnectionFlowProvider)
+            .productPageFocusIntent
+            ?.product,
+        OmaoProductId.omaoMio,
+      );
+      expect(
+        container
+            .read(controllerConnectionFlowProvider)
+            .productPageFocusIntent
+            ?.successToken,
+        1,
+      );
+    },
+  );
+
+  test(
+    'controller.connection.completion-waits-for-runtime-product-before-focusing',
+    () async {
+      final operation = StateProvider<DeviceConnectionOperationState>(
+        (ref) => const DeviceConnectionIdle(),
+      );
+      final runtimeCatalog = StateProvider<DeviceConnectionRuntimeCatalog>(
+        (ref) => const _StaticRuntimeCatalog(<DeviceRuntimeSnapshot>[]),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          deviceConnectionOperationStateProvider.overrideWith(
+            (ref) => ref.watch(operation),
+          ),
+          deviceConnectionRuntimeCatalogProvider.overrideWith(
+            (ref) => ref.watch(runtimeCatalog),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      container.read(controllerConnectionFlowProvider);
+
+      container
+          .read(operation.notifier)
+          .state = const DeviceConnectionCompleted('mio-device');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        container.read(controllerConnectionFlowProvider).productPageFocusIntent,
+        isNull,
+      );
+
+      container.read(runtimeCatalog.notifier).state = _StaticRuntimeCatalog(
+        <DeviceRuntimeSnapshot>[
+          _runtimeSnapshot('mio-device', OmaoProductId.omaoMio),
+        ],
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final state = container.read(controllerConnectionFlowProvider);
+      expect(state.connectedProduct, OmaoProductId.omaoMio);
+      expect(state.productPageFocusIntent?.product, OmaoProductId.omaoMio);
+      expect(state.productPageFocusIntent?.successToken, 1);
+    },
+  );
+
+  test(
+    'controller.connection.reconnect-same-device-publishes-new-focus-token',
+    () async {
+      final operation = StateProvider<DeviceConnectionOperationState>(
+        (ref) => const DeviceConnectionIdle(),
+      );
+      final runtimeCatalog = StateProvider<DeviceConnectionRuntimeCatalog>(
+        (ref) => _StaticRuntimeCatalog(<DeviceRuntimeSnapshot>[
+          _runtimeSnapshot('one-device', OmaoProductId.omaoOne),
+        ]),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          deviceConnectionOperationStateProvider.overrideWith(
+            (ref) => ref.watch(operation),
+          ),
+          deviceConnectionRuntimeCatalogProvider.overrideWith(
+            (ref) => ref.watch(runtimeCatalog),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.read(sessionLifecycleProvider).beginSession('controller-user');
+      final flow = container.read(controllerConnectionFlowProvider.notifier);
+
+      container
+          .read(operation.notifier)
+          .state = const DeviceConnectionCompleted('one-device');
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        container.read(controllerConnectionFlowProvider).productPageFocusIntent,
+        isA<ControllerProductPageFocusIntent>().having(
+          (intent) => intent.successToken,
+          'successToken',
+          1,
+        ),
+      );
+
+      flow.consumeProductPageFocusIntent(1);
+      container.read(operation.notifier).state = const DeviceConnectionIdle();
+      await Future<void>.delayed(Duration.zero);
+      container
+          .read(operation.notifier)
+          .state = const DeviceConnectionCompleted('one-device');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        container.read(controllerConnectionFlowProvider).productPageFocusIntent,
+        isA<ControllerProductPageFocusIntent>()
+            .having(
+              (intent) => intent.product,
+              'product',
+              OmaoProductId.omaoOne,
+            )
+            .having((intent) => intent.successToken, 'successToken', 2),
       );
     },
   );
@@ -1131,7 +1293,7 @@ void main() {
   );
 
   test(
-    'device.product-history.connection.failure-skips-read-refresh',
+    'device.product-history.connection.failure-keeps-confirmed-connection-and-refreshes',
     () async {
       final resources = TestResources();
       final database = resources.own(
@@ -1698,9 +1860,15 @@ class _NoopDeviceHistoryRepository implements DeviceHistoryRepository {
 
 class _RecordingDeviceProductHistoryRepository
     implements DeviceProductHistoryRepository {
-  _RecordingDeviceProductHistoryRepository({this.recordError});
+  _RecordingDeviceProductHistoryRepository({
+    this.recordError,
+    this.recordStarted,
+    this.recordGate,
+  });
 
   final Object? recordError;
+  final Completer<void>? recordStarted;
+  final Completer<void>? recordGate;
   final List<DeviceProductHistory> records = <DeviceProductHistory>[];
 
   @override
@@ -1715,6 +1883,8 @@ class _RecordingDeviceProductHistoryRepository
     String? deviceName,
   }) async {
     if (recordError != null) throw recordError!;
+    recordStarted?.complete();
+    await recordGate?.future;
     records.add(
       DeviceProductHistory(
         product: product,
@@ -1781,3 +1951,51 @@ class _ConnectionRecord {
   int get hashCode =>
       Object.hash(deviceSn, logicalDeviceId, platformDeviceId, deviceModel);
 }
+
+class _StaticRuntimeCatalog implements DeviceConnectionRuntimeCatalog {
+  const _StaticRuntimeCatalog(this.devices);
+
+  @override
+  final List<DeviceRuntimeSnapshot> devices;
+
+  @override
+  List<DeviceRuntimeSnapshot> get readyOutputDevices =>
+      List<DeviceRuntimeSnapshot>.unmodifiable(
+        devices.where(
+          (device) =>
+              device.connectionState == DeviceConnectionState.ready &&
+              device.isOutputAvailable,
+        ),
+      );
+
+  @override
+  DeviceRuntimeSnapshot? deviceOf(String logicalDeviceId) {
+    for (final device in devices) {
+      if (device.logicalDeviceId == logicalDeviceId) return device;
+    }
+    return null;
+  }
+
+  @override
+  DeviceConnectionAvailability availabilityOf(String logicalDeviceId) {
+    final runtime = deviceOf(logicalDeviceId);
+    return runtime == null
+        ? const DeviceConnectionUnavailable(
+          reason: DeviceConnectionUnavailableReason.unknown,
+          connectionSessionId: null,
+        )
+        : DeviceConnectionAvailable(runtime);
+  }
+}
+
+DeviceRuntimeSnapshot _runtimeSnapshot(
+  String logicalDeviceId,
+  OmaoProductId product,
+) => DeviceRuntimeSnapshot(
+  logicalDeviceId: logicalDeviceId,
+  connectionSessionId: 1,
+  connectionState: DeviceConnectionState.ready,
+  displayName: logicalDeviceId,
+  isOutputAvailable: true,
+  product: product,
+);

@@ -1081,9 +1081,11 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `device.product-history.record.rejects-expired-write-lease` | 写队列租约失效后拒绝产品历史写入，且不产生历史行。 | Data/Repository + 写队列 | ✅ | 同上 |
 | `device.product-history.record.isolated-by-user-storage` | 两个账号使用独立用户库时，一个账号写入的产品连接历史不得被另一账号读取。 | Data/Repository + 两个隔离 UserStorage | ✅ | 同上 |
 | `device.product-profile.resolve.rejects-unknown-profile` | 不在产品目录中的 Profile 明确不映射为产品。 | 同上 | ✅ | 同上 |
-| `device.product-history.connection.records-confirmed-known-product` | 连接流程仅在 GATT 已确认的已知 Profile 成功连接后调用 Device Repository，并传入产品、设备 ID 与名称；持久化成功后发布产品集合读取刷新。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
-| `device.product-history.connection.records-confirmed-mio-product` | 已确认 OMAO-MIO v5.3 Profile 成功连接后，连接流程必须记录 MIO 稳定产品 ID 与设备身份，并发布产品集合读取刷新。 | 同上 | ✅ | 同上 |
-| `device.product-history.connection.failure-skips-read-refresh` | 产品历史持久化失败时，连接流程必须保持产品集合读取 revision 不变并进入连接失败状态，不能将未持久化产品暴露给入口页面。 | 同上 | ✅ | 同上 |
+| `device.product-history.connection.records-confirmed-known-product` | 单候选自动连接在 GATT 已确认的已知 Profile 成功连接后调用 Device Repository，并传入产品、设备 ID 与名称；成功写入后才发布完成事件，随后创建 ONE 的一次性产品聚焦 token 并刷新产品集合读取；会话终止必须清除该 token。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
+| `device.product-history.connection.records-confirmed-mio-product` | 已确认 OMAO-MIO v5.3 Profile 成功连接后，连接流程必须记录 MIO 稳定产品 ID 与设备身份，成功后生成 MIO 的一次性产品聚焦 token 并发布产品集合读取刷新。 | 同上 | ✅ | 同上 |
+| `controller.connection.completion-waits-for-runtime-product-before-focusing` | Device 完成事件先于 runtime 产品目录到达时，Flow 必须保留待交付逻辑设备；目录随后发布匹配 MIO runtime 后才生成一次性聚焦 token，不能因瞬时缺少产品事实而丢失跳转。 | Controller Flow + 可控 Device operation/runtime providers | ✅ | 同上 |
+| `controller.connection.reconnect-same-device-publishes-new-focus-token` | 同一逻辑设备在已消费上一次 token 后经历新的非完成操作并再次完成连接时，Flow 必须生成递增的新 token；不能因上次完成事件的去重状态而漏掉重新连接后的跳转。 | 同上 | ✅ | 同上 |
+| `device.product-history.connection.failure-keeps-confirmed-connection-and-refreshes` | 产品历史持久化失败不得使已确认的设备连接退化为失败；连接流仍可刷新读取，但首次连接因历史中无产品而不会获得可传给分页容器的目标页。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.skips-unknown-profile` | 未知 Profile 即使连接成功也不写产品历史。 | 同上 | ✅ | 同上 |
 | `device.product-history.connection.skips-failed-profile` | 连接失败时不得写入产品历史。 | 同上 | ✅ | 同上 |
 | `device.runtime-product-connections.filters-ready-known-products` | 运行时产品集合只接受 `ready` 且 `isOutputAvailable` 的已识别 ONE/MIO Profile；未知 Profile、连接中和不可输出连接均不得出现，并固定输出 ONE→MIO 顺序。 | Device Provider / RuntimeCatalog fake | 🟡 | 待补充 |
@@ -1120,6 +1122,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.screen.product-update.preserves-current-product` | 当前停留在仍存在的产品页时，产品集合增加新型号后必须继续展示该产品，不能按旧索引或新增型号改变焦点。 | 同上 | ✅ | 同上 |
 | `controller.screen.connect-page.focuses-new-product` | 当前停留新增设备页且集合刷新出现新产品时，必须自动跳到该新产品页，新增设备页仍为最后一页。 | 同上 | ✅ | 同上 |
 | `controller.screen.connect-page.known-product.stays` | 当前停留新增设备页且重复连接已有产品型号时，不能新增产品页或改变当前新增设备页焦点。 | 同上 | ✅ | 同上 |
+| `controller.screen.connection-success.focuses-known-product` | 已有 ONE/MIO 产品页时，从新增设备页重新连接已存在的 MIO，连接成功的一次性 token 必须定位到 MIO；用户随后手动回到新增设备页后，相同 token 的 rebuild 不得再次抢占焦点。 | 同上 | ✅ | 同上 |
 | `controller.screen.connect-page.reuses-fixed-shell` | 使用默认新增设备内容时，滑到新增设备末页后必须出现连接内容根语义；产品容器必须通过 `ControllerPageShell` 提供唯一的背景、固定 AppBar 与返回语义。 | 同上 | ✅ | 同上 |
 | `controller.page-shell.composes-shared-chrome` | 页面外壳必须提供控制器背景、固定 AppBar、默认标题、稳定返回语义、内容 body 与状态栏样式；未提供 overlay 时不得创建额外覆盖内容。 | Widget + ProviderScope | ✅ | `test/features/controller/presentation/controller_page_shell_test.dart` |
 | `controller.page-shell.appearance.uses-current-controller-mode` | 外壳必须将当前全局外观模式注入控制器 AppearanceScope；暗色持久化状态 hydrate 后不得继续使用亮色 scope/token。 | Widget + Provider override | ✅ | 同上 |
@@ -1134,6 +1137,8 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.entry.history-load-failure.keeps-loading-state` | 产品历史读取失败时入口保持加载占位，不能误展示首次连接页或控制器页面。 | 同上 | ✅ | 同上 |
 | `controller.entry.history-change.updates-product-pages` | 已展示入口收到产品历史更新后，必须将新集合传给完整控制器页面；单产品时已有产品页与新增设备页两个指示点，双产品更新后展示三个指示点。 | 同上 | ✅ | 同上 |
 | `controller.entry.history-change.focuses-new-product` | 入口持续监听产品历史；用户停留新增设备页时，历史新增 MIO 后必须将更新传给容器并自动显示 MIO 页。 | 同上 | ✅ | 同上 |
+| `controller.entry.connection-success.waits-for-product-history` | 连接成功意图的目标页尚未存在时，入口不得把意图交给容器；产品历史刷新出现 MIO 后才转交同一 token 并定位到 MIO。 | 同上 | ✅ | 同上 |
+| `controller.entry.connection-success.focuses-known-product-immediately` | 目标产品已在当前历史中时，入口必须立刻向容器交付连接成功 token 并定位到该产品页；交付后的帧回执必须清除连接流 token，避免页面重建再次跳转。 | 同上 | ✅ | 同上 |
 | `controller.entry.storage-epoch.hides-previous-products` | 存储 epoch 切换且新账号产品历史仍在读取时，入口必须隐藏旧账号的产品容器并显示加载态。 | 同上 | ✅ | 同上 |
 | `controller.first-connection.internal-app-bar-keeps-content-below-toolbar` | 无产品历史时，首次连接完整页面必须通过 `ControllerPageShell` 提供透明 AppBar、返回按钮和位于工具栏下方的连接内容。 | Widget | ✅ | `test/features/controller/presentation/first_connection_screen_test.dart` |
 | `controller.connect-device.content-excludes-page-chrome` | 可复用新增设备内容只提供带 `controller.content.connect-device` 根语义的连接内容与稳定开始连接语义，不得创建 Scaffold 或 AppBar，以便嵌入控制器分页。 | 同上 | ✅ | 同上 |

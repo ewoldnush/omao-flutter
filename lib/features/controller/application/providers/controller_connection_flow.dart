@@ -29,6 +29,7 @@ class ControllerConnectionFlowState {
     this.productLogicalDeviceId,
     this.deviceSheetRequestToken = 0,
     this.isAwaitingDeviceSelection = false,
+    this.productPageFocusIntent,
   });
 
   /// Feature-visible, yet-to-be-confirmed BLE candidates.
@@ -69,6 +70,7 @@ class ControllerConnectionFlowState {
   final String? productLogicalDeviceId;
   final int deviceSheetRequestToken;
   final bool isAwaitingDeviceSelection;
+  final ControllerProductPageFocusIntent? productPageFocusIntent;
 
   bool get hasMultipleDevices => devices.length > 1;
 
@@ -130,6 +132,7 @@ class ControllerConnectionFlowState {
     Object? productLogicalDeviceId = _sentinel,
     int? deviceSheetRequestToken,
     bool? isAwaitingDeviceSelection,
+    Object? productPageFocusIntent = _sentinel,
   }) {
     return ControllerConnectionFlowState(
       devices: devices ?? this.devices,
@@ -177,8 +180,22 @@ class ControllerConnectionFlowState {
           deviceSheetRequestToken ?? this.deviceSheetRequestToken,
       isAwaitingDeviceSelection:
           isAwaitingDeviceSelection ?? this.isAwaitingDeviceSelection,
+      productPageFocusIntent:
+          identical(productPageFocusIntent, _sentinel)
+              ? this.productPageFocusIntent
+              : productPageFocusIntent as ControllerProductPageFocusIntent?,
     );
   }
+}
+
+class ControllerProductPageFocusIntent {
+  const ControllerProductPageFocusIntent({
+    required this.product,
+    required this.successToken,
+  });
+
+  final OmaoProductId product;
+  final int successToken;
 }
 
 /// Product-scoped contract for a Controller page.
@@ -249,6 +266,9 @@ class ControllerConnectionFlowController
   StreamSubscription<SessionSnapshot>? _sessionSub;
   final Set<String> _knownLogicalDeviceIds = <String>{};
   String? _operationLogicalDeviceId;
+  String? _pendingProductPageFocusLogicalDeviceId;
+  String? _processedCompletedLogicalDeviceId;
+  var _nextProductPageSuccessToken = 0;
 
   @override
   ControllerConnectionFlowState build() {
@@ -321,31 +341,9 @@ class ControllerConnectionFlowController
         .read(deviceConnectionActionsProvider)
         .connectCandidate(publicCandidate.ref);
     final completed = ref.read(deviceConnectionOperationStateProvider);
-    final logicalDeviceId = switch (completed) {
-      DeviceConnectionCompleted(:final logicalDeviceId) => logicalDeviceId,
-      _ => _readyLogicalDeviceIdFor(publicCandidate.displayName),
-    };
-    if (logicalDeviceId != null) {
-      _operationLogicalDeviceId = logicalDeviceId;
-      final runtime = ref
-          .read(deviceConnectionRuntimeCatalogProvider)
-          .deviceOf(logicalDeviceId);
-      if (runtime != null) _projectOperationDevice(runtime);
-      ref.read(controllerProductHistoryReadRefreshProvider.notifier).state++;
+    if (completed case DeviceConnectionCompleted(:final logicalDeviceId)) {
+      _handleCompletedDeviceConnection(logicalDeviceId);
     }
-  }
-
-  String? _readyLogicalDeviceIdFor(String displayName) {
-    final matches = ref
-        .read(deviceConnectionRuntimeCatalogProvider)
-        .devices
-        .where(
-          (device) =>
-              device.displayName == displayName &&
-              device.connectionState == DeviceConnectionState.ready,
-        )
-        .toList(growable: false);
-    return matches.length == 1 ? matches.single.logicalDeviceId : null;
   }
 
   /// Disconnects exactly one Registry-owned logical device.
@@ -367,12 +365,19 @@ class ControllerConnectionFlowController
     state = state.copyWith(infoMessage: null);
   }
 
+  void consumeProductPageFocusIntent(int successToken) {
+    if (state.productPageFocusIntent?.successToken != successToken) return;
+    state = state.copyWith(productPageFocusIntent: null);
+  }
+
   SessionLease? get _activeSessionLease =>
       ref.read(sessionLifecycleProvider).activeLease;
 
   void _clearForSessionTermination() {
     _knownLogicalDeviceIds.clear();
     _operationLogicalDeviceId = null;
+    _pendingProductPageFocusLogicalDeviceId = null;
+    _processedCompletedLogicalDeviceId = null;
     // Do not leave a connected/searching UI visible while the platform scan
     // call is still awaiting. The lifecycle gate is already closed here.
     state = state.copyWith(
@@ -391,6 +396,7 @@ class ControllerConnectionFlowController
       infoMessage: null,
       connectionStatesByLogicalDeviceId: const {},
       connectedDevices: const [],
+      productPageFocusIntent: null,
     );
   }
 
@@ -418,6 +424,7 @@ class ControllerConnectionFlowController
     };
     if (operationDevice != null) {
       _projectOperationDevice(operationDevice);
+      _publishPendingProductPageFocus(operationDevice);
     } else if (_operationLogicalDeviceId != null) {
       state = state.copyWith(
         connectionStatus: DeviceConnectionStatus.disconnected,
@@ -428,6 +435,9 @@ class ControllerConnectionFlowController
   }
 
   void _handleDeviceOperation(DeviceConnectionOperationState operation) {
+    if (operation is! DeviceConnectionCompleted) {
+      _processedCompletedLogicalDeviceId = null;
+    }
     final candidates = switch (operation) {
       DeviceDiscovering(:final candidates) ||
       DeviceCandidateSelectionRequired(:final candidates) => candidates,
@@ -468,6 +478,38 @@ class ControllerConnectionFlowController
           operation is DeviceConnectionFailed
               ? _operationFailureMessage(operation.reason)
               : null,
+    );
+    if (operation case DeviceConnectionCompleted(:final logicalDeviceId)) {
+      _handleCompletedDeviceConnection(logicalDeviceId);
+    }
+  }
+
+  void _handleCompletedDeviceConnection(String logicalDeviceId) {
+    if (_processedCompletedLogicalDeviceId == logicalDeviceId) return;
+    _processedCompletedLogicalDeviceId = logicalDeviceId;
+    _operationLogicalDeviceId = logicalDeviceId;
+    _pendingProductPageFocusLogicalDeviceId = logicalDeviceId;
+    final runtime = ref
+        .read(deviceConnectionRuntimeCatalogProvider)
+        .deviceOf(logicalDeviceId);
+    if (runtime != null) {
+      _projectOperationDevice(runtime);
+      _publishPendingProductPageFocus(runtime);
+    }
+    ref.read(controllerProductHistoryReadRefreshProvider.notifier).state++;
+  }
+
+  void _publishPendingProductPageFocus(DeviceRuntimeSnapshot runtime) {
+    if (_pendingProductPageFocusLogicalDeviceId != runtime.logicalDeviceId ||
+        runtime.product == null) {
+      return;
+    }
+    _pendingProductPageFocusLogicalDeviceId = null;
+    state = state.copyWith(
+      productPageFocusIntent: ControllerProductPageFocusIntent(
+        product: runtime.product!,
+        successToken: ++_nextProductPageSuccessToken,
+      ),
     );
   }
 

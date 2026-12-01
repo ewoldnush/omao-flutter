@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../application/providers/controller_connection_flow.dart';
 import '../models/controller_product.dart';
 import '../widgets/controller_page_shell.dart';
 
@@ -23,6 +24,7 @@ class ControllerScreen extends ConsumerStatefulWidget {
     this.title = '控制',
     this.backSemanticsIdentifier = 'controller.screen.back',
     this.onProductPageSelected,
+    this.productPageFocusIntent,
     super.key,
   }) : assert(products.length > 0, 'At least one product is required.');
 
@@ -33,6 +35,7 @@ class ControllerScreen extends ConsumerStatefulWidget {
   final String title;
   final String backSemanticsIdentifier;
   final ValueChanged<ControllerProduct>? onProductPageSelected;
+  final ControllerProductPageFocusIntent? productPageFocusIntent;
 
   @override
   ConsumerState<ControllerScreen> createState() => _ControllerScreenState();
@@ -43,6 +46,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
   late List<ControllerProduct> _products;
   late _ControllerPageIdentity _currentPage;
   var _currentPageIndex = 0;
+  var _lastConsumedProductPageSuccessToken = 0;
 
   @override
   void initState() {
@@ -51,7 +55,10 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
     _pageController = PageController();
     _currentPage = _ProductControllerPage(_products.first);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _notifyProductPageSelected(_products.first);
+      if (mounted) {
+        _notifyProductPageSelected(_products.first);
+        _consumeProductPageFocusIntent(widget.productPageFocusIntent);
+      }
     });
   }
 
@@ -59,7 +66,10 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
   void didUpdateWidget(covariant ControllerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     final nextProducts = _normalizeProducts(widget.products);
-    if (listEquals(_products, nextProducts)) return;
+    if (listEquals(_products, nextProducts)) {
+      _consumeProductPageFocusIntent(widget.productPageFocusIntent);
+      return;
+    }
 
     final previousProducts = _products;
     final nextPage = _resolveUpdatedPage(
@@ -79,6 +89,7 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
         }
       });
     }
+    _consumeProductPageFocusIntent(widget.productPageFocusIntent);
   }
 
   @override
@@ -135,6 +146,28 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
 
   void _notifyProductPageSelected(ControllerProduct product) =>
       widget.onProductPageSelected?.call(product);
+
+  void _consumeProductPageFocusIntent(
+    ControllerProductPageFocusIntent? intent,
+  ) {
+    if (intent == null ||
+        intent.successToken <= _lastConsumedProductPageSuccessToken) {
+      return;
+    }
+    final product = ControllerProduct.fromOmaoProductId(intent.product);
+    final pageIndex = _products.indexOf(product);
+    if (pageIndex < 0) return;
+    _lastConsumedProductPageSuccessToken = intent.successToken;
+    setState(() {
+      _currentPage = _ProductControllerPage(product);
+      _currentPageIndex = pageIndex;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _pageController.hasClients) {
+        _pageController.jumpToPage(pageIndex);
+      }
+    });
+  }
 
   int get _pageCount => _products.length + 1;
 

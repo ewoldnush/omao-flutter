@@ -705,13 +705,17 @@ class DeviceConnectionCoordinator
         );
         return;
       }
+      // Product-page eligibility is persisted locally before publishing the
+      // completed operation. Controller refreshes its history from that
+      // completion and must not race an unawaited local write.
+      await _recordConfirmedProductHistory(confirmedConnection, facts.product);
       state = DeviceConnectionOrchestratorState(
         completedLogicalDeviceId: logicalDeviceId,
       );
       unawaited(
         _persistConfirmedBinding(confirmedConnection, facts.capability.version),
       );
-      unawaited(_recordConfirmedConnection(confirmedConnection, facts.product));
+      unawaited(_recordDeviceConnectionHistory(confirmedConnection));
     } catch (_) {
       if (lease.isCurrent) {
         state = state.copyWith(
@@ -1721,7 +1725,7 @@ class DeviceConnectionCoordinator
     }
   }
 
-  Future<void> _recordConfirmedConnection(
+  Future<void> _recordConfirmedProductHistory(
     _ConfirmedDeviceConnection device,
     OmaoProductId product,
   ) async {
@@ -1741,7 +1745,11 @@ class DeviceConnectionCoordinator
         stackTrace: stackTrace,
       );
     }
+  }
 
+  Future<void> _recordDeviceConnectionHistory(
+    _ConfirmedDeviceConnection device,
+  ) async {
     final deviceSn =
         device.serialNumber?.trim().isNotEmpty == true
             ? device.serialNumber!.trim()
