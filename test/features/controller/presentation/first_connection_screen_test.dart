@@ -122,6 +122,107 @@ void main() {
     },
   );
 
+  testWidgets('controller.connect-device.connecting-keeps-connection-content', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          controllerConnectionFlowProvider.overrideWith(
+            () => _ConnectingFlow(),
+          ),
+        ],
+        child: const MaterialApp(home: ControllerConnectDevicePage()),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('searching-content')), findsOneWidget);
+    expect(find.byKey(const ValueKey('initial-content')), findsNothing);
+    expect(find.text('设备搜索中...'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('controller.connect-device.connecting-keeps-activity-animation', (
+    tester,
+  ) async {
+    late _ScanningToConnectingFlow flow;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          controllerConnectionFlowProvider.overrideWith(
+            () => flow = _ScanningToConnectingFlow(),
+          ),
+        ],
+        child: const MaterialApp(home: ControllerConnectDevicePage()),
+      ),
+    );
+    await tester.pump();
+
+    final rotation = find.byType(RotationTransition);
+    await tester.pump(const Duration(seconds: 1));
+    flow.beginConnecting();
+    await tester.pump();
+    final before = tester.widget<RotationTransition>(rotation).turns.value;
+    await tester.pump(const Duration(seconds: 1));
+    final after = tester.widget<RotationTransition>(rotation).turns.value;
+
+    expect(after, isNot(before));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'controller.connect-device.connecting-on-entry.starts-activity-animation',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            controllerConnectionFlowProvider.overrideWith(
+              () => _ConnectingFlow(),
+            ),
+          ],
+          child: const MaterialApp(home: ControllerConnectDevicePage()),
+        ),
+      );
+      await tester.pump();
+
+      final rotation = find.byType(RotationTransition);
+      final before = tester.widget<RotationTransition>(rotation).turns.value;
+      await tester.pump(const Duration(seconds: 1));
+      final after = tester.widget<RotationTransition>(rotation).turns.value;
+
+      expect(after, isNot(before));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'controller.connect-device.connection-terminal.restores-initial-content',
+    (tester) async {
+      late _ConnectingFlow flow;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            controllerConnectionFlowProvider.overrideWith(
+              () => flow = _ConnectingFlow(),
+            ),
+          ],
+          child: const MaterialApp(home: ControllerConnectDevicePage()),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('searching-content')), findsOneWidget);
+
+      flow.finishDisconnected();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byKey(const ValueKey('initial-content')), findsOneWidget);
+      expect(find.byKey(const ValueKey('searching-content')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('controller.connect-device.start-begins-scan-and-shows-search', (
     tester,
   ) async {
@@ -203,7 +304,9 @@ void main() {
       await tester.pump();
 
       expect(
-        find.bySemanticsIdentifier('controller.connection.connect.1.device-mio'),
+        find.bySemanticsIdentifier(
+          'controller.connection.connect.1.device-mio',
+        ),
         findsOneWidget,
       );
       await tester.tap(
@@ -224,6 +327,34 @@ class _FirstConnectionFlow extends ControllerConnectionFlowController {
   ControllerConnectionFlowState build() => const ControllerConnectionFlowState(
     connectionStatus: DeviceConnectionStatus.disconnected,
   );
+}
+
+class _ConnectingFlow extends ControllerConnectionFlowController {
+  @override
+  ControllerConnectionFlowState build() => const ControllerConnectionFlowState(
+    connectionStatus: DeviceConnectionStatus.connecting,
+  );
+
+  void finishDisconnected() {
+    state = state.copyWith(
+      connectionStatus: DeviceConnectionStatus.disconnected,
+    );
+  }
+}
+
+class _ScanningToConnectingFlow extends ControllerConnectionFlowController {
+  @override
+  ControllerConnectionFlowState build() => const ControllerConnectionFlowState(
+    connectionStatus: DeviceConnectionStatus.disconnected,
+    isSearching: true,
+  );
+
+  void beginConnecting() {
+    state = state.copyWith(
+      connectionStatus: DeviceConnectionStatus.connecting,
+      isSearching: false,
+    );
+  }
 }
 
 class _RecordingConnectionFlow extends ControllerConnectionFlowController {

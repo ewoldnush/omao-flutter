@@ -1144,6 +1144,10 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.connect-device.content-excludes-page-chrome` | 可复用新增设备内容只提供带 `controller.content.connect-device` 根语义的连接内容与稳定开始连接语义，不得创建 Scaffold 或 AppBar，以便嵌入控制器分页。 | 同上 | ✅ | 同上 |
 | `controller.connect-device.initial-content.scrolls` | 新增设备初始内容在受限页面高度内必须提供独立滚动容器，不能因说明、连接按钮和购买入口同时存在而发生纵向溢出。 | 同上 | ✅ | 同上 |
 | `controller.connect-device.initial-content.separates-connect-action` | 初始说明必须位于独立滚动视口，去连接按钮固定在视口外且不得与其重叠；说明区保留底部空隙，受限高度时允许滚动查看。 | 同上 | ✅ | 同上 |
+| `controller.connect-device.connecting-keeps-connection-content` | BLE 已停止扫描且候选设备已清空、但 Device 仍处于连接中时，连接页必须继续显示连接中内容，不能错误回退到初始空设备页。 | 同上 | ✅ | 同上 |
+| `controller.connect-device.connecting-keeps-activity-animation` | Device 处于连接中时，连接页加载环必须持续旋转；扫描结束后的 GATT/Profile 建连阶段不得出现静止而造成卡顿感。 | 同上 | ✅ | 同上 |
+| `controller.connect-device.connecting-on-entry.starts-activity-animation` | 连接页在 Device 已处于连接中时被创建或重建，加载环必须立即启动；不得依赖此前扫描页已运行的动画控制器。 | 同上 | ✅ | 同上 |
+| `controller.connect-device.connection-terminal.restores-initial-content` | 连接中的 Device 进入断开终态后，连接页必须结束连接中展示并恢复初始内容；不得遗留搜索中页面。 | 同上 | ✅ | 同上 |
 | `controller.connect-device.start-begins-scan-and-shows-search` | 点击可复用连接内容的开始连接入口必须调用连接流扫描，并切换到搜索中内容。 | 同上 | ✅ | 同上 |
 | `controller.connect-device.candidate-selection-forwards-candidate` | 搜索到多个候选设备时，用户点击某一设备的连接入口必须将同一个候选交给连接流，不能按列表位置或名称重新构造。 | 同上 | ✅ | 同上 |
 | `controller.first-connection.back-stops-active-scan` | 首次连接完整页面返回时，若扫描仍在进行，必须先停止扫描再执行返回意图。 | 同上 | ✅ | 同上 |

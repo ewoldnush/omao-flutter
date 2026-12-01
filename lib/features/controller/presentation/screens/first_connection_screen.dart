@@ -70,17 +70,12 @@ class _ControllerConnectDevicePageState
       vsync: this,
       duration: const Duration(seconds: 4),
     );
+    _syncLoadingAnimation(ref.read(controllerConnectionFlowProvider));
 
     ref.listenManual<ControllerConnectionFlowState>(
       controllerConnectionFlowProvider,
       (previous, next) {
-        if (next.isSearching && !_rotationController.isAnimating) {
-          unawaited(_rotationController.repeat());
-        }
-
-        if (!next.isSearching && _rotationController.isAnimating) {
-          _rotationController.stop();
-        }
+        _syncLoadingAnimation(next);
 
         final errorMessage = next.errorMessage;
         if (errorMessage != null &&
@@ -91,6 +86,16 @@ class _ControllerConnectDevicePageState
         }
       },
     );
+  }
+
+  void _syncLoadingAnimation(ControllerConnectionFlowState connectionFlow) {
+    final shouldAnimate =
+        connectionFlow.isSearching || connectionFlow.isConnecting;
+    if (shouldAnimate && !_rotationController.isAnimating) {
+      unawaited(_rotationController.repeat());
+    } else if (!shouldAnimate && _rotationController.isAnimating) {
+      _rotationController.stop();
+    }
   }
 
   @override

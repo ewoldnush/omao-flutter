@@ -110,6 +110,7 @@ class ControllerConnectionFlowState {
 
   bool get shouldKeepSearchContent =>
       isSearching ||
+      isConnecting ||
       hasDevices ||
       hasPendingSingleDevice ||
       isAwaitingDeviceSelection;
