@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/providers/controller_connection_flow.dart';
+import '../../application/services/controller_entry_focus_policy.dart';
 import '../models/controller_product.dart';
 import '../widgets/controller_page_shell.dart';
 
@@ -24,6 +25,7 @@ class ControllerScreen extends ConsumerStatefulWidget {
     this.title = '控制',
     this.backSemanticsIdentifier = 'controller.screen.back',
     this.onProductPageSelected,
+    this.initialFocus,
     this.productPageFocusIntent,
     super.key,
   }) : assert(products.length > 0, 'At least one product is required.');
@@ -35,6 +37,7 @@ class ControllerScreen extends ConsumerStatefulWidget {
   final String title;
   final String backSemanticsIdentifier;
   final ValueChanged<ControllerProduct>? onProductPageSelected;
+  final ControllerEntryFocus? initialFocus;
   final ControllerProductPageFocusIntent? productPageFocusIntent;
 
   @override
@@ -52,11 +55,14 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
   void initState() {
     super.initState();
     _products = _normalizeProducts(widget.products);
-    _pageController = PageController();
-    _currentPage = _ProductControllerPage(_products.first);
+    _currentPageIndex = _initialPageIndex();
+    _pageController = PageController(initialPage: _currentPageIndex);
+    _currentPage = _pageIdentityAt(_currentPageIndex);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        _notifyProductPageSelected(_products.first);
+        if (_currentPageIndex < _products.length) {
+          _notifyProductPageSelected(_products[_currentPageIndex]);
+        }
         _consumeProductPageFocusIntent(widget.productPageFocusIntent);
       }
     });
@@ -171,6 +177,17 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
 
   int get _pageCount => _products.length + 1;
 
+  int _initialPageIndex() => switch (widget.initialFocus) {
+    ControllerProductEntryFocus(:final product) => switch (_products.indexOf(
+      product,
+    )) {
+      final index when index >= 0 => index,
+      _ => _products.length,
+    },
+    ControllerConnectDeviceEntryFocus() => _products.length,
+    null => 0,
+  };
+
   _ControllerPageIdentity _pageIdentityAt(int pageIndex) =>
       pageIndex == _products.length
           ? const _ConnectDeviceControllerPage()
@@ -200,8 +217,9 @@ class _ControllerScreenState extends ConsumerState<ControllerScreen> {
 
   static List<ControllerProduct> _normalizeProducts(
     List<ControllerProduct> products,
-  ) =>
-      ControllerProduct.values.where(products.contains).toList(growable: false);
+  ) => List<ControllerProduct>.unmodifiable({
+    for (final product in products) product,
+  });
 }
 
 sealed class _ControllerPageIdentity {

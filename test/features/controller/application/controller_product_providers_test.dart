@@ -3,9 +3,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/features/controller/application/providers/controller_product_providers.dart';
+import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_product.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
+import 'package:omao_app/features/device/application/control/device_control_actions.dart';
+import 'package:omao_app/features/device/application/control/device_control_target.dart';
+import 'package:omao_app/features/device/application/control/device_output_contract.dart';
 import 'package:omao_app/features/device/application/providers/device_product_history_providers.dart';
 import 'package:omao_app/features/device/data/device_product_history_repository_impl.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 import 'package:omao_app/features/device/domain/models/device_product_history.dart';
 import 'package:omao_app/features/device/domain/repositories/device_product_history_repository.dart';
 
@@ -48,6 +55,142 @@ void main() {
       ]);
     },
   );
+
+  test(
+    'controller.product-page.presentation-order.uses-catalog-order',
+    () async {
+      final container = _containerFor(
+        resources,
+        storage,
+        _FakeDeviceProductHistoryRepository(
+          histories: [
+            _history(OmaoProductId.omaoMio),
+            _history(OmaoProductId.omaoOne),
+            _history(OmaoProductId.omaoMio),
+          ],
+        ),
+      );
+
+      await container.read(connectedControllerProductsProvider.future);
+
+      expect(container.read(controllerProductPresentationOrderProvider), [
+        ControllerProduct.omaoOne,
+        ControllerProduct.omaoMio,
+      ]);
+    },
+  );
+
+  test('controller.product-entry-facts.ready-preset-output-is-active', () {
+    final container = _factsContainer(
+      resources,
+      runtimes: [_runtime(OmaoProductId.omaoOne)],
+      outputState: _grantedOutputState(DeviceOutputOwner.preset),
+      usePositiveStrength: true,
+    );
+
+    final facts = container.read(
+      controllerProductEntryFactsProvider(ControllerProduct.omaoOne),
+    );
+
+    expect(facts.isConnected, isTrue);
+    expect(facts.hasActiveStrengthOutput, isTrue);
+  });
+
+  test('controller.product-entry-facts.non-preset-owner-is-not-active', () {
+    final container = _factsContainer(
+      resources,
+      runtimes: [_runtime(OmaoProductId.omaoOne)],
+      outputState: _grantedOutputState(DeviceOutputOwner.story),
+      usePositiveStrength: true,
+    );
+
+    final facts = container.read(
+      controllerProductEntryFactsProvider(ControllerProduct.omaoOne),
+    );
+
+    expect(facts.isConnected, isTrue);
+    expect(facts.hasActiveStrengthOutput, isFalse);
+  });
+
+  test('controller.product-entry-facts.zero-strength-is-not-active', () {
+    final container = _factsContainer(
+      resources,
+      runtimes: [_runtime(OmaoProductId.omaoOne)],
+      outputState: _grantedOutputState(DeviceOutputOwner.preset),
+      usePositiveStrength: false,
+    );
+
+    expect(
+      container
+          .read(controllerProductEntryFactsProvider(ControllerProduct.omaoOne))
+          .hasActiveStrengthOutput,
+      isFalse,
+    );
+  });
+
+  test('controller.product-entry-facts.mio-preset-output-is-active', () {
+    final container = resources.providerContainer(
+      overrides: [
+        deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+          _FakeRuntimeCatalog([
+            _runtime(OmaoProductId.omaoMio, logicalDeviceId: 'mio'),
+          ]),
+        ),
+        controllerProductOutputControlStateProvider.overrideWith(
+          (ref, product) => _grantedOutputState(
+            DeviceOutputOwner.preset,
+            logicalDeviceId: 'mio',
+          ),
+        ),
+        mioControllerStateNotifierProvider.overrideWith(
+          _PositiveMioControllerStateNotifier.new,
+        ),
+      ],
+    );
+
+    final facts = container.read(
+      controllerProductEntryFactsProvider(ControllerProduct.omaoMio),
+    );
+
+    expect(facts.isConnected, isTrue);
+    expect(facts.hasActiveStrengthOutput, isTrue);
+  });
+
+  test('controller.product-entry-facts.requires-one-ready-runtime', () {
+    final connecting = _factsContainer(
+      resources,
+      runtimes: [
+        _runtime(
+          OmaoProductId.omaoOne,
+          state: DeviceConnectionState.connecting,
+        ),
+      ],
+      outputState: _grantedOutputState(DeviceOutputOwner.preset),
+      usePositiveStrength: true,
+    );
+    final conflicted = _factsContainer(
+      resources,
+      runtimes: [
+        _runtime(OmaoProductId.omaoOne, logicalDeviceId: 'one-a'),
+        _runtime(OmaoProductId.omaoOne, logicalDeviceId: 'one-b'),
+      ],
+      outputState: _grantedOutputState(DeviceOutputOwner.preset),
+      usePositiveStrength: true,
+    );
+
+    expect(
+      connecting
+          .read(controllerProductEntryFactsProvider(ControllerProduct.omaoOne))
+          .isConnected,
+      isFalse,
+    );
+    expect(
+      conflicted
+          .read(controllerProductEntryFactsProvider(ControllerProduct.omaoOne))
+          .isConnected,
+      isFalse,
+    );
+  });
 
   test('controller.product-page.reads-storage-failure-is-exposed', () async {
     final failure = StateError('product history unavailable');
@@ -181,6 +324,119 @@ DeviceProductHistory _history(OmaoProductId product) => DeviceProductHistory(
   firstConnectedAt: DateTime(2026, 1, 1),
   lastConnectedAt: DateTime(2026, 1, 1),
 );
+
+ProviderContainer _factsContainer(
+  TestResources resources, {
+  required List<DeviceRuntimeSnapshot> runtimes,
+  required DeviceOutputControlState outputState,
+  required bool usePositiveStrength,
+}) => resources.providerContainer(
+  overrides: [
+    deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+      _FakeRuntimeCatalog(runtimes),
+    ),
+    controllerProductOutputControlStateProvider.overrideWith(
+      (ref, product) => outputState,
+    ),
+    oneControllerStateNotifierProvider.overrideWith(
+      usePositiveStrength
+          ? _PositiveOneControllerStateNotifier.new
+          : _ZeroOneControllerStateNotifier.new,
+    ),
+  ],
+);
+
+DeviceRuntimeSnapshot _runtime(
+  OmaoProductId product, {
+  String logicalDeviceId = 'one',
+  DeviceConnectionState state = DeviceConnectionState.ready,
+}) => DeviceRuntimeSnapshot(
+  logicalDeviceId: logicalDeviceId,
+  connectionSessionId: 1,
+  connectionState: state,
+  displayName: logicalDeviceId,
+  isOutputAvailable: state == DeviceConnectionState.ready,
+  product: product,
+);
+
+DeviceOutputControlState _grantedOutputState(
+  DeviceOutputOwner owner, {
+  String logicalDeviceId = 'one',
+}) {
+  final target = DeviceSignalControlTarget(
+    logicalDeviceId: logicalDeviceId,
+    connectionSessionId: 1,
+  );
+  return DeviceOutputControlState.granted(
+    DeviceOutputGrant.internal(
+      id: DeviceOutputGrantId(),
+      target: target,
+      owner: owner,
+      output: _NoopDeviceOutput(),
+    ),
+  );
+}
+
+class _PositiveOneControllerStateNotifier extends OneControllerStateNotifier {
+  @override
+  OneControllerUiState build() =>
+      const OneControllerUiState(swingIntensity: 66);
+}
+
+class _ZeroOneControllerStateNotifier extends OneControllerStateNotifier {
+  @override
+  OneControllerUiState build() => const OneControllerUiState();
+}
+
+class _PositiveMioControllerStateNotifier extends MioControllerStateNotifier {
+  @override
+  MioControllerUiState build() => const MioControllerUiState(intensity: 66);
+}
+
+class _NoopDeviceOutput implements DeviceSignalOutput {
+  @override
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async =>
+      const DeviceOutputSubmissionResult.accepted();
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitIdle() async =>
+      const DeviceOutputSubmissionResult.accepted();
+}
+
+class _FakeRuntimeCatalog implements DeviceConnectionRuntimeCatalog {
+  const _FakeRuntimeCatalog(this.devices);
+
+  @override
+  final List<DeviceRuntimeSnapshot> devices;
+
+  @override
+  List<DeviceRuntimeSnapshot> get readyOutputDevices => devices
+      .where(
+        (device) =>
+            device.connectionState == DeviceConnectionState.ready &&
+            device.isOutputAvailable,
+      )
+      .toList(growable: false);
+
+  @override
+  DeviceConnectionAvailability availabilityOf(String logicalDeviceId) {
+    final runtime = deviceOf(logicalDeviceId);
+    return runtime == null
+        ? const DeviceConnectionUnavailable(
+          reason: DeviceConnectionUnavailableReason.unknown,
+          connectionSessionId: null,
+        )
+        : DeviceConnectionAvailable(runtime);
+  }
+
+  @override
+  DeviceRuntimeSnapshot? deviceOf(String logicalDeviceId) {
+    for (final runtime in devices) {
+      if (runtime.logicalDeviceId == logicalDeviceId) return runtime;
+    }
+    return null;
+  }
+}
 
 class _ReadyUserStorageNotifier extends UserStorageNotifier {
   _ReadyUserStorageNotifier(this._storage);

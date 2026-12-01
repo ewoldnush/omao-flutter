@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
+import 'package:omao_app/features/controller/application/services/controller_entry_focus_policy.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_product.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/first_connection_screen.dart';
@@ -30,7 +31,9 @@ void main() {
     expect(_pageIndicator(tester, 1).properties.selected, isTrue);
   });
 
-  testWidgets('controller.screen.orders-and-pages-products', (tester) async {
+  testWidgets('controller.screen.preserves-provided-product-order', (
+    tester,
+  ) async {
     await _pumpScreen(tester, const [
       ControllerProduct.omaoMio,
       ControllerProduct.omaoOne,
@@ -39,7 +42,7 @@ void main() {
 
     expect(find.byType(PageView), findsOneWidget);
     expect(
-      find.byKey(const ValueKey('controller.product.omao_one')),
+      find.byKey(const ValueKey('controller.product.omao_mio')),
       findsOneWidget,
     );
     expect(_pageIndicator(tester, 0).properties.selected, isTrue);
@@ -48,7 +51,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.byKey(const ValueKey('controller.product.omao_mio')),
+      find.byKey(const ValueKey('controller.product.omao_one')),
       findsOneWidget,
     );
     expect(_pageIndicator(tester, 1).properties.selected, isTrue);
@@ -61,6 +64,34 @@ void main() {
       findsOneWidget,
     );
     expect(_pageIndicator(tester, 2).properties.selected, isTrue);
+  });
+
+  testWidgets('controller.screen.initial-focus.opens-requested-product', (
+    tester,
+  ) async {
+    await _pumpScreen(
+      tester,
+      const [ControllerProduct.omaoOne, ControllerProduct.omaoMio],
+      initialFocus: const ControllerEntryFocus.product(
+        ControllerProduct.omaoMio,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('OMAO-MIO 内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 1).properties.selected, isTrue);
+  });
+
+  testWidgets('controller.screen.initial-focus.opens-connect-device-page', (
+    tester,
+  ) async {
+    await _pumpScreen(tester, const [
+      ControllerProduct.omaoOne,
+    ], initialFocus: const ControllerEntryFocus.connectDevice());
+    await tester.pumpAndSettle();
+
+    expect(find.text('新增设备内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 1).properties.selected, isTrue);
   });
 
   testWidgets('controller.screen.page-change-forwards-visible-product', (
@@ -276,12 +307,14 @@ void main() {
 Future<void> _pumpScreen(
   WidgetTester tester,
   List<ControllerProduct> products, {
+  ControllerEntryFocus? initialFocus,
   ControllerProductPageFocusIntent? productPageFocusIntent,
 }) => tester.pumpWidget(
   ProviderScope(
     child: MaterialApp(
       home: ControllerScreen(
         products: products,
+        initialFocus: initialFocus,
         productPageFocusIntent: productPageFocusIntent,
         productPageBuilder:
             (_, product) =>

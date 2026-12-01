@@ -7,13 +7,21 @@ import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_product_providers.dart';
+import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/services/controller_entry_focus_policy.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_product.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_entry_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/first_connection_screen.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_screen.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
+import 'package:omao_app/features/device/application/control/device_control_actions.dart';
+import 'package:omao_app/features/device/application/control/device_control_target.dart';
+import 'package:omao_app/features/device/application/control/device_output_contract.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 
 void main() {
-  testWidgets('controller.entry.routes-history-products-to-unified-container', (
+  testWidgets('controller.entry.history-without-runtime-opens-connect-device', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -37,7 +45,11 @@ void main() {
 
     expect(find.byType(ControllerScreen), findsOneWidget);
     expect(find.byType(PageView), findsOneWidget);
-    expect(find.text('OMAO-ONE 内容'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('controller.page.connect-device')),
+      findsOneWidget,
+    );
+    expect(_pageIndicator(tester, 2).properties.selected, isTrue);
   });
 
   testWidgets('controller.entry.history-empty.shows-first-connection', (
@@ -90,6 +102,142 @@ void main() {
     );
   });
 
+  testWidgets('controller.entry.external-focus.prefers-active-strength', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          connectedControllerProductsProvider.overrideWith(
+            (ref) async => const [
+              ControllerProduct.omaoOne,
+              ControllerProduct.omaoMio,
+            ],
+          ),
+          controllerProductEntryFactsProvider.overrideWith((ref, product) {
+            return ControllerProductEntryFacts(
+              hasActiveStrengthOutput: product == ControllerProduct.omaoMio,
+              isConnected: true,
+            );
+          }),
+          controllerProductPageBuilderProvider.overrideWithValue(
+            (_, product) =>
+                Center(child: Text('${product.pageConfiguration.title} 内容')),
+          ),
+        ],
+        child: const MaterialApp(home: ControllerEntryScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('OMAO-MIO 内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 1).properties.selected, isTrue);
+  });
+
+  testWidgets('controller.entry.external-focus.falls-back-to-connect-device', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          connectedControllerProductsProvider.overrideWith(
+            (ref) async => const [ControllerProduct.omaoOne],
+          ),
+          controllerProductEntryFactsProvider.overrideWith(
+            (ref, product) => const ControllerProductEntryFacts(
+              hasActiveStrengthOutput: false,
+              isConnected: false,
+            ),
+          ),
+          controllerConnectDevicePageBuilderProvider.overrideWithValue(
+            (_) => const Center(child: Text('入口默认新增设备内容')),
+          ),
+        ],
+        child: const MaterialApp(home: ControllerEntryScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('入口默认新增设备内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 1).properties.selected, isTrue);
+  });
+
+  testWidgets('controller.entry.external-focus.uses-active-mio-runtime', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          connectedControllerProductsProvider.overrideWith(
+            (ref) async => const [
+              ControllerProduct.omaoMio,
+              ControllerProduct.omaoOne,
+            ],
+          ),
+          deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+            _FakeRuntimeCatalog([
+              _readyRuntime(OmaoProductId.omaoOne, logicalDeviceId: 'one'),
+              _readyRuntime(OmaoProductId.omaoMio, logicalDeviceId: 'mio'),
+            ]),
+          ),
+          controllerProductOutputControlStateProvider.overrideWith(
+            (ref, product) =>
+                product == OmaoProductId.omaoMio
+                    ? _grantedPresetOutput(logicalDeviceId: 'mio')
+                    : null,
+          ),
+          mioControllerStateNotifierProvider.overrideWith(
+            _PositiveMioControllerStateNotifier.new,
+          ),
+          controllerProductPageBuilderProvider.overrideWithValue(
+            (_, product) =>
+                Center(child: Text('${product.pageConfiguration.title} 内容')),
+          ),
+        ],
+        child: const MaterialApp(home: ControllerEntryScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('OMAO-MIO 内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 1).properties.selected, isTrue);
+  });
+
+  testWidgets('controller.entry.external-focus.uses-first-ready-runtime', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          connectedControllerProductsProvider.overrideWith(
+            (ref) async => const [
+              ControllerProduct.omaoMio,
+              ControllerProduct.omaoOne,
+            ],
+          ),
+          deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+            _FakeRuntimeCatalog([
+              _readyRuntime(OmaoProductId.omaoOne, logicalDeviceId: 'one'),
+              _readyRuntime(OmaoProductId.omaoMio, logicalDeviceId: 'mio'),
+            ]),
+          ),
+          controllerProductOutputControlStateProvider.overrideWith(
+            (ref, product) => null,
+          ),
+          controllerProductPageBuilderProvider.overrideWithValue(
+            (_, product) =>
+                Center(child: Text('${product.pageConfiguration.title} 内容')),
+          ),
+        ],
+        child: const MaterialApp(home: ControllerEntryScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('OMAO-ONE 内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 0).properties.selected, isTrue);
+  });
+
   testWidgets('controller.entry.history-load-failure.keeps-loading-state', (
     tester,
   ) async {
@@ -137,8 +285,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(_pageIndicator(tester, 0).properties.selected, isTrue);
-    expect(_pageIndicator(tester, 1).properties.selected, isFalse);
+    expect(_pageIndicator(tester, 0).properties.selected, isFalse);
+    expect(_pageIndicator(tester, 1).properties.selected, isTrue);
 
     container.read(productsProvider.notifier).state = const [
       ControllerProduct.omaoMio,
@@ -151,9 +299,9 @@ void main() {
       find.bySemanticsIdentifier('controller.products.page-indicator'),
       findsOneWidget,
     );
-    expect(find.text('OMAO-ONE 内容'), findsOneWidget);
-    expect(_pageIndicator(tester, 0).properties.selected, isTrue);
-    expect(_pageIndicator(tester, 1).properties.selected, isFalse);
+    expect(find.text('OMAO-MIO 内容'), findsOneWidget);
+    expect(_pageIndicator(tester, 0).properties.selected, isFalse);
+    expect(_pageIndicator(tester, 1).properties.selected, isTrue);
     expect(_pageIndicator(tester, 2).properties.selected, isFalse);
   });
 
@@ -229,7 +377,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('OMAO-ONE 内容'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('controller.page.connect-device')),
+      findsOneWidget,
+    );
     expect(find.text('OMAO-MIO 内容'), findsNothing);
 
     container.read(productsProvider.notifier).state = const [
@@ -343,4 +494,82 @@ class _MioFocusIntentFlow extends ControllerConnectionFlowController {
       successToken: 1,
     ),
   );
+}
+
+DeviceRuntimeSnapshot _readyRuntime(
+  OmaoProductId product, {
+  required String logicalDeviceId,
+}) => DeviceRuntimeSnapshot(
+  logicalDeviceId: logicalDeviceId,
+  connectionSessionId: 1,
+  connectionState: DeviceConnectionState.ready,
+  displayName: logicalDeviceId,
+  isOutputAvailable: true,
+  product: product,
+);
+
+DeviceOutputControlState _grantedPresetOutput({
+  required String logicalDeviceId,
+}) => DeviceOutputControlState.granted(
+  DeviceOutputGrant.internal(
+    id: DeviceOutputGrantId(),
+    target: DeviceSignalControlTarget(
+      logicalDeviceId: logicalDeviceId,
+      connectionSessionId: 1,
+    ),
+    owner: DeviceOutputOwner.preset,
+    output: const _NoopDeviceOutput(),
+  ),
+);
+
+class _PositiveMioControllerStateNotifier extends MioControllerStateNotifier {
+  @override
+  MioControllerUiState build() => const MioControllerUiState(intensity: 66);
+}
+
+class _NoopDeviceOutput implements DeviceSignalOutput {
+  const _NoopDeviceOutput();
+
+  @override
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async =>
+      const DeviceOutputSubmissionResult.accepted();
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitIdle() async =>
+      const DeviceOutputSubmissionResult.accepted();
+}
+
+class _FakeRuntimeCatalog implements DeviceConnectionRuntimeCatalog {
+  const _FakeRuntimeCatalog(this.devices);
+
+  @override
+  final List<DeviceRuntimeSnapshot> devices;
+
+  @override
+  List<DeviceRuntimeSnapshot> get readyOutputDevices => devices
+      .where(
+        (device) =>
+            device.connectionState == DeviceConnectionState.ready &&
+            device.isOutputAvailable,
+      )
+      .toList(growable: false);
+
+  @override
+  DeviceConnectionAvailability availabilityOf(String logicalDeviceId) {
+    final runtime = deviceOf(logicalDeviceId);
+    return runtime == null
+        ? const DeviceConnectionUnavailable(
+          reason: DeviceConnectionUnavailableReason.unknown,
+          connectionSessionId: null,
+        )
+        : DeviceConnectionAvailable(runtime);
+  }
+
+  @override
+  DeviceRuntimeSnapshot? deviceOf(String logicalDeviceId) {
+    for (final runtime in devices) {
+      if (runtime.logicalDeviceId == logicalDeviceId) return runtime;
+    }
+    return null;
+  }
 }

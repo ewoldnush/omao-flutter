@@ -3,7 +3,12 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/storage/user_storage_service.dart';
+import '../../../device/application/connection/device_runtime_catalog.dart';
+import '../../../device/application/control/device_control_actions.dart';
+import '../../../device/domain/models/device_connection_state.dart';
 import '../../../device/application/providers/device_product_history_providers.dart';
+import '../services/controller_entry_focus_policy.dart';
+import 'controller_providers.dart';
 import '../../presentation/models/controller_product.dart';
 
 /// Increments after a confirmed product connection is persisted locally.
@@ -43,6 +48,70 @@ final connectedControllerProductsProvider =
           .where(connectedProducts.contains)
           .toList(growable: false);
     });
+
+/// The sole presentation order for Controller products.
+///
+/// Product history answers only which pages may be displayed. This provider
+/// applies the product catalogue order once so neither entry routing nor the
+/// PageView needs to infer order from BLE timing or product-specific branches.
+final controllerProductPresentationOrderProvider =
+    Provider<List<ControllerProduct>>((ref) {
+      final visibleProducts =
+          ref.watch(connectedControllerProductsProvider).valueOrNull ??
+          const <ControllerProduct>[];
+      return _orderControllerProducts(visibleProducts);
+    });
+
+/// Read-only external-entry facts for one Controller product.
+///
+/// A non-zero slider alone is deliberately insufficient: the product must
+/// currently own a granted preset output for an exact ready runtime target.
+final controllerProductEntryFactsProvider = Provider.family<
+  ControllerProductEntryFacts,
+  ControllerProduct
+>((ref, product) {
+  final runtimeMatches = ref
+      .watch(deviceConnectionRuntimeCatalogProvider)
+      .devices
+      .where((runtime) => runtime.product == product.productId)
+      .toList(growable: false);
+  final runtime = runtimeMatches.length == 1 ? runtimeMatches.single : null;
+  final isConnected = runtime?.connectionState == DeviceConnectionState.ready;
+  final outputState = ref.watch(
+    controllerProductOutputControlStateProvider(product.productId),
+  );
+  final hasPresetGrant =
+      outputState?.status == DeviceOutputControlStatus.granted &&
+      outputState?.activeOwner == DeviceOutputOwner.preset;
+  final hasPositiveStrength =
+      isConnected && hasPresetGrant
+          ? switch (product) {
+            ControllerProduct.omaoOne =>
+              ref.watch(oneControllerStateNotifierProvider).swingIntensity >
+                      0 ||
+                  ref
+                          .watch(oneControllerStateNotifierProvider)
+                          .vibrationIntensity >
+                      0,
+            ControllerProduct.omaoMio =>
+              ref.watch(mioControllerStateNotifierProvider).intensity > 0,
+          }
+          : false;
+  return ControllerProductEntryFacts(
+    hasActiveStrengthOutput:
+        isConnected && hasPresetGrant && hasPositiveStrength,
+    isConnected: isConnected,
+  );
+});
+
+List<ControllerProduct> _orderControllerProducts(
+  Iterable<ControllerProduct> products,
+) {
+  final visibleProducts = products.toSet();
+  return List<ControllerProduct>.unmodifiable(
+    ControllerProduct.values.where(visibleProducts.contains),
+  );
+}
 
 Future<UserStorageService> _awaitUserStorage(Ref ref) {
   final current = ref.read(userStorageNotifierProvider);

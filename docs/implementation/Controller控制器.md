@@ -14,7 +14,7 @@
 | 打开控制器、编辑页或同步会话 | `controllerCatalogInitializationProvider`、`ControllerCatalogInitializationCoordinator`、`ControllerConfigurationRepairCoordinator` | 按当前 `storageEpoch` 合并初始化请求；选择并校验 Authority，在用户库事务内对账/修复官方与 custom 波形、常用槽位。成功后才发布读取刷新；过期会话结果静默丢弃。 |
 | 官方目录与默认布局 | `BundledOfficialCatalogLoader`、`BundledOfficialCatalogSnapshot`、`OfficialCatalogAuthorityResolver` | 从 JSON 读取 bundled 官方目录及每频道默认槽位；已验证远程目录缓存优先，bundled 为离线兜底。 |
 | 读取控制器数据并展示候选 | `waveformsProvider`、`favoriteSlotsProvider`、`FavoriteSlotPresetResolver`、`controllerPresetCandidatesProvider` | 读取 Provider 先等待初始化成功，再读当前用户库；Resolver 将有效同频道的“槽位 + 可播放波形”解析为控制器和 resonance 共用的预设集合。 |
-| 主页与设备状态 | `ControllerPageShell`、`ControllerProductPage`、`FirstConnectionScreen`、`ControllerConnectDevicePage`、`ControllerScreen`、`ControllerMotorWaveformCard`、`connectedControllerProductsProvider` | 控制器入口已按当前账号的成功连接历史决定首次连接页或统一产品容器；有任一历史产品时，产品集合固定 ONE→MIO 顺序，并在横向分页末尾固定追加“新增设备”页。`ControllerPageShell` 统一控制器页面外壳，供首次连接和产品分页容器使用。ONE 页面使用带 `one-swing` / `one-vibration` 身份的通用电机卡，MIO 使用独立单卡内容。产品历史只表示“曾成功连接”，不表示当前 BLE 在线。 |
+| 主页与设备状态 | `ControllerPageShell`、`ControllerProductPage`、`FirstConnectionScreen`、`ControllerConnectDevicePage`、`ControllerScreen`、`ControllerMotorWaveformCard`、`connectedControllerProductsProvider`、`ControllerProductPresentationOrderProvider`、`controllerProductEntryFactsProvider`、`ControllerEntryFocusPolicy` | 控制器入口已按当前账号的成功连接历史决定首次连接页或统一产品容器；有任一历史产品时，产品集合由统一展示顺序 Provider 排列，并在横向分页末尾固定追加“新增设备”页。入口焦点组件按当前产品排序在“有效强度输出 → ready 连接 → 新增设备页”间选择外部进入首屏。`ControllerPageShell` 统一控制器页面外壳，供首次连接和产品分页容器使用。ONE 页面使用带 `one-swing` / `one-vibration` 身份的通用电机卡，MIO 使用独立单卡内容。产品历史只表示“曾成功连接”，不表示当前 BLE 在线。 |
 | 选择波形、调整强度和蓝牙播放 | `ControllerStateNotifier`、`WaveformPlayerService`、`WaveformPlaybackRegistry` | 维护双频道内存选中/强度，按波形关键帧产生实际输出；Registry 对外公布正在播放的稳定身份，供编辑保护与 resonance 共用。 |
 | 编辑常用波形布局 | `FavoriteSlotConfigurationEditor`、`FavoriteSlotNormalizer`、`FavoriteSlotValidator`、`WaveformMutationCoordinator.commitFavoriteSlotConfiguration` | 页面先维护内存草稿；提交期检查播放中的波形仍被保留，在 Repository 事务内复核、规整并原子写入槽位与必要的同步状态。 |
 | 新建、修改、删除自定义波形 | `CustomWaveformEditor`、`WaveformContentValidator`、`WaveformCollectionValidator`、`WaveformMutationCoordinator` | 编辑器提供草稿与即时提示；Coordinator 取得播放/并发 mutation lease 后交给 Repository 作最终事务复核、写入波形/关键帧，并在影响常用配置时更新 outbox。 |
@@ -2719,6 +2719,18 @@ ControllerConfigurationReadRefresh
   输入：已提交的控制器配置写入完成事件
   输出：仅内存递增 revision，用于失效本地读取 Provider
 
+ControllerProductPresentationOrderProvider
+  输入：当前账号可展示的 ControllerProduct 集合、产品目录的展示顺序
+  输出：不可变 orderedProducts；是入口焦点与产品容器唯一可用的产品顺序来源
+
+controllerProductEntryFactsProvider(product)
+  输入：该产品的 Device runtime、输出控制授权与 Controller 强度/播放事实
+  输出：ControllerProductEntryFacts(hasActiveStrengthOutput, isConnected)
+
+ControllerEntryFocusPolicy
+  输入：orderedProducts、各产品 ControllerProductEntryFacts
+  输出：ControllerEntryFocus.product(product) 或 ControllerEntryFocus.connectDevice()
+
 FavoriteSlotConfigurationEditor
   输入：读取到的波形、槽位与页面编辑命令
   输出：不可变编辑草稿、候选与提交请求
@@ -2753,6 +2765,9 @@ RemoteWaveformConfigNormalizer
 - WaveformDuplicateSurvivorSelector / WaveformDuplicateResolutionPlanner：只解决“重复保留谁、被删除行的槽位如何安全过渡”，不决定最终槽位布局。
 - FavoriteSlotValidator：基于计划执行后的最终波形集合，找出失效、错频道、越界、重复槽位。
 - FavoriteSlotNormalizer：规整合法槽位，并为完全为空的频道生成默认槽位建议。
+- ControllerProductPresentationOrderProvider：只定义产品展示顺序，不读取强度、连接状态或 `PageController`，不因最近连接时间、BLE 回调顺序或单个产品事实而重排；新增/调换产品时更新此唯一顺序来源。
+- controllerProductEntryFactsProvider(product)：只将**单一产品**的有效 Controller 强度输出与 `ready` Device runtime 归约成入口可消费事实；不读取产品历史、不决定排序、不持有页面状态，也不把断连残留强度或剧情/共鸣 owner 误判为 Controller 强度开启。
+- ControllerEntryFocusPolicy：纯策略，只按传入 `orderedProducts` 顺序依次选择“强度开启 → 已连接 → 新增设备页”；不访问 Riverpod、BLE、Repository、Widget 或 `PageController`。策略结果只用于外部进入的初始焦点，不得在用户已进入后抢占手动分页。
 - FavoriteSlotPresetResolver：将完整读取数据投影为播放/选择用的候选，不修复历史数据、不生成槽位计划，也不读写数据库。
 - ControllerConfigurationRepairCoordinator：唯一写库入口，在一个事务中执行合并后的计划。
 - ControllerCatalogInitializationResult：跨 Provider、页面、读取入口与恢复策略共享的不可变应用层契约；不读写数据库、不计算波形规则。
@@ -2763,7 +2778,6 @@ RemoteWaveformConfigNormalizer
 
 <br>
 <br>
-
 
 ### 4.2 业务规则层
 
@@ -3482,6 +3496,27 @@ scope 也是持久化标识的一部分：`waveforms` 的官方 `waveform_key` �
 <br>
 <br>
 
+#### 4.2.14 外部入口焦点策略 `ControllerEntryFocusPolicy`
+
+`ControllerEntryFocusPolicy` 是无副作用的纯 Dart 业务规则。接口等价于 `resolve(orderedProducts, factsByProduct)`，返回 `ControllerEntryFocus.product(product)` 或 `ControllerEntryFocus.connectDevice()`；它不依赖 Riverpod，因此可用排列组合单测覆盖产品顺序和三层优先级。
+
+```text
+for product in orderedProducts:
+  若 factsByProduct[product].hasActiveStrengthOutput → product 页面
+
+for product in orderedProducts:
+  若 factsByProduct[product].isConnected → product 页面
+
+否则 → 新增设备页面
+```
+
+Policy 不对 `orderedProducts` 排序，也不识别 ONE/MIO 的名称或枚举值。因此当目录调整产品次序、未来注册新产品，或不同账号拥有不同产品集合时，“第一个”始终是传入列表的第一个命中项。没有产品历史时不调用该策略，由 `ControllerEntryScreen` 展示 `FirstConnectionScreen`。
+
+策略结果仅是**外部进入时的默认初始焦点**：`ControllerEntryScreen` 创建 `ControllerScreen(initialFocus: ...)` 后，容器使用该结果初始化 `PageController`。运行时事实变化、普通 rebuild 与产品页内状态刷新不得再次执行跳页。刚成功连接产生的 `ControllerProductPageFocusIntent(successToken)` 是独立的一次性精确导航事件，优先于此默认值，仍仅由 `ControllerScreen` 执行跳页。
+
+<br>
+<br>
+
 ### 4.3 数据适配与审计层
 
 #### 4.3.1 持久化波形行安全审计 `PersistedWaveformRowAuditor`
@@ -3768,6 +3803,43 @@ ControllerCatalogInitializationPhase
 <br>
 <br>
 
+#### 4.5.3 产品展示顺序 `ControllerProductPresentationOrderProvider`
+
+这是 Controller 产品页的唯一展示顺序来源。它接收当前账号可展示的 `ControllerProduct` 集合，并依照产品目录定义输出不可变的 `orderedProducts`。`ControllerEntryScreen` 的外部进入焦点、`ControllerScreen` 的产品页构建和未来新增产品的默认位置都消费这一顺序；任何调用方都不得再通过枚举声明顺序、产品名称、最近连接时间、BLE 回调到达顺序或各产品当前状态自行排序。
+
+**输入与输出**
+
+| 输入 / 输出 | 约束 |
+| --- | --- |
+| 输入：当前账号的可展示产品集合 | 来源仍是成功产品历史；该集合只说明页面资格，不代表当前设备在线。 |
+| 输入：产品目录展示顺序 | 是唯一允许定义 ONE、MIO 与后续产品相对位置的来源。调整目录顺序即可使所有入口和容器采用新顺序。 |
+| 输出：`List<ControllerProduct> orderedProducts` | 去重、不可变，且只包含输入集合中的产品；下游只遍历，不得再次排序。 |
+
+它不读取强度、播放、连接状态、`PageController` 或连接成功 token；这些动态事实属于后续事实 Provider 与 Policy。
+
+<br>
+<br>
+
+#### 4.5.4 产品入口事实 `controllerProductEntryFactsProvider(product)`
+
+这是按产品 family 提供的只读应用状态归约 Provider。它将各产品不同的强度/电机实现收敛为入口焦点需要的统一 `ControllerProductEntryFacts`，使 `ControllerEntryScreen` 不需要知道 ONE 是双电机、MIO 是单电机，也不需要直接订阅播放器或 Device Control 内部对象。
+
+```text
+ControllerProductEntryFacts
+├─ hasActiveStrengthOutput
+└─ isConnected
+```
+
+| 事实 | 判定 | 明确不包含 |
+| --- | --- | --- |
+| `hasActiveStrengthOutput` | 本产品具备有效 Device target，Controller preset 输出已获授权，且至少一个属于该产品的电机有效强度大于 `0`。 | 断连后残留的滑块值、尚未获授权的乐观值、剧情/共鸣 owner 的输出、产品历史。 |
+| `isConnected` | 本产品唯一 runtime Device 为 `ready`，且不存在产品冲突。 | connecting、reconnecting、历史曾连接、扫描候选。 |
+
+该 Provider 只归约单个产品当前事实；它不决定产品是否可展示、不定义产品排序、不决定焦点、也不写入或停止输出。
+
+<br>
+<br>
+
 ## 5. 数据存储
 
 控制器数据采用 **账号隔离的本地 SQLite（Drift）** 存储；每个已登录账号对应独立应用文档目录`/users/<userId>/omao.db`，数据库由 `UserStorageService` 打开并持有。控制器模块不直接在界面层访问表：界面通过 Riverpod 获取 `ControllerRepository`，Repository 负责领域模型与数据表互转、事务边界和业务校验；波形配置由 `ControllerDao` 查询，设备绑定和产品连接历史由 `UserDao` 查询。
@@ -3937,17 +4009,51 @@ Controller UI / Sync coordinator / Usage-log service
 
 `successToken` 是 Controller presentation 的一次性事件序号，不属于 Device 的 UI 契约。Device 只确认本次连接的 exact session 和已识别 `product`；`ControllerConnectionFlowController` 在收到 `DeviceConnectionCompleted` 后以该 confirmed product 生成聚焦意图。产品历史仍只决定页面集合，Runtime 连接状态仍只决定产品页内的在线/输出状态。
 
+**外部进入初始焦点**
+
+外部进入控制器模块时，首屏焦点不是固定的 ONE 或产品列表索引 `0`，而是由以下三个组件共同确定：
+
+- `ControllerProductPresentationOrderProvider`：提供当前可展示产品的**有序**列表。产品排序只在该 Provider 的来源中定义；焦点策略不得按产品枚举、产品名或 `if (ONE)` / `if (MIO)` 重新排序。
+- `controllerProductEntryFactsProvider(product)`：为一个产品汇总入口决策所需的运行时事实：`hasActiveStrengthOutput` 与 `isConnected`。前者表示当前产品存在 Controller 自己持有的有效强度输出（有效 target、已授权 Controller preset 输出、至少一个电机有效强度大于 `0`）；不能把断连后的残留滑块值、其他 owner（剧情/共鸣）的输出或历史记录误认为“强度开启”。后者只认 Device runtime 的 `ready` 连接，不认产品历史。
+- `ControllerEntryFocusPolicy`：纯 Dart 策略，不读取 Provider、BLE、Repository 或 `PageController`。输入有序产品列表和各产品 facts，输出 `ControllerEntryFocus.product(product)` 或 `ControllerEntryFocus.connectDevice()`。
+
+策略按输入产品列表的现有顺序逐项查找，优先级固定为：
+
+1. 第一个 `hasActiveStrengthOutput == true` 的产品页；
+2. 若未命中，第一个 `isConnected == true` 的产品页；
+3. 若仍未命中，固定新增设备页；没有任何产品历史时，`ControllerEntryScreen` 等价地展示 `FirstConnectionScreen`。
+
+“第一个”只指当前 `ControllerProductPresentationOrderProvider` 的顺序。未来交换 ONE/MIO 展示顺序或注册新产品时，不修改 Policy 即可得到正确焦点。
+
+`ControllerEntryScreen` 只在一次**外部进入**创建 `ControllerScreen` 时读取上述结果，并以 `initialFocus` 传入；运行时强度、连接状态变化和普通 rebuild 不得抢占用户手动翻到的页面。`ControllerScreen` 仍是唯一操作 `PageController` 的组件，只把 `initialFocus` 解析为本次 `PageController.initialPage`。已有的 `ControllerProductPageFocusIntent(successToken)` 属于刚完成连接的一次性精确导航事件，优先于外部进入默认焦点，且保持既有的一次性消费规则。
+
 
 **页面层级**
 
 ```
 ControllerEntryScreen
 │
+├─ connectedControllerProductsProvider
+│   └─ ControllerProductPresentationOrderProvider
+│       └─ orderedProducts（唯一产品展示顺序）
+│
 ├─ 无产品连接历史
 │   └─ FirstConnectionScreen
 │
 └─ 有产品连接历史
-    └─ ControllerScreen
+    ├─ 对 orderedProducts 的每一项读取
+    │   controllerProductEntryFactsProvider(product)
+    │
+    ├─ ControllerEntryFocusPolicy.resolve(
+    │     orderedProducts, productFacts)
+    │   ├─ 第一个有效强度输出产品 ──► initialFocus.product
+    │   ├─ 否则第一个 ready 连接产品 ──► initialFocus.product
+    │   └─ 否则 ───────────────────► initialFocus.connectDevice
+    │
+    ├─ 未消费的 successToken（若有）
+    │   └─ 覆盖 initialFocus，精确定位刚成功连接的产品
+    │
+    └─ ControllerScreen(initialFocus: ...)
         ├─ 固定背景 ControllerPageBackground
         ├─ 固定顶部 OmaoAppBar
         └─ PageView（页数 = 已连接产品数 + 1）
@@ -4588,47 +4694,6 @@ controllerPresetCandidatesProvider 自动得到新的已提交候选
 - 用户正在播放器选择预设时若远端应用、初始化修复、重置或本地编辑已提交，候选 Provider 刷新。弹窗应保留仍有效的临时选择；临时选择已失效则清空该频道选择并要求重新选择，不能把失效 `Waveform` 交给 `ControllerStateNotifier`。
 - 已处于实际输出的波形被已提交配置移除时，`ControllerStateNotifier` 通过同一候选刷新回退/清零并调用 `WaveformPlayerService.update()`；波形编辑的 `WaveformPlaybackRegistry` 保护仍以真实输出为准，不由弹窗选择状态推断。
 
-### 8.4 已完成迁移与遗留清理
-
-1. 已实现 `FavoriteSlotPresetResolver`、`ControllerPresetCandidates` 与 `controllerPresetCandidatesProvider`；Provider 先确认目录初始化成功，再读取波形和槽位。Resolver 覆盖槽位顺序、缺失/跨频道引用、空名称、内容非法和重复引用过滤。
-2. `ControllerStateNotifier` 与 `PlayerBottomDevicePanel` 已统一消费候选模型；两处不再自行解析原始槽位。
-3. 已删除 `PlayerBottomDevicePanel._syncPresetsFromRemote()` 及其 `ApiClient`、`ApiEndpoints`、Repository 依赖和手动 `invalidate`。预设弹窗不会发网络请求或写用户库。
-4. `syncWaveformsFromRemote()`、`syncChannelConfigFromRemoteResponse()`、`ensureLocalChannelConfig()` 仍作为遗留兼容入口保留；确认无其他生产调用后，应单独删除它们，不能影响新的后台 `WaveformConfigSyncCoordinator` 链路。
-5. 已覆盖候选解析边界与控制器—Resonance 跨界面选择一致性。后续应补充预设弹窗的 initialization loading/error 展示、“打开弹窗不发网络/不写库”以及远端已确认应用后的候选刷新回归用例。
-
 <br>
 <br>
-
-
-## 9. 待办
-
-### 9.1 设备控制状态回传与 UI 展示
-
-当前控制器/共振 UI 已经通过 `SignalModeNotifier` 发起控制意图，并会在连接 ready 后经 `DeviceSignalControlRegistry`、`SignalControlCoordinator` 与 `BleSignalArbitrator` 完成仲裁。Registry 也已经产生每个连接控制域的 `DeviceControlState`，Notifier 会把其中的最终模式同步为 `signalModeNotifierProvider`。
-
-但 UI 当前只消费了 `SignalMode`，尚未消费完整的 `DeviceControlState`；因此不能表达控制权切换中的等待、失权与设备不可用的差异。需要完成以下事项：
-
-- 提供面向 UI 的只读设备控制状态 Provider，以当前 `platformDeviceId + connectionSessionId` 为 target，暴露 `DeviceControlState`，而非暴露 lease、GATT、Profile 或 `BleOutputArbitrationEvent`。
-- 控制器页、共振控制面板及模式切换控件统一订阅该 Provider：
-  - `effectiveMode` 驱动当前模式选中态；
-  - `transitioning` 表示旧输出正在停止、等待安全停止屏障和新 lease，防止重复切换或重复提交强度；
-  - `granted` 表示当前模式可接受用户的强度操作；
-  - `revoked` 表示控制权已被释放或被其他入口替代，关闭当前输出并给出可恢复提示；
-  - `unavailable` 表示断连、连接降级、控制会话结束或安全停止失败，禁用设备控制入口并显示可理解的恢复建议。
-- 将 `revocationReason` 映射为稳定的 UI 文案/事件；至少区分 `disconnected`、`degraded`、`sessionTerminated`、`safetyStopFailed` 与普通的 `replaced` / `released`，不能把所有情况静默压缩为 `off`。
-- 模式切换控件不能只因剧情而禁用；还必须依据当前 `DeviceControlStatus` 和连接可用性决定是否可点击。强度控件同样使用这一统一状态，而不是各页面分别判断连接或剧情标记。
-- 收紧 `SignalModeNotifier` 在未注册 target 时的 Coordinator fallback：它只能服务于销毁/会话收尾。若 UI 操作发生在 target 尚未注册或连接未 ready 时，必须返回/发布 `unavailable`，并撤销乐观模式显示，不能让 UI 停留在实际上未获得输出控制权的模式。
-
-验收条件：
-
-```text
-DeviceSignalControlRegistry.watch(target)
-  → UI 状态 Provider
-  → SignalModeNotifier / 页面 ref.watch(...)
-  → 模式选中态、可操作性与提示同步刷新
-```
-
-- 断连、降级、会话结束、安全停止失败和被其他入口抢占后，页面均在不等待下一次用户操作的情况下更新为正确的禁用/关闭状态。
-- `transitioning` 时不会产生新的强度提交；获得 `granted` 前不显示“设备已开始输出”的成功状态。
-- target 尚未注册、连接未 ready、仲裁拒绝时，乐观 UI 状态能恢复到 Registry/Coordinator 返回的真实状态。
-- 需按测试规范补充 Provider/Widget 测试：各 `DeviceControlStatus` 的显示和禁用、不同 `revocationReason` 的提示、切换期间重复点击、fallback 拒绝回滚，以及断连后 UI 自动刷新。
+ 

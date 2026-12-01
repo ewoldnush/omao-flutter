@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/storage/user_storage_service.dart';
 import '../../application/providers/controller_product_providers.dart';
 import '../../application/providers/controller_connection_flow.dart';
+import '../../application/services/controller_entry_focus_policy.dart';
 import '../models/controller_product.dart';
 import 'controller_product_page.dart';
 import 'controller_screen.dart';
@@ -55,11 +56,14 @@ class _ControllerEntryScreenState extends ConsumerState<ControllerEntryScreen> {
 
     return productsAsync.when(
       data: (products) {
+        final orderedProducts = ref.watch(
+          controllerProductPresentationOrderProvider,
+        );
         _lastSuccessfulProducts = _ControllerProductsSnapshot(
           storageEpoch: storageEpoch,
-          products: products,
+          products: orderedProducts,
         );
-        return _buildProductsPage(products, storageEpoch, focusIntent);
+        return _buildProductsPage(orderedProducts, storageEpoch, focusIntent);
       },
       loading: () {
         final lastSuccessfulProducts = _lastSuccessfulProducts;
@@ -84,6 +88,14 @@ class _ControllerEntryScreenState extends ConsumerState<ControllerEntryScreen> {
     ControllerProductPageFocusIntent? focusIntent,
   ) {
     if (products.isEmpty) return const FirstConnectionScreen();
+    final factsByProduct = {
+      for (final product in products)
+        product: ref.watch(controllerProductEntryFactsProvider(product)),
+    };
+    final initialFocus = const ControllerEntryFocusPolicy().resolve(
+      orderedProducts: products,
+      factsByProduct: factsByProduct,
+    );
     final eligibleFocusIntent =
         focusIntent != null &&
                 products.contains(
@@ -102,6 +114,7 @@ class _ControllerEntryScreenState extends ConsumerState<ControllerEntryScreen> {
     return ControllerScreen(
       key: ValueKey('controller.screen.storage-epoch.$storageEpoch'),
       products: products,
+      initialFocus: initialFocus,
       productPageFocusIntent: eligibleFocusIntent,
       productPageBuilder: ref.watch(controllerProductPageBuilderProvider),
       connectDevicePageBuilder: ref.watch(

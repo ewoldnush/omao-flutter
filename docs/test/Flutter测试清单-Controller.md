@@ -333,6 +333,16 @@
 
 #### 3.3.1 业务规则层
 
+##### 3.3.1.0 外部入口焦点策略 `ControllerEntryFocusPolicy`
+
+| 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.entry-focus.prefers-first-active-strength-in-input-order` | 多个产品均有有效强度输出时，Policy 必须返回输入排序中的第一个；不得识别或硬编码产品名称。 | Pure Dart | ✅ | `test/features/controller/application/services/controller_entry_focus_policy_test.dart` |
+| `controller.entry-focus.prefers-active-strength-over-earlier-connection` | 较早产品仅 ready、较晚产品有有效强度输出时，强度输出优先。 | 同上 | ✅ | 同上 |
+| `controller.entry-focus.uses-first-ready-connection-when-no-output` | 没有有效输出时，只按输入排序选择第一个 ready 产品。 | 同上 | ✅ | 同上 |
+| `controller.entry-focus.falls-back-to-connect-device` | 没有强度输出也没有 ready 产品时，返回新增设备页焦点。 | 同上 | ✅ | 同上 |
+| `controller.entry-focus.missing-facts-falls-back-to-connect-device` | 有序产品缺少运行时事实时按未命中处理，不能复用旧事实或臆测产品页。 | 同上 | ✅ | 同上 |
+
 ##### 3.3.1.1 官方预设匹配判定 `OfficialIdentityClassifier`
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
@@ -1103,6 +1113,12 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.product-page.config.maps-device-product` | Device 域的稳定 `OmaoProductId` 显式映射到对应的 Controller 展示产品，不能依赖存储字符串或 BLE Profile。 | Presentation model / Domain | ✅ | `test/features/controller/presentation/models/controller_product_test.dart` |
 | `controller.product-page.config.defines-distinct-page-contracts` | ONE 与 MIO 必须分别定义标题、说明、无障碍标签和电机卡片数量；ONE 为两张、MIO 为一张，不能复用为同一页面合同。 | 同上 | ✅ | 同上 |
 | `controller.product-page.reads-connected-products-in-display-order` | 当前账号的产品历史映射为展示产品并去重，且无论数据库返回顺序如何均固定为 ONE 在前、MIO 在后。 | Provider + Device Repository fake | ✅ | `test/features/controller/application/controller_product_providers_test.dart` |
+| `controller.product-page.presentation-order.uses-catalog-order` | 产品展示顺序 Provider 必须以产品目录顺序投影当前可展示集合，入口与产品容器不再自行按枚举或历史顺序重排。 | Provider + Device Repository fake | ✅ | 同上 |
+| `controller.product-entry-facts.ready-preset-output-is-active` | ONE 只有在唯一 ready runtime、Controller preset 获授权且至少一个电机强度大于 0 时，才发布有效强度输出。 | ProviderContainer + fake runtime / output grant | ✅ | 同上 |
+| `controller.product-entry-facts.non-preset-owner-is-not-active` | ready 设备即使存在强度值，若当前输出 owner 为剧情或其他非 preset owner，不能被误判为 Controller 强度开启。 | 同上 | ✅ | 同上 |
+| `controller.product-entry-facts.zero-strength-is-not-active` | preset grant 已获授权但所有 ONE 电机强度为 0 时，必须视为无有效强度输出。 | 同上 | ✅ | 同上 |
+| `controller.product-entry-facts.mio-preset-output-is-active` | MIO 单电机以其独立强度状态参与相同的 preset grant 判定，不能依赖 ONE 双电机状态。 | 同上 | ✅ | 同上 |
+| `controller.product-entry-facts.requires-one-ready-runtime` | connecting runtime 或同产品多 runtime 冲突时，均不得发布已连接事实或有效强度输出。 | 同上 | ✅ | 同上 |
 | `controller.product-page.reads-storage-failure-is-exposed` | 产品历史读取失败必须作为 Provider error 暴露，不能降级为空产品集合。 | 同上 | ✅ | 同上 |
 | `controller.product-page.reads-waits-for-user-storage` | 用户数据库尚在打开时 Provider 保持 loading；存储就绪后才读取产品历史，不能提前使用未初始化数据库。 | Provider + 可控 UserStorage | ✅ | 同上 |
 | `controller.product-page.reads-refreshes-after-confirmed-connection` | 本地成功连接写入后发布轻量读取刷新，已被监听的产品集合必须重新读取并出现新产品；刷新不能通过提前打开未被监听的用户存储实现。 | 同上 | ✅ | 同上 |
@@ -1114,7 +1130,9 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.motor-waveform-card.disabled-prevents-settings-navigation` | 设置入口显式禁用时必须暴露不可用语义，点击不得进入配置页或触发父页面回调。 | 同上 | ✅ | 同上 |
 | `controller.motor-waveform-card.parent-selection-updates-visible-page` | 父页面更新选中页后，通用卡片必须切换可见波形页并同步对应分页语义的选中状态。 | 同上 | ✅ | 同上 |
 | `controller.screen.appends-connect-device-page` | 统一产品容器只有一个产品时，必须渲染产品页与固定新增设备末页共两页，并同步两个页码指示点。 | Widget | ✅ | `test/features/controller/presentation/controller_screen_test.dart` |
-| `controller.screen.orders-and-pages-products` | 统一产品容器按稳定的 ONE→MIO 顺序去重后渲染产品页，并将新增设备页固定追加在末尾；左滑依次进入 MIO 与新增设备页并同步页码指示器。 | 同上 | ✅ | 同上 |
+| `controller.screen.preserves-provided-product-order` | 统一产品容器必须保留入口传入的产品顺序并去重，不得按 ONE/MIO 枚举重排；新增设备页固定追加在末尾。 | 同上 | ✅ | 同上 |
+| `controller.screen.initial-focus.opens-requested-product` | 外部入口传入产品初始焦点时，容器以该产品页初始化；不得先展示第 0 个产品后再跳页。 | 同上 | ✅ | 同上 |
+| `controller.screen.initial-focus.opens-connect-device-page` | 外部入口没有任何强度输出或 ready 连接命中时，容器必须以新增设备末页初始化。 | 同上 | ✅ | 同上 |
 | `controller.screen.page-change-forwards-visible-product` | 首次展示及横向切换到产品页时，必须将可见产品通知给入口组合层，以同步该产品的当前 Device 控制 target；切到 MIO 页面不得继续把强度手势路由给 ONE。 | Widget | ✅ | 同上 |
 | `controller.connection.product-intent.rejects-mismatched-profile` | 产品页发起扫描后，仅该产品页立刻投影为连接中，其他产品页保持未连接；随后若确认 Profile 与意图不匹配，必须清除过渡态并拒绝连接。 | Controller flow + Device runtime | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
 | `controller.screen.back.invokes-provided-intent` | 调用方提供返回意图时，固定 AppBar 的返回操作必须只转发该意图。 | 同上 | ✅ | 同上 |
@@ -1131,7 +1149,11 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.page-shell.back.forwards-provided-intent` | 调用方提供返回回调时，返回操作只能透传该回调。 | 同上 | ✅ | 同上 |
 | `controller.page-shell.back.pops-current-route-by-default` | 未提供返回回调时，返回操作必须仅弹出当前路由，不影响前一页。 | Widget + Navigator | ✅ | 同上 |
 | `controller.page-shell.overlay.layers-above-body` | 提供 bodyOverlay 时，覆盖层必须与 body 同处内容区并绘制在 body 上方，供产品分页指示器等局部覆盖层使用。 | Widget + ProviderScope | ✅ | 同上 |
-| `controller.entry.routes-history-products-to-unified-container` | 控制器入口必须根据已连接产品历史而非活动绑定进入统一产品容器；乱序的 ONE/MIO 历史仍由容器以 ONE 为第一页展示。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_entry_screen_test.dart` |
+| `controller.entry.history-without-runtime-opens-connect-device` | 已有产品历史但没有有效强度输出或 ready 连接时，入口仍创建统一产品容器，但首屏必须是新增设备页。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_entry_screen_test.dart` |
+| `controller.entry.external-focus.prefers-active-strength` | 多产品中存在 Controller 已获授权的有效强度输出时，入口必须优先定位该产品页，即使较早产品仅处于 ready 连接。 | 同上 | ✅ | 同上 |
+| `controller.entry.external-focus.uses-active-mio-runtime` | 运行时目录、MIO preset 输出授权及 MIO 强度状态共同形成有效输出时，入口必须经真实产品事实聚合优先定位 MIO；产品历史输入顺序不得改变目录展示顺序。 | Widget + Provider override | ✅ | 同上 |
+| `controller.entry.external-focus.uses-first-ready-runtime` | 没有有效强度输出且 ONE/MIO 都 ready 时，入口必须经真实产品事实聚合按产品目录顺序定位第一个产品，不能按历史输入顺序选择 MIO。 | 同上 | ✅ | 同上 |
+| `controller.entry.external-focus.falls-back-to-connect-device` | 所有产品都没有有效强度输出且没有 ready 连接时，入口必须定位新增设备页。 | 同上 | ✅ | 同上 |
 | `controller.entry.history-empty.shows-first-connection` | 当前账号没有产品连接历史时，入口必须展示首次连接页，不能创建完整控制器页面。 | 同上 | ✅ | 同上 |
 | `controller.entry.connect-page.injects-builder` | 有产品历史时入口必须显式注入新增设备内容 Builder；末页仍由容器提供稳定新增设备页面 Key。 | 同上 | ✅ | 同上 |
 | `controller.entry.history-load-failure.keeps-loading-state` | 产品历史读取失败时入口保持加载占位，不能误展示首次连接页或控制器页面。 | 同上 | ✅ | 同上 |
