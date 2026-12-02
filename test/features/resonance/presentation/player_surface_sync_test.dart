@@ -3,7 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
+import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/application/services/audio_player_service.dart';
 import 'package:omao_app/features/resonance/application/services/playlist_service.dart';
@@ -51,9 +55,36 @@ void main() {
     expect(find.bySemanticsLabel('暂停').first, findsOneWidget);
     expect(harness.audioPlayer.playCalls, 2);
   });
+
+  testWidgets(
+    'resonance.player.ready-runtime.opens-control-without-device-id',
+    (tester) async {
+      final harness = await _pumpPlayerSurfaces(
+        tester,
+        readyDevices: const [
+          DeviceRuntimeSnapshot(
+            logicalDeviceId: 'one',
+            connectionSessionId: 1,
+            connectionState: DeviceConnectionState.ready,
+            displayName: 'ONE',
+            isOutputAvailable: true,
+            product: OmaoProductId.omaoOne,
+          ),
+        ],
+      );
+      addTearDown(harness.dispose);
+      await harness.startPlaying();
+      await tester.pump();
+
+      expect(find.text('打开控制 · ONE'), findsOneWidget);
+    },
+  );
 }
 
-Future<_PlayerSurfaceHarness> _pumpPlayerSurfaces(WidgetTester tester) async {
+Future<_PlayerSurfaceHarness> _pumpPlayerSurfaces(
+  WidgetTester tester, {
+  List<DeviceRuntimeSnapshot> readyDevices = const [],
+}) async {
   SharedPreferences.setMockInitialValues({});
   final audioPlayer = _FakeAudioPlayerService();
   final playlist = PlaylistService();
@@ -63,6 +94,9 @@ Future<_PlayerSurfaceHarness> _pumpPlayerSurfaces(WidgetTester tester) async {
     overrides: [
       audioPlayerServiceProvider.overrideWithValue(audioPlayer),
       playlistServiceProvider.overrideWithValue(playlist),
+      deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+        _FakeRuntimeCatalog(readyDevices),
+      ),
     ],
   );
   // 模拟认证完成后的用户会话；播放器默认在匿名状态下关闭。
@@ -164,4 +198,33 @@ class _FakeAudioPlayerService extends AudioPlayerService {
 
   @override
   Future<void> dispose() => _playingController.close();
+}
+
+class _FakeRuntimeCatalog implements DeviceConnectionRuntimeCatalog {
+  const _FakeRuntimeCatalog(this.readyOutputDevices);
+
+  @override
+  final List<DeviceRuntimeSnapshot> readyOutputDevices;
+
+  @override
+  List<DeviceRuntimeSnapshot> get devices => readyOutputDevices;
+
+  @override
+  DeviceConnectionAvailability availabilityOf(String logicalDeviceId) {
+    final runtime = deviceOf(logicalDeviceId);
+    return runtime == null
+        ? const DeviceConnectionUnavailable(
+          reason: DeviceConnectionUnavailableReason.unknown,
+          connectionSessionId: null,
+        )
+        : DeviceConnectionAvailable(runtime);
+  }
+
+  @override
+  DeviceRuntimeSnapshot? deviceOf(String logicalDeviceId) {
+    for (final runtime in readyOutputDevices) {
+      if (runtime.logicalDeviceId == logicalDeviceId) return runtime;
+    }
+    return null;
+  }
 }

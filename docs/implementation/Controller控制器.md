@@ -1221,7 +1221,7 @@ CustomWaveformEditor.refreshCollection(latestWaveforms)
 
 ### 1.9 共鸣接口
 
-共鸣播放器的“使用预设”不维护独立的 resonance 波形库。它只消费当前用户库中**已经提交**的常用槽位配置：共鸣预设的数据和控制器的常用槽配置保持相同。
+共鸣播放器的“使用预设”不维护独立的 resonance 波形库、强度状态或输出授权。它只消费当前用户库中**已经提交**的常用槽位配置，并投影 Controller 当前的选择和强度；共鸣预设的数据和控制器的常用槽配置保持相同。
 
 播放页的电机展示资格则是另一条纯运行时数据流：`activeResonanceMotorsProvider` 由 Device 层 `connectedOmaoProductConnectionsProvider` 投影而来，只在 Registry 有 `ready && isOutputAvailable` 的已确认产品连接时返回 descriptor。`ResonanceMotorId` 是产品电机身份（`oneSwing`、`oneVibration`、`mioSuction`），不能用 `WaveformChannel` 代替；前者可跨产品扩展，后者当前仅表达 ONE 的双频道波形库。
 
@@ -1248,15 +1248,15 @@ FavoriteSlotPresetResolver
 ControllerPresetCandidates { swing, vibration }
         ├───────────────────────┐
         ▼                       ▼
-ControllerStateNotifier   PlayerBottomDevicePanel
-维护当前选择/默认回退       只读展示并暂存用户选择
+ONE / MIO Controller Notifier   PlayerBottomDevicePanel
+维护当前选择、强度与输出       投影状态并委派用户操作
         │                       │
-        └──── 用户点击“完成” ────┘
+        └──── 选择/强度操作 ─────┘
                     ▼
-ControllerStateNotifier.applyPresetSelection(pair)
+Controller 选择/强度接口
                     │
                     ▼
-          WaveformPlayerService → BLE
+Controller 预设输出边界 → BLE
 ```
 
 向 `FavoriteSlotPresetResolver` 输入完整的 `Waveform` 与 `FavoriteSlot` 集合，按频道分别按 `page`、`index` 排序并生成 `ControllerPresetCandidates`；MIO 的 `mioControllerPresetCandidatesProvider` 同样从 `ConfigurationScope.omaoMio` 的已提交 `waveformsForScopeProvider` 和 `favoriteSlotsForScopeProvider` 投影 `ResolvedFavoriteSlotPreset`，但不与 ONE 混合频道候选：
@@ -1268,11 +1268,11 @@ ControllerStateNotifier.applyPresetSelection(pair)
 
 #### 1.9.2 选择、播放与刷新
 
-- `ControllerStateNotifier` 与 `PlayerBottomDevicePanel` 必须共同消费 `controllerPresetCandidatesProvider`，不得各自从原始槽位重新排序或筛选。
+- Controller Notifier 与 `PlayerBottomDevicePanel` 必须共同消费对应产品的候选 Provider，不得各自从原始槽位重新排序或筛选。
 - 当前选中的波形仍存在于对应频道候选时，Notifier 保留其选择并替换为最新读取的波形内容；已失效时，按槽位顺序回退到第一个候选。频道独立，不能跨频道借用波形；任一频道没有候选时清空该频道选择和强度。
-- 弹窗只暂存本次选择；点击“完成”时调用 `ControllerStateNotifier.applyPresetSelection(swing, vibration)`。Notifier 以当前共享候选原子复核两频道并一次更新状态；任一候选缺失、跨频道或已失效时返回拒绝，页面保持弹窗和草稿，不切换 `SignalMode.preset`。成功后才切换模式。选择本身不改常用槽、不创建 outbox。
+- 弹窗只暂存当前电机的本次选择；点击“完成”时调用对应 Controller Notifier 的选择接口。Notifier 以当前共享候选复核该产品/频道；候选缺失、跨频道或已失效时返回拒绝，页面保持弹窗和草稿。选择本身不改常用槽、不创建 outbox，也不由 Resonance 申请预设输出。
 - 弹窗打开期间若初始化修复、重置、本地编辑或已确认的远端应用提交了新配置，候选会随读取刷新更新。仍有效的临时选择可保留；失效的临时选择即使被页面遗漏清除，也会被共享提交接口拒绝，不能提交给播放器。
-- 预设输出仍只由 `WaveformPlayerService` 实现。它以两个已选波形和强度插值关键帧并登记 `WaveformPlaybackSource.controllerPreset`；`SignalMode.preset` 只是模式/仲裁状态，不是第二套波形播放实现。
+- 预设输出只由 Controller 持有：ONE 的 `OneControllerStateNotifier` 经 `controllerPresetOutputControlForProductProvider` 与产品级 `WaveformPlayerService` 输出，MIO 的 `MioControllerStateNotifier` 经同一 Controller 输出边界输出。Resonance 不申请 `DeviceOutputOwner.preset` 授权、不调度预设帧；其 `preset` 模式仅用于展示预设面板。
 
 #### 1.9.3 初始化与远端同步边界
 
@@ -1304,13 +1304,11 @@ WaveformConfigSyncCoordinator
 
 | Resonance 调用点 | 组件接口 | 输入 | 返回 / 可观察结果 | 用途与限制 |
 |---|---|---|---|---|
-| 打开“使用预设”弹窗、展示产品化候选 | `ref.watch/read(activeResonanceMotorControlsProvider)` | 无参数；依赖当前 runtime 连接和对应 scope 的已提交用户库 | `AsyncValue<List<ResonanceMotorControlState>>`。ONE 候选来自 `ControllerPresetCandidates`；MIO 候选来自 `mioControllerPresetCandidatesProvider`，已选项和强度来自 `MioControllerStateNotifier` | 弹窗只读取当前活跃电机；不得因此拉远端或写库。 |
-| 显示当前已选预设与强度 | `ref.watch(controllerStateNotifierProvider)` | 无参数 | `ControllerUiState`：`selectedSwingWaveform`、`selectedVibrationWaveform`、`swingIntensity`、`vibrationIntensity` 等 | 只读页面状态；不得根据它推断数据库槽位或播放保护。 |
-| 在弹窗点击“完成”后提交预设对 | `ref.read(controllerStateNotifierProvider.notifier).applyPresetSelection(swing: …, vibration: …)` | 两个来自当前 `ControllerPresetCandidates` 的临时 `Waveform` | `ControllerPresetSelectionApplyResult`：`applied`、`candidatesUnavailable` 或 `invalidSelection` | 唯一跨模块选择提交入口。Notifier 用当前候选同时复核两频道，只有 `applied` 才原子更新 `ControllerUiState` 和播放器；不写常用槽、不创建同步状态。 |
-| 用户调整预设摇摆强度 | `ref.read(signalModeNotifierProvider.notifier).setPresetSwingIntensity(value)` | `int value`，UI 档位映射为 0–100 | `bool`：`true` 表示已接受并委托 `ControllerStateNotifier` 更新；`false` 表示会话未激活或故事模式占用 | 唯一生产强度入口；正强度会切换/保持 `SignalMode.preset`。 |
-| 用户调整预设震动强度 | `…setPresetVibrationIntensity(value)` | `int value`，UI 档位映射为 0–100 | `bool`，语义同上 | 不直接调用 `ControllerStateNotifier.setVibrationIntensity`，以保证模式仲裁。 |
-| 用户调整 MIO 吮吸预设/强度 | `ref.read(mioControllerStateNotifierProvider.notifier)` | 已校验的 MIO preset id，或 0–100 强度，以及当前 target/session | `bool`（选择）或本地状态更新（强度） | 只接受当前 MIO target/session；不得调用 ONE 的 `SignalModeNotifier` 强度方法或 `ControllerStateNotifier`。更新后通过 `controllerPresetOutputControlProvider` 进入 Device 生产输出链路。 |
-| 进入预设模式但尚未调整强度 | `ref.read(signalModeNotifierProvider.notifier).setMode(SignalMode.preset)` | `SignalMode.preset` | `Future<void>`；无有效会话、故事模式占用或同一模式时安全返回 | 只处理输出模式仲裁；不选择波形、不修改槽位。 |
+| 打开“使用预设”并展示产品化候选 | `ref.watch/read(activeResonanceMotorControlsProvider)` | 无参数；依赖当前 runtime 连接和对应 scope 的已提交用户库 | `AsyncValue<List<ResonanceMotorControlState>>`。波形、已选项和强度均投影 Controller 状态 | 仅供展示和选择；不得申请输出授权、调度波形或写库。 |
+| 修改 ONE 预设选择 | `ref.read(oneControllerStateNotifierProvider.notifier)` 的 `selectSwingWaveform` / `selectVibrationWaveform` | 来自当前 Controller 候选的 `Waveform` | `bool`；成功后更新 Controller 选择状态 | Resonance 不保存第二份选择。 |
+| 修改 ONE 预设强度 | `ref.read(oneControllerStateNotifierProvider.notifier)` 的 `setSwingIntensity` / `setVibrationIntensity` | `0–100` 强度 | `bool`；Controller 负责申请/释放 `DeviceOutputOwner.preset` 并更新播放器 | 唯一生产强度入口；Resonance 不得直接提交输出帧。 |
+| 修改 MIO 预设选择或强度 | `ref.read(mioControllerStateNotifierProvider.notifier)` 的 `selectPreset` / `setStrength` | 已校验 preset id 或 `0–100` 强度 | Controller 状态更新，并由 Controller 产品输出边界处理授权和播放 | Resonance 不得持有 MIO 预设输出或授权。 |
+| 选择同步共鸣 | Controller 的 `handOffToSynchronousResonance` | 无 | 清空预设强度，并等待 Controller `preset` 授权完成安全停止与释放 | Future 完成后才允许 Resonance 申请 `DeviceOutputOwner.resonance`。 |
 
 `ControllerPresetCandidates` 的输入来自两个控制器读取 Provider，而不是 Resonance 自己的 DTO：
 

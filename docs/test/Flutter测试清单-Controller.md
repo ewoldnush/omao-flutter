@@ -1190,6 +1190,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.output-grant.deduplicates-inflight-same-target` | 同一产品/target 的并发强度操作只允许发起一次 `preset` grant 请求；两个调用共同等待同一结果，不能将同 owner 的新 grant 误当抢占目标并安全停止。 | Service + delayed Device actions fake | ✅ | 同上 |
 | `controller.output-grant.mio-player-emits-vibration-with-zero-swing-placeholder` | MIO 播放器周期帧必须包含 `swing: 0` 占位和按强度计算的 vibration 值；该帧与 Device 的单马达零值占位放行合同共同覆盖，确保不会再被误判为 unsupportedChannel。 | Service + fake clock/output | ✅ | 同上 |
 | `controller.output-grant.unavailable-target-does-not-acquire` | 当前 target 不可用时，Controller 不申请 grant、不绑定 player，也不回退到其他 ready 设备。 | 同上 | ✅ | 同上 |
+| `controller.output-grant.release-uses-device-safety-stop-as-the-only-idle-path` | Controller 归还预设 grant 时必须仅由 Device 执行带确认的安全停止；播放器解绑不得并发提交旧 output 的 idle 帧。 | 同上 | ✅ | 同上 |
 | `controller.mode-entry.notifier-keeps-intent-without-control-domain` | 控制域尚未 attach 时，Controller Notifier 的强度意图仍保持在本地状态，但不抛出异常、不取得其他 target 的授权，也不产生输出。 | Provider + unavailable Device control domain | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.notifier.capability-rejects-unsupported-channel` | SelectedDeviceContext 已提供能力事实时，ONE Notifier 拒绝未声明的通道选择、强度和双通道提交；不产生播放意图。 | Provider + SelectedDeviceContext | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.product-page.mio-hides-one-connection-state` | 全局连接流确认连接 ONE 时，MIO 页面必须投影为未连接，不能展示 ONE 的设备名、电量或连接态。 | 同上 | ✅ | 同上 |

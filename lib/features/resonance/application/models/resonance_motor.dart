@@ -3,22 +3,22 @@ import '../../../../core/devices/models/omao_product_id.dart';
 /// Stable identity of one product motor shown by the Resonance controls.
 ///
 /// This is deliberately not [WaveformChannel]. A ONE vibration motor and the
-/// future MIO suction motor have different product/output contracts even if a
+/// MIO suction motor have different product/output contracts even if a
 /// UI control happens to look the same.
 enum ResonanceMotorId {
   oneSwing(
     product: OmaoProductId.omaoOne,
-    title: 'OMAO-ONE 摇摆',
+    title: 'ONE-摇摆',
     semanticsKey: 'one-swing',
   ),
   oneVibration(
     product: OmaoProductId.omaoOne,
-    title: 'OMAO-ONE 震动',
+    title: 'ONE-震动',
     semanticsKey: 'one-vibration',
   ),
   mioSuction(
     product: OmaoProductId.omaoMio,
-    title: 'OMAO-MIO 吮吸',
+    title: 'MIO-吮吸',
     semanticsKey: 'mio-suction',
   );
 

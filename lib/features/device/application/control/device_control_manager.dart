@@ -7,6 +7,7 @@ import '../../../../core/bluetooth/ble_connection_registry.dart';
 import '../../../../core/bluetooth/ble_connection_manager.dart';
 import '../../../../core/bluetooth/ble_device_output_router.dart';
 import '../../../../core/bluetooth/ble_output_stop_registry.dart';
+import '../../../../core/logging/app_logger.dart';
 import 'device_control_actions.dart';
 import 'device_logical_output_adapter.dart';
 import 'device_output_arbitration_policy.dart';
@@ -180,12 +181,14 @@ class DeviceControlManager {
     required DeviceOutputOwner owner,
   }) async {
     if (_invalidatedSessions.contains(target.key)) {
+      _logAcquireRejected(target, owner, 'invalidatedSession');
       return const DeviceOutputRejected(
         DeviceOutputRejectionReason.targetUnavailable,
       );
     }
     final slot = _slots[target.key];
     if (slot == null) {
+      _logAcquireRejected(target, owner, 'slotMissing');
       return const DeviceOutputRejected(
         DeviceOutputRejectionReason.outputDomainUnavailable,
       );
@@ -198,17 +201,25 @@ class DeviceControlManager {
         ),
       );
       if (stopStatus == BleOutputStopSessionStatus.pending) {
+        _logAcquireRejected(target, owner, 'stopPending');
         return const DeviceOutputRejected(
           DeviceOutputRejectionReason.policyRejected,
         );
       }
       if (stopStatus == BleOutputStopSessionStatus.safetyStopFailed) {
+        _logAcquireRejected(target, owner, 'safetyStopFailed');
         return const DeviceOutputRejected(
           DeviceOutputRejectionReason.safetyStopFailed,
         );
       }
       if (slot.productConflict ||
           stopStatus == BleOutputStopSessionStatus.outputInvalidated) {
+        _logAcquireRejected(
+          target,
+          owner,
+          'gateClosed productConflict=${slot.productConflict} '
+          'stopStatus=${stopStatus.name}',
+        );
         return const DeviceOutputRejected(
           DeviceOutputRejectionReason.targetUnavailable,
         );
@@ -218,11 +229,13 @@ class DeviceControlManager {
       );
     }
     if (slot.productConflict) {
+      _logAcquireRejected(target, owner, 'productConflict');
       return const DeviceOutputRejected(
         DeviceOutputRejectionReason.targetUnavailable,
       );
     }
     if (slot.transitioning) {
+      _logAcquireRejected(target, owner, 'transitioning');
       return const DeviceOutputRejected(
         DeviceOutputRejectionReason.policyRejected,
       );
@@ -235,6 +248,7 @@ class DeviceControlManager {
       ),
     );
     if (decision case RejectOutput(:final reason)) {
+      _logAcquireRejected(target, owner, 'policy:${reason.name}');
       return DeviceOutputRejected(reason);
     }
     final grant = slot.grant;
@@ -274,6 +288,17 @@ class DeviceControlManager {
     }
     final issued = _issueGrant(slot, owner);
     return DeviceOutputGranted(issued);
+  }
+
+  void _logAcquireRejected(
+    DeviceSignalControlTarget target,
+    DeviceOutputOwner owner,
+    String detail,
+  ) {
+    AppLogger().warning(
+      '[Output-Arbitration] reject in manager '
+      'owner=${owner.name} target=${target.key} detail=$detail',
+    );
   }
 
   Future<void> releaseOutput(DeviceOutputGrant grant) async {
@@ -572,6 +597,10 @@ class DeviceControlManager {
         _applyStopStatus(slot, stopStatus);
         _publishDomain(target.key);
       case BleOutputTargetInvalidated():
+        AppLogger().warning(
+          '[Output-Arbitration] target invalidated '
+          'target=${target.key} reason=${event.reason.name}',
+        );
         _outputStopRegistry.markOutputInvalidated(event.target);
         _invalidatedSessions.add(target.key);
         await _stopStatusSubscriptions.remove(target.key)?.cancel();

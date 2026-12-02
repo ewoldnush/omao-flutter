@@ -73,17 +73,38 @@ class WaveformPlayerService {
     required int swingIntensity,
     required int vibrationIntensity,
   }) {
+    final wasPlaying = _scheduler.isPlaying;
     _scheduler.update(
       swingWaveform: swingWaveform,
       vibrationWaveform: vibrationWaveform,
       swingIntensity: swingIntensity,
       vibrationIntensity: vibrationIntensity,
     );
+    // Cancelling the waveform timer is not itself a device stop.  The last
+    // non-zero frame remains latched by the peripheral until its exact output
+    // session receives an idle request.  Emit that request only for a genuine
+    // running -> idle transition; updates that were already idle stay silent.
+    if (wasPlaying && !_scheduler.isPlaying) {
+      unawaited(_submitIdle());
+    }
   }
 
   void stop() {
     _scheduler.stop();
     unawaited(_submitIdle());
+  }
+
+  /// Stops local scheduling and drops its output reference without submitting
+  /// an idle frame.
+  ///
+  /// Callers that own a [DeviceOutputGrant] must use this while releasing the
+  /// grant: Device owns the one authoritative safety-stop request for that
+  /// transition. Sending an independent idle frame here races that stop and
+  /// can make an otherwise live target appear unavailable.
+  void detachOutputForManagedRelease() {
+    _scheduler.stop();
+    _sessionOutput = null;
+    _scheduler.target = null;
   }
 
   void dispose() => stop();

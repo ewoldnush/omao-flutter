@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/devices/models/omao_product_id.dart';
-import '../../../device/application/connection/device_runtime_catalog.dart';
 import '../../../controller/application/providers/controller_providers.dart';
 import '../../../controller/application/models/mio_controller_preset.dart';
 import '../../../controller/application/providers/mio_controller_preset_providers.dart';
@@ -9,6 +8,7 @@ import '../../../controller/domain/models/controller_preset_candidates.dart';
 import '../../../controller/domain/models/waveform.dart';
 import '../models/resonance_motor.dart';
 import '../models/resonance_motor_preset.dart';
+import 'resonance_runtime_projection.dart';
 import 'signal_providers.dart';
 
 /// The motors belonging to products that are currently ready for output.
@@ -20,10 +20,8 @@ final activeResonanceMotorsProvider = Provider<List<ResonanceMotorDescriptor>>((
 ) {
   final activeProducts =
       ref
-          .watch(deviceConnectionRuntimeCatalogProvider)
-          .readyOutputDevices
-          .map((device) => device.product)
-          .whereType<OmaoProductId>()
+          .watch(resonanceReadyProductRuntimesProvider)
+          .map((group) => group.product)
           .toSet();
   if (activeProducts.isEmpty) {
     return const <ResonanceMotorDescriptor>[];
@@ -49,6 +47,7 @@ final activeResonanceMotorControlsProvider =
       );
       final mioState = ref.watch(mioControllerStateNotifierProvider);
       final resonanceIntensity = ref.watch(resonanceIntensityNotifierProvider);
+      final isResonanceMode = ref.watch(resonanceOutputActiveProvider);
       final controllerState =
           includesOne ? ref.watch(oneControllerStateNotifierProvider) : null;
 
@@ -62,14 +61,23 @@ final activeResonanceMotorControlsProvider =
               ResonanceMotorId.oneSwing => _oneControl(
                 motor: motor,
                 waveforms: oneCandidates!.swing,
+                // Preset choice is Controller-owned memory. Resonance only
+                // projects it, so switching surfaces never creates a stale
+                // second selected-waveform state.
                 selected: controllerState!.selectedSwingWaveform,
-                intensity: controllerState.swingIntensity,
+                intensity:
+                    isResonanceMode
+                        ? resonanceIntensity.swing
+                        : controllerState.swingIntensity,
               ),
               ResonanceMotorId.oneVibration => _oneControl(
                 motor: motor,
                 waveforms: oneCandidates!.vibration,
                 selected: controllerState!.selectedVibrationWaveform,
-                intensity: controllerState.vibrationIntensity,
+                intensity:
+                    isResonanceMode
+                        ? resonanceIntensity.vibration
+                        : controllerState.vibrationIntensity,
               ),
               ResonanceMotorId.mioSuction => ResonanceMotorControlState(
                 motor: motor,
@@ -85,8 +93,8 @@ final activeResonanceMotorControlsProvider =
                 // through the Device target fan-out. Preset mode retains its
                 // own Controller intensity and preset selection.
                 intensity:
-                    ref.watch(resonanceOutputActiveProvider)
-                        ? resonanceIntensity.vibration
+                    isResonanceMode
+                        ? resonanceIntensity.mioSuction
                         : mioState.intensity,
                 isOutputImplemented: true,
               ),

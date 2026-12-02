@@ -166,12 +166,11 @@
 | `resonance.active-motors.maps-ready-products-to-stable-motor-order` | 当前 ready 的 ONE/MIO 产品连接映射为稳定顺序的 `oneSwing`、`oneVibration`、`mioSuction` descriptor，并提供对应产品标题。 | Provider + runtime 连接 fake | ✅ | `test/features/resonance/application/resonance_motor_providers_test.dart` | 无 |
 | `resonance.active-motors.returns-empty-when-runtime-catalog-has-no-ready-output` | 运行时设备目录没有 ready 输出设备时，电机 Provider 返回空集合，不得借用产品历史或虚构 ONE/MIO 控件。 | 同上 | ✅ | 同上 | 无 |
 | `resonance.active-motors.updates-with-runtime-product-change` | 运行时连接产品由 ONE 切换为 MIO 时，电机描述集合必须同步从 ONE 双电机变为仅 MIO 吮吸，不能缓存旧产品。 | 同上 | ✅ | 同上 | 无 |
-| `resonance.player.active-one-motors.render-in-sync-controls` | 同步共鸣根据 ONE descriptor 渲染 `OMAO-ONE 摇摆`、`OMAO-ONE 震动` 及各自稳定强度语义；不改变现有共鸣模式切换。 | Widget + fake signal/controller state | ✅ | `test/features/resonance/presentation/preset_cross_surface_consistency_test.dart` | 无 |
-| `resonance.motor-controls.keeps-mio-selection-and-intensity-independent-from-one` | Resonance 读取 Controller 所有的 MIO 候选、选择和强度；拒绝 ONE preset id，强度会钳制；在共鸣模式改投 target 级同步强度，且标识 MIO 输出已实现。 | Provider | ✅ | `test/features/resonance/application/resonance_motor_providers_test.dart` | 无 |
+| `resonance.motor-controls.projects-mio-controller-selection-and-strength` | MIO 波形选择和强度均投影 Controller 的同一状态；Resonance 不得维护第二份预设强度，强度仍按 Controller 规则钳制。 | Provider | ✅ | `test/features/resonance/application/resonance_motor_providers_test.dart` | 无 |
+| `resonance.motor-controls.projects-one-controller-waveform-and-strength` | ONE 摇摆、震动的波形选择和强度均投影 Controller 的同一状态，Resonance 不得维护第二份预设状态。 | Provider | ✅ | 同上 | 无 |
 | `resonance.motor-controls.resets-mio-state-when-account-session-terminates` | 账号会话终止时，经 Resonance 兼容入口读取的 Controller MIO 本地预设和强度立即恢复默认值，不能泄漏到后续账号会话。 | Provider + SessionLifecycle | ✅ | 同上 | 无 |
 | `resonance.motor-controls.mio-catalog-loading-blocks-controls` | MIO 生产目录仍在读取时，Resonance 控件保持 loading，不能把它解释为空候选或显示临时默认预设。 | Provider | ✅ | 同上 | 无 |
 | `resonance.motor-controls.mio-catalog-error-propagates` | MIO 生产目录读取失败时，Resonance 必须向调用方透传错误，不能降级为可操作的空控件。 | Provider | ✅ | 同上 | 无 |
-| `resonance.player.active-mio-motor.uses-independent-preset-controls` | 当前只有 MIO descriptor 时，同步共鸣和使用预设渲染一个 `OMAO-MIO 吮吸` 区块；共鸣强度写入共享 target 级同步状态、预设强度仍独立，二者均不改写 ONE 双通道。 | Widget + fake signal/controller state + recording BLE transport | ✅ | `test/features/resonance/presentation/preset_cross_surface_consistency_test.dart` | 无 |
 | `resonance.player.active-product-motors.preset-picker-renders-every-motor` | ONE+MIO 同时活跃时，选择弹窗按稳定产品电机顺序展示 ONE 摇摆、ONE 震动、MIO 吮吸三组候选；提交 MIO 选择不覆盖 ONE 已选波形。 | Widget + fake signal/controller state | ✅ | 同上 | 无 |
 | `resonance.player.preset-picker.rejects-new-unselected-active-motor` | 弹窗打开后运行时新增 ONE 电机时，旧草稿缺少新活跃电机的选择，点击完成必须保持弹窗并拒绝提交。 | Widget + fake signal/controller state | ✅ | 同上 | 无 |
 | `resonance.player.preset-picker.rejects-when-no-active-motor-remains` | 弹窗打开后全部电机断开时，点击完成必须保持弹窗，不能把空集合当作有效预设提交。 | Widget + fake signal/controller state | ✅ | 同上 | 无 |
@@ -350,15 +349,47 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.collection.sort-orders-items` | 改变排序方式后音声/合集返回预期顺序，排序条件不退化为插入顺序 | Provider/Repository | ✅ | `test/features/resonance/application/sort_test.dart` |
 | `resonance.playlist.update-keeps-order` | 播放列表增删和重排后内存顺序与当前项一致；播放列表不承担持久化职责 | PlaylistService | ✅ | `test/features/resonance/application/playlist_test.dart` |
 | `resonance.subtitle.translation-toggles-state` | 字幕翻译/跟随开关改变 Provider 状态，并对相关 UI 显示生效 | Provider/Widget | ✅ | `test/features/resonance/presentation/subtitle_view_test.dart` |
-| `resonance.signal.sync-writes-payload` | 音频进度、信号文件和强度通过 Device 共鸣输出端口换算为预期 BLE payload；服务停止时请求双零空闲帧。 | Service + Device output port + fake BLE | ✅ | `test/features/resonance/application/signal_sync_service_test.dart` |
+| `resonance.signal.sync-writes-payload` | 音频进度、信号文件和三路强度通过产品化 Device 共鸣输出端口换算为预期帧：ONE 收双通道，MIO 仅收吮吸/震动通道。 | Service + Device output port + fake BLE | ✅ | `test/features/resonance/application/signal_sync_service_test.dart` |
 | `resonance.signal.pause-with-output-lease-writes-idle-and-resumes` | 共鸣音频暂停时，服务经 Device 输出端口请求双零空闲帧；恢复播放后仍可沿当前 Device 授予的输出资格继续按时间线发送非零信号。 | Service + Device output port + fake BLE | ✅ | 同上 |
 | `resonance.signal.paused-start-keeps-output-idle-until-resume` | 同步已暂停时即使强度为非零、异步时间线加载随后完成，也只能经 Device 输出端口维持双零空闲帧；仅在音频恢复播放后才允许沿当前输出资格发送时间线信号。 | Service + Device output port + fake BLE | ✅ | 同上 |
+| `resonance.signal.paused-entry.preloads-timeline-and-stays-idle` | 暂停但仍有当前音频条目时进入同步共鸣，Provider 必须预加载并缓存该条目的时间线，同时保持同步服务未激活；恢复后的输出时序由上一用例覆盖。 | Provider + fake repository/player state + temporary signal file + SessionLifecycle | ✅ | `test/features/resonance/application/signal_sync_service_test.dart` |
 | `resonance.signal-analysis.session-revoked-skips-persistence-and-start` | 缺少信号文件时，异步分析在账号 session 失效后返回不得写入 signal file，也不得启动同步时间线。 | Provider + 内存 Drift + deferred analysis fake + SessionLifecycle | ✅ | 同上 |
 | `resonance.signal-analysis.generates-persists-and-starts-for-active-session` | 活跃 session 下缺少信号文件时，Resonance 必须调用分析服务、持久化生成路径、恢复 idle 分析状态并启动时间线同步。 | Provider + 内存 Drift + file fake + SessionLifecycle | ✅ | 同上 |
 | `resonance.signal-output.avoids-ble-dependencies` | 共鸣同步服务及其 Provider 不得直接导入 BLE registry、manager、arbitrator、lease 或 BLE 信号类型；所有输出必须经过 Device 共鸣输出端口。 | 静态依赖契约 | ✅ | `test/features/resonance/application/resonance_signal_output_dependency_test.dart` |
 | `resonance.signal-output.router-target-comes-from-grant` | 共鸣输出 router 只消费当前 grant 的 output，不能回读当前设备选择或 Device 内部控制状态。 | 静态依赖契约 | 无 | ✅ | `test/features/resonance/application/resonance_signal_output_dependency_test.dart` |
-| `resonance.output-grant.acquires-selected-exact-target` | 选择同步共鸣时，只能为 Resonance 明确选择的 exact target 申请 `resonance` grant；授权成功后强度写入保持在 Resonance 自己的状态。 | Service + typed Device control fake | ✅ | `test/features/resonance/application/resonance_device_control_test.dart` |
-| `resonance.output-grant.unavailable-target-does-not-acquire-or-mutate` | target 不可用时，不申请 grant、不回退到其他设备，也不改变共鸣强度意图。 | 同上 | ✅ | 同上 |
+| `resonance.control-mode.selects-synchronous` | 同步共鸣由 Resonance 全局模式状态表达，不得依赖某台选中设备的 output owner；进入同步模式时同步输出生命周期为 active。 | ProviderContainer | ✅ | `test/features/resonance/application/resonance_control_mode_test.dart` |
+| `resonance.control-mode.selects-preset` | 使用预设由同一全局模式状态表达；切到 preset 不得将同步时间线视为 active。 | 同上 | ✅ | 同上 |
+| `resonance.control-mode.controller-preset-takeover` | 同步共鸣期间 Controller 出现非零预设强度时，必须退出同步并切到 preset 模式。 | 同上 | ✅ | 同上 |
+| `resonance.control-mode.reentry-reconciles-controller-preset` | 从 Controller 返回 Resonance 时，如 Controller 已有非零预设强度，必须立即呈现 preset 模式，不能恢复为伪同步。 | 同上 | ✅ | 同上 |
+| `resonance.control-mode.entry-projects-controller-preset` | 首次进入 Resonance 时，如 Controller 已有非零预设强度，必须直接展示 preset 控制，不能停留在未选择控制模式。 | 同上 | ✅ | 同上 |
+| `resonance.player.controls.exposes-synchronous-and-preset-modes` | 已连接设备的播放器展开控制面板后，必须保持 v19 的“同步共鸣”“使用预设”两个模式入口。 | Widget + Provider override | ✅ | `test/features/resonance/presentation/player_bottom_device_panel_mode_test.dart` |
+| `resonance.player.controls.selects-synchronous-mode` | 用户选择同步共鸣后，面板必须进入全局同步模式并展示已连接电机的强度控制。 | 同上 | ✅ | 同上 |
+| `resonance.player.preset.opens-strength-controls-before-picker` | 点击“使用预设”先进入保留 v19 强度开关的预设一级面板；不得直接打开波形选择。 | 同上 | ✅ | 同上 |
+| `resonance.player.preset.clears-synchronous-strengths` | 从同步共鸣切到使用预设时，必须清空三路同步强度，后续重新打开同步共鸣不得恢复旧强度。 | 同上 | ✅ | 同上 |
+| `resonance.player.synchronous-mode.clears-controller-preset-strengths` | 选择同步共鸣时，必须清空 Controller 持有的 ONE 摇摆/震动及 MIO 吮吸预设强度，避免预设输出继续生效。 | 同上 | ✅ | 同上 |
+| `resonance.player.synchronous-mode.waits-for-controller-handoff` | Controller 预设授权的安全停止与释放未完成时，不得进入同步共鸣并申请 Resonance 授权。 | 同上 | ✅ | 同上 |
+| `resonance.player.synchronous-mode.waits-for-output-target-readiness` | Controller 交接完成后，只要任一 ready 输出目标仍处于 `outputStopping`，面板必须显示切换中、保持 preset 模式，并在目标恢复可用后才进入同步共鸣。 | 同上 | ✅ | 同上 |
+| `resonance.player.synchronous-mode.readiness-timeout-stays-preset` | 输出目标在交接等待期内未恢复可用时，面板必须保持 preset 模式并提示用户稍后重试，不得进入半成功的同步共鸣。 | 同上 | ✅ | 同上 |
+| `resonance.player.synchronous-strength-requires-output-grant` | 同步共鸣的单个产品尚未获得 Resonance 输出授权（包括目标不可用）时，其强度控件必须禁用，且不得修改本地同步强度。 | 同上 | ✅ | 同上 |
+| `resonance.player.preset.picks-one-motor-independently` | 从一级面板切换 ONE-摇摆预设时，只展示该电机候选项；确认后必须写入同一份 ONE Controller 摇摆选中状态，不得改变 ONE-震动。 | 同上 | ✅ | 同上 |
+| `resonance.player.preset.picks-one-vibration-independently` | 从一级面板切换 ONE-震动预设时，只展示该电机候选项；确认后必须写入同一份 ONE Controller 震动选中状态。 | 同上 | ✅ | 同上 |
+| `resonance.player.preset.picks-mio-motor-independently` | 从一级面板切换 MIO-吮吸预设时，只展示 MIO 候选项；确认后必须写入同一份 MIO Controller 选中状态，不得改变 ONE。 | 同上 | ✅ | 同上 |
+| `resonance.player.ready-runtime.opens-control-without-device-id` | 常规播放器入口不携带 `deviceId` 时，只要 runtime 中存在 ready 输出设备，底部入口必须显示打开控制，不能退回连接设备。 | Widget + fake runtime catalog | ✅ | `test/features/resonance/presentation/player_surface_sync_test.dart` |
+| `resonance.runtime-projection.groups-all-ready-runtimes-by-stable-product-order` | Resonance 必须只按 ready runtime 投影产品，并保留同一产品的全部 runtime；产品与电机展示顺序不得由连接顺序决定。 | ProviderContainer + fake runtime catalog | ✅ | `test/features/resonance/application/resonance_motor_providers_test.dart` |
+| `resonance.active-motors.maps-one-only-runtime-to-one-motors` | 仅 ONE runtime ready 时，控制投影只显示 ONE-摇摆、ONE-震动。 | 同上 | ✅ | 同上 |
+| `resonance.active-motors.maps-mio-only-runtime-to-mio-motor` | 仅 MIO runtime ready 时，控制投影只显示 MIO-吮吸。 | 同上 | ✅ | 同上 |
+| `resonance.output-coordinator.fans-out-to-ready-runtimes-with-product-specific-frames` | 同步输出必须为每个 ready runtime 获取 Resonance grant 并 fan-out；ONE 接收双通道，MIO 只接收吮吸/震动通道。 | Service + fake DeviceControlActions | ✅ | `test/features/resonance/application/resonance_output_coordinator_test.dart` |
+| `resonance.output-coordinator.releases-removed-runtime-without-disturbing-other-grants` | runtime 移除时只 idle/release 对应 grant，不得中断仍 ready 的其他设备。 | 同上 | ✅ | 同上 |
+| `resonance.output-coordinator.leaving-synchronous-mode-releases-all-runtimes` | 离开同步共鸣时，Resonance 必须释放自己的全部 runtime 授权；预设授权随后只由 Controller 申请。 | 同上 | ✅ | 同上 |
+| `resonance.output-coordinator.routes-product-frame-only-to-its-matching-runtime` | 定向产品帧只能到达匹配产品的 grant，不得向另一产品泄漏。 | 同上 | ✅ | 同上 |
+| `resonance.output-coordinator.off-mode-idles-and-releases-every-runtime` | 切到 off 时必须 idle 并释放全部已授予的产品 runtime。 | 同上 | ✅ | 同上 |
+| `resonance.output-coordinator.syncs-shared-timeline-to-all-ready-products` | 已同时 ready 的 ONE/MIO 经真实协调器 grant 后，共享时间线必须产生各自产品帧。 | Service 集成 + fake DeviceControlActions | ✅ | 同上 |
+| `resonance.output-coordinator.plays-independent-preset-frames-to-all-ready-products` | 已同时 ready 的 ONE/MIO 在预设模式下必须经各自产品输出独立发送预设帧。 | 同上 | ✅ | 同上 |
+| `resonance.sync-intensity.keeps-three-motors-independent` | ONE-摇摆、ONE-震动、MIO-吮吸的同步强度必须互不覆盖。 | ProviderContainer | ✅ | `test/features/resonance/application/resonance_control_mode_test.dart` |
+| `resonance.player.controls.shows-connected-product-motors` | ONE、MIO 都连接时，展开同步共鸣面板必须显示三个带产品前缀的电机控制。 | Widget + Provider override | ✅ | `test/features/resonance/presentation/player_bottom_device_panel_mode_test.dart` |
+| `resonance.player.controls.shows-only-one-motors` | 仅 ONE 连接时，面板不得显示 MIO-吮吸控制。 | 同上 | ✅ | 同上 |
+| `resonance.player.controls.shows-only-mio-motor` | 仅 MIO 连接时，面板不得显示 ONE 电机控制。 | 同上 | ✅ | 同上 |
+| `resonance.player.controls.locks-while-story-controls-output` | 剧情控制输出时，面板必须显示锁定态，且不得展示共鸣/预设入口。 | 同上 | ✅ | 同上 |
 | `resonance.output.paused-strength-keeps-grant-idle-until-playback-resumes` | 已有音频条目且处于暂停状态时，用户调高共鸣强度不得触发时间线加载后的非零输出；切回播放后才允许经当前 `resonance` grant 输出波形。 | Provider + Device output fake | 🟡 | 待补充 |
 | `story.control.return.restores-controller-output` | Story 授权释放后，用户重新开启 Controller 预设时，当前 exact target 必须重新签发 `preset` grant 并写出非零帧，而不是仅更新 Flutter 状态或安全停止帧。 | Provider + Device manager + fake BLE transport | 🟡 | 待补充 |
 

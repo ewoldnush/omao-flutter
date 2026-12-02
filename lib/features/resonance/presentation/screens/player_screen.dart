@@ -19,8 +19,6 @@ import '../../../../shared/widgets/omao_app_bar.dart';
 import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
 import '../../../device/application/connection/device_runtime_catalog.dart';
-import '../../../device/application/control/device_target_provider.dart';
-import '../../application/control/resonance_device_target.dart';
 import '../../application/providers/player_providers.dart';
 import '../../application/providers/signal_providers.dart';
 import '../../application/providers/subtitle_providers.dart';
@@ -38,11 +36,7 @@ import 'playlist_screen.dart';
 
 ///播放器页面，
 class PlayerScreen extends ConsumerStatefulWidget {
-  const PlayerScreen({this.logicalDeviceId, super.key});
-
-  /// The caller's explicit resonance target. No route may infer a target from
-  /// another feature's current-device selection.
-  final String? logicalDeviceId;
+  const PlayerScreen({super.key});
 
   @override
   ConsumerState<PlayerScreen> createState() => _PlayerScreenState();
@@ -76,11 +70,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   @override
   void initState() {
     super.initState();
-    final logicalDeviceId = widget.logicalDeviceId;
-    if (logicalDeviceId != null && logicalDeviceId.isNotEmpty) {
-      ref.read(resonanceSelectedLogicalDeviceIdProvider.notifier).state =
-          logicalDeviceId;
-    }
     _discRotationController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 14),
@@ -153,15 +142,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       playerStateNotifierProvider.select((state) => state.playlistTitle),
     );
     final hasEntry = currentEntry != null;
-    final targetAvailability = ref.watch(resonanceDeviceTargetProvider);
-    final currentDevice = switch (targetAvailability) {
-      DeviceTargetAvailable(:final target) => ref.watch(
-        deviceRuntimeProvider(target.logicalDeviceId),
+    final readyDevices = ref.watch(
+      deviceConnectionRuntimeCatalogProvider.select(
+        (catalog) => catalog.readyOutputDevices,
       ),
-      DeviceTargetUnavailable() => null,
+    );
+    final isDeviceConnected = readyDevices.isNotEmpty;
+    final deviceName = switch (readyDevices.length) {
+      0 => null,
+      1 => readyDevices.single.displayName,
+      _ => '已连接 ${readyDevices.length} 台设备',
     };
-    final isDeviceConnected =
-        targetAvailability is DeviceTargetAvailable && currentDevice != null;
     final showSubtitleStage = hasEntry && _displayMode == 1;
     final showScriptStage = hasEntry && _displayMode == 2;
     final bottomInset = MediaQuery.of(context).padding.bottom;
@@ -374,7 +365,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               appearanceMode: appearanceMode,
               hasEntry: hasEntry,
               isDeviceConnected: isDeviceConnected,
-              deviceName: currentDevice?.displayName,
+              deviceName: deviceName,
             ),
           ],
         ),

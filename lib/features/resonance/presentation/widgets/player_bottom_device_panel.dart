@@ -4,8 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../core/router/route_names.dart';
 import '../../../../core/devices/models/omao_product_id.dart';
+import '../../../../core/logging/app_logger.dart';
+import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_icons.dart';
 import '../../../../core/theme/appearance/app_appearance_mode.dart';
 import '../../../../core/theme/appearance/app_appearance_provider.dart';
@@ -13,12 +14,12 @@ import '../../../../core/theme/appearance/appearance_tokens.dart';
 import '../../../../core/theme/appearance/player_appearance_tokens.dart';
 import '../../../../shared/widgets/scaling_slider.dart';
 import '../../../controller/application/providers/controller_providers.dart';
+import '../../../device/application/control/device_target_provider.dart';
 import '../../application/models/resonance_motor.dart';
 import '../../application/models/resonance_motor_preset.dart';
 import '../../application/providers/resonance_motor_providers.dart';
+import '../../application/providers/resonance_runtime_projection.dart';
 import '../../application/providers/signal_providers.dart';
-import '../../../device/application/control/device_control_actions.dart';
-import '../../application/control/resonance_device_control.dart';
 
 /// 播放器底部设备控制面板：连接设备按钮、同步共鸣 / 使用预设展开区及预设选择弹框。
 class PlayerBottomDevicePanel extends ConsumerStatefulWidget {
@@ -60,6 +61,7 @@ class _PlayerBottomDevicePanelState
 
   double? _devicePanelHeight;
   bool _isDraggingDevicePanel = false;
+  bool _isSwitchingToResonance = false;
 
   static int _strengthIndexFromValue(int value) {
     if (value <= 0) return 0;
@@ -70,6 +72,9 @@ class _PlayerBottomDevicePanelState
 
   @override
   Widget build(BuildContext context) {
+    // Keeps the feature-owned per-runtime output coordinator synchronized for
+    // as long as the player control surface is mounted.
+    ref.watch(resonanceOutputLifecycleProvider);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final collapsedHeight = PlayerBottomDevicePanel.collapsedPanelHeight(
       bottomInset,
@@ -92,7 +97,7 @@ class _PlayerBottomDevicePanelState
       expandedHeight: expandedHeight,
     );
     final showPanelScrim = panelProgress > 0.18;
-    final outputOwner = ref.watch(resonanceSelectedOutputOwnerProvider);
+    final controlMode = ref.watch(resonanceControlModeProvider);
 
     return Stack(
       children: [
@@ -112,7 +117,7 @@ class _PlayerBottomDevicePanelState
         Align(
           alignment: Alignment.bottomCenter,
           child: _buildDevicePanel(
-            outputOwner: outputOwner,
+            controlMode: controlMode,
             panelHeight: panelHeight,
             collapsedHeight: collapsedHeight,
             previewHeight: previewHeight,
@@ -124,7 +129,7 @@ class _PlayerBottomDevicePanelState
   }
 
   Widget _buildDevicePanel({
-    required DeviceOutputOwner? outputOwner,
+    required ResonanceControlMode controlMode,
     required double panelHeight,
     required double collapsedHeight,
     required double previewHeight,
@@ -284,7 +289,7 @@ class _PlayerBottomDevicePanelState
                       ),
                       child: _buildControlPanelContent(
                         playerTokens,
-                        outputOwner,
+                        controlMode,
                         metrics,
                       ),
                     ),
@@ -408,13 +413,16 @@ class _PlayerBottomDevicePanelState
 
   Widget _buildControlPanelContent(
     PlayerAppearanceTokens playerTokens,
-    DeviceOutputOwner? outputOwner,
+    ResonanceControlMode controlMode,
     _DevicePanelMetrics metrics,
   ) {
-    final isResonanceMode = outputOwner == DeviceOutputOwner.resonance;
-    final isPresetMode = outputOwner == DeviceOutputOwner.preset;
-    final isStoryControl = outputOwner == DeviceOutputOwner.story;
+    final isResonanceMode = controlMode == ResonanceControlMode.resonance;
+    final isPresetMode = controlMode == ResonanceControlMode.preset;
+    final isStoryControl = controlMode == ResonanceControlMode.story;
     final controls = ref.watch(activeResonanceMotorControlsProvider);
+    final grantedProducts =
+        ref.watch(resonanceGrantedProductsProvider).valueOrNull ??
+        const <OmaoProductId>{};
 
     if (isStoryControl) {
       return Semantics(
@@ -488,6 +496,7 @@ class _PlayerBottomDevicePanelState
                       control: control,
                       metrics: metrics,
                       playerTokens: playerTokens,
+                      enabled: grantedProducts.contains(control.motor.product),
                     ),
                     metrics,
                   ),
@@ -495,42 +504,50 @@ class _PlayerBottomDevicePanelState
               ),
             )
           else
-            _buildModeCard(
-              label: '同步共鸣',
-              semanticsIdentifier: 'resonance.player.mode.resonance',
-              metrics: metrics,
-              onTap: () async {
-                await ref
-                    .read(deviceResonanceControlProvider)
-                    .selectSynchronousResonance();
-              },
-              playerTokens: playerTokens,
-            ),
+            _isSwitchingToResonance
+                ? _buildTransitionCard(
+                  label: '正在切换同步共鸣…',
+                  metrics: metrics,
+                  playerTokens: playerTokens,
+                )
+                : _buildModeCard(
+                  label: '同步共鸣',
+                  semanticsIdentifier: 'resonance.player.mode.resonance',
+                  metrics: metrics,
+                  onTap: _switchToSynchronousResonance,
+                  playerTokens: playerTokens,
+                ),
           const SizedBox(height: 8),
           if (isPresetMode)
-            Container(
-              decoration: BoxDecoration(
-                color: playerTokens.devicePanelCardBackground,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              padding: EdgeInsets.fromLTRB(
-                metrics.cardHorizontalPadding,
-                metrics.cardTopPadding,
-                metrics.cardHorizontalPadding,
-                metrics.cardBottomPadding,
-              ),
-              child: Column(
-                children: [
-                  ..._buildMotorControlSections(
-                    controls,
-                    (control) => _buildPresetMotorSection(
-                      control: control,
-                      metrics: metrics,
-                      playerTokens: playerTokens,
-                    ),
-                    metrics,
+            IgnorePointer(
+              ignoring: _isSwitchingToResonance,
+              child: Opacity(
+                opacity: _isSwitchingToResonance ? 0.45 : 1,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: playerTokens.devicePanelCardBackground,
+                    borderRadius: BorderRadius.circular(18),
                   ),
-                ],
+                  padding: EdgeInsets.fromLTRB(
+                    metrics.cardHorizontalPadding,
+                    metrics.cardTopPadding,
+                    metrics.cardHorizontalPadding,
+                    metrics.cardBottomPadding,
+                  ),
+                  child: Column(
+                    children: [
+                      ..._buildMotorControlSections(
+                        controls,
+                        (control) => _buildPresetMotorSection(
+                          control: control,
+                          metrics: metrics,
+                          playerTokens: playerTokens,
+                        ),
+                        metrics,
+                      ),
+                    ],
+                  ),
+                ),
               ),
             )
           else
@@ -583,6 +600,7 @@ class _PlayerBottomDevicePanelState
     required ResonanceMotorControlState control,
     required _DevicePanelMetrics metrics,
     required PlayerAppearanceTokens playerTokens,
+    required bool enabled,
   }) => switch (control.motor.id) {
     ResonanceMotorId.oneSwing => _buildPresetSection(
       title: control.motor.title,
@@ -592,10 +610,12 @@ class _PlayerBottomDevicePanelState
       metrics: metrics,
       playerTokens: playerTokens,
       value: _strengthIndexFromValue(control.intensity).toDouble(),
-      enabled: true,
+      enabled: enabled,
       onChanged: (value) {
         final intensity = _strengthValues[value.round()];
-        ref.read(deviceResonanceControlProvider).setSwingIntensity(intensity);
+        ref
+            .read(resonanceIntensityNotifierProvider.notifier)
+            .setSwingIntensity(intensity);
       },
     ),
     ResonanceMotorId.oneVibration => _buildPresetSection(
@@ -606,11 +626,11 @@ class _PlayerBottomDevicePanelState
       metrics: metrics,
       playerTokens: playerTokens,
       value: _strengthIndexFromValue(control.intensity).toDouble(),
-      enabled: true,
+      enabled: enabled,
       onChanged: (value) {
         final intensity = _strengthValues[value.round()];
         ref
-            .read(deviceResonanceControlProvider)
+            .read(resonanceIntensityNotifierProvider.notifier)
             .setVibrationIntensity(intensity);
       },
     ),
@@ -622,11 +642,11 @@ class _PlayerBottomDevicePanelState
       metrics: metrics,
       playerTokens: playerTokens,
       value: _strengthIndexFromValue(control.intensity).toDouble(),
-      enabled: true,
+      enabled: enabled,
       onChanged: (value) {
         ref
-            .read(deviceResonanceControlProvider)
-            .setVibrationIntensity(_strengthValues[value.round()]);
+            .read(resonanceIntensityNotifierProvider.notifier)
+            .setMioSuctionIntensity(_strengthValues[value.round()]);
       },
     ),
   };
@@ -651,11 +671,9 @@ class _PlayerBottomDevicePanelState
       value: _strengthIndexFromValue(control.intensity).toDouble(),
       onChanged: (value) {
         final intensity = _strengthValues[value.round()];
-        ref
-            .read(oneControllerStateNotifierProvider.notifier)
-            .setSwingIntensity(intensity);
+        _setPresetIntensity(control.motor.id, intensity);
       },
-      onSettingsTap: _showPresetSelection,
+      onSettingsTap: () => _showPresetSelection(control.motor),
     ),
     ResonanceMotorId.oneVibration => _buildPresetSectionWithName(
       presetName: control.selectedPreset?.name ?? '请选择预设',
@@ -672,11 +690,9 @@ class _PlayerBottomDevicePanelState
       value: _strengthIndexFromValue(control.intensity).toDouble(),
       onChanged: (value) {
         final intensity = _strengthValues[value.round()];
-        ref
-            .read(oneControllerStateNotifierProvider.notifier)
-            .setVibrationIntensity(intensity);
+        _setPresetIntensity(control.motor.id, intensity);
       },
-      onSettingsTap: _showPresetSelection,
+      onSettingsTap: () => _showPresetSelection(control.motor),
     ),
     ResonanceMotorId.mioSuction => _buildPresetSectionWithName(
       presetName: control.selectedPreset?.name ?? '请选择预设',
@@ -692,11 +708,9 @@ class _PlayerBottomDevicePanelState
       playerTokens: playerTokens,
       value: _strengthIndexFromValue(control.intensity).toDouble(),
       onChanged: (value) {
-        ref
-            .read(mioControllerStateNotifierProvider.notifier)
-            .setStrength(_strengthValues[value.round()]);
+        _setPresetIntensity(control.motor.id, _strengthValues[value.round()]);
       },
-      onSettingsTap: _showPresetSelection,
+      onSettingsTap: () => _showPresetSelection(control.motor),
     ),
   };
 
@@ -739,6 +753,99 @@ class _PlayerBottomDevicePanelState
         ),
       ),
     );
+  }
+
+  Widget _buildTransitionCard({
+    required String label,
+    required _DevicePanelMetrics metrics,
+    required PlayerAppearanceTokens playerTokens,
+  }) => Semantics(
+    liveRegion: true,
+    label: label,
+    child: Container(
+      height: metrics.modeCardHeight,
+      padding: EdgeInsets.symmetric(horizontal: metrics.cardHorizontalPadding),
+      decoration: BoxDecoration(
+        color: playerTokens.devicePanelCardBackground,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          const SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: metrics.modeCardFontSize,
+              color: playerTokens.sheetPrimaryText,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> _switchToSynchronousResonance() async {
+    if (_isSwitchingToResonance) return;
+    setState(() => _isSwitchingToResonance = true);
+    try {
+      AppLogger().info(
+        '[Output-Handoff] synchronous resonance hand-off started',
+      );
+      await Future.wait([
+        ref
+            .read(oneControllerStateNotifierProvider.notifier)
+            .handOffToSynchronousResonance(),
+        ref
+            .read(mioControllerStateNotifierProvider.notifier)
+            .handOffToSynchronousResonance(),
+      ]);
+      if (!mounted) return;
+      final ready = await _waitForOutputTargetsToBecomeAvailable();
+      if (!mounted) return;
+      if (!ready) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('设备正在停止预设，请稍后重试')));
+        return;
+      }
+      AppLogger().info(
+        '[Output-Handoff] synchronous resonance hand-off completed; '
+        'requesting resonance grants',
+      );
+      ref.read(resonanceControlModeProvider.notifier).state =
+          ResonanceControlMode.resonance;
+    } finally {
+      if (mounted) setState(() => _isSwitchingToResonance = false);
+    }
+  }
+
+  Future<bool> _waitForOutputTargetsToBecomeAvailable() async {
+    const timeout = Duration(seconds: 3);
+    const retryInterval = Duration(milliseconds: 25);
+    final deadline = DateTime.now().add(timeout);
+    while (mounted && DateTime.now().isBefore(deadline)) {
+      final pending = ref
+          .read(resonanceReadyProductRuntimesProvider)
+          .expand((group) => group.runtimes)
+          .where(
+            (runtime) =>
+                ref.read(deviceTargetProvider(runtime.logicalDeviceId))
+                    is! DeviceTargetAvailable,
+          )
+          .map((runtime) => runtime.logicalDeviceId)
+          .toList(growable: false);
+      if (pending.isEmpty) return true;
+      await Future<void>.delayed(retryInterval);
+    }
+    AppLogger().warning(
+      '[Output-Handoff] timed out waiting for output targets to become ready',
+    );
+    return false;
   }
 
   Widget _buildPresetSectionWithName({
@@ -862,7 +969,7 @@ class _PlayerBottomDevicePanelState
               playerTokens: playerTokens,
               value: value,
               metrics: metrics,
-              onChanged: onChanged,
+              onChanged: enabled ? onChanged : null,
             ),
           ],
         ),
@@ -875,7 +982,7 @@ class _PlayerBottomDevicePanelState
     required PlayerAppearanceTokens playerTokens,
     required double value,
     required _DevicePanelMetrics metrics,
-    required ValueChanged<double> onChanged,
+    required ValueChanged<double>? onChanged,
   }) {
     return Column(
       children: [
@@ -1075,16 +1182,31 @@ class _PlayerBottomDevicePanelState
     _snapDevicePanel(nearest.key, bottomInset: bottomInset);
   }
 
-  void _activateOrPickPreset() => _showPresetSelection();
+  /// The first-level preset surface mirrors v19: it exposes each connected
+  /// motor's current preset and strength control. Choosing a waveform is a
+  /// deliberate second-level action from that motor's switch button.
+  void _activateOrPickPreset() {
+    // The Controller product states are the shared preset source of truth.
+    // Entering this surface must preserve them so switching from Controller
+    // to Resonance never loses the selected waveform or current strength.
+    // Synchronous and preset playback are mutually exclusive. Do not retain
+    // a non-zero synchronous intensity that would reappear on the next switch
+    // back to the synchronous panel.
+    ref.read(resonanceIntensityNotifierProvider.notifier).resetIntensities();
+    ref.read(resonanceControlModeProvider.notifier).state =
+        ResonanceControlMode.preset;
+  }
 
-  void _showPresetSelection() {
+  void _showPresetSelection(ResonanceMotorDescriptor motor) {
     final initialControls =
         ref.read(activeResonanceMotorControlsProvider).valueOrNull ??
         const <ResonanceMotorControlState>[];
-    final selectedPresetIds = <ResonanceMotorId, String?>{
-      for (final control in initialControls)
-        control.motor.id: control.selectedPresetId,
-    };
+    final initialControl =
+        initialControls
+            .where((control) => control.motor.id == motor.id)
+            .firstOrNull;
+    if (initialControl == null) return;
+    var selectedPresetId = initialControl.selectedPresetId;
 
     void Function(void Function())? sheetSetState;
 
@@ -1113,7 +1235,10 @@ class _PlayerBottomDevicePanelState
           builder: (context, setSheetState) {
             sheetSetState = setSheetState;
             final controls = ref.read(activeResonanceMotorControlsProvider);
-            final controlData = controls.valueOrNull;
+            final controlData =
+                controls.valueOrNull
+                    ?.where((control) => control.motor.id == motor.id)
+                    .firstOrNull;
 
             return Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
@@ -1134,7 +1259,7 @@ class _PlayerBottomDevicePanelState
                   Row(
                     children: [
                       Text(
-                        '使用预设',
+                        '${motor.title}预设',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w500,
@@ -1149,15 +1274,16 @@ class _PlayerBottomDevicePanelState
                         child: ExcludeSemantics(
                           child: GestureDetector(
                             onTap:
-                                controlData == null
+                                controlData == null ||
+                                        !controlData.containsPreset(
+                                          selectedPresetId,
+                                        )
                                     ? null
                                     : () {
-                                      if (!_applyPresetSelections(
-                                        controlData,
-                                        selectedPresetIds,
-                                      )) {
-                                        return;
-                                      }
+                                      _applyPresetSelection(
+                                        motor.id,
+                                        selectedPresetId,
+                                      );
                                       Navigator.of(sheetContext).pop();
                                     },
                             child: const Text(
@@ -1197,12 +1323,12 @@ class _PlayerBottomDevicePanelState
                             ),
                           )
                         else ...[
-                          for (final control in controlData!) ...[
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
+                          if (controlData case final control?) ...[
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 8),
                               child: Text(
-                                '${control.motor.title}预设',
-                                style: const TextStyle(
+                                '选择波形',
+                                style: TextStyle(
                                   fontSize: 14,
                                   color: Color(0xFF797979),
                                 ),
@@ -1213,17 +1339,13 @@ class _PlayerBottomDevicePanelState
                                 name: candidate.name,
                                 semanticsIdentifier:
                                     'resonance.player.preset.${control.motor.semanticsKey}.${candidate.id}',
-                                isSelected:
-                                    selectedPresetIds[control.motor.id] ==
-                                    candidate.id,
+                                isSelected: selectedPresetId == candidate.id,
                                 playerTokens: AppearanceTokenCatalog.player(
                                   ref.read(appAppearanceProvider),
                                 ),
                                 onTap:
                                     () => setSheetState(
-                                      () =>
-                                          selectedPresetIds[control.motor.id] =
-                                              candidate.id,
+                                      () => selectedPresetId = candidate.id,
                                     ),
                               ),
                             const SizedBox(height: 16),
@@ -1245,54 +1367,59 @@ class _PlayerBottomDevicePanelState
     });
   }
 
-  bool _applyPresetSelections(
-    List<ResonanceMotorControlState> controls,
-    Map<ResonanceMotorId, String?> selectedPresetIds,
-  ) {
-    if (controls.isEmpty) return false;
-    if (controls.any(
-      (control) => !control.containsPreset(selectedPresetIds[control.motor.id]),
-    )) {
-      return false;
+  void _applyPresetSelection(ResonanceMotorId motor, String? presetId) {
+    switch (motor) {
+      case ResonanceMotorId.oneSwing:
+        final waveform =
+            ref
+                .read(oneControllerPresetCandidatesProvider)
+                .valueOrNull
+                ?.swing
+                .where(
+                  (candidate) => oneResonancePresetId(candidate) == presetId,
+                )
+                .firstOrNull;
+        if (waveform == null) return;
+        ref
+            .read(oneControllerStateNotifierProvider.notifier)
+            .selectSwingWaveform(waveform);
+      case ResonanceMotorId.oneVibration:
+        final waveform =
+            ref
+                .read(oneControllerPresetCandidatesProvider)
+                .valueOrNull
+                ?.vibration
+                .where(
+                  (candidate) => oneResonancePresetId(candidate) == presetId,
+                )
+                .firstOrNull;
+        if (waveform == null) return;
+        ref
+            .read(oneControllerStateNotifierProvider.notifier)
+            .selectVibrationWaveform(waveform);
+      case ResonanceMotorId.mioSuction:
+        final applied = ref
+            .read(mioControllerStateNotifierProvider.notifier)
+            .selectPreset(presetId);
+        if (!applied) return;
     }
+  }
 
-    final oneControls = controls.where(
-      (control) => control.motor.product == OmaoProductId.omaoOne,
-    );
-    if (oneControls.isNotEmpty) {
-      final candidates =
-          ref.read(oneControllerPresetCandidatesProvider).valueOrNull;
-      if (candidates == null) return false;
-      final swingId = selectedPresetIds[ResonanceMotorId.oneSwing];
-      final vibrationId = selectedPresetIds[ResonanceMotorId.oneVibration];
-      final swing =
-          candidates.swing
-              .where((waveform) => oneResonancePresetId(waveform) == swingId)
-              .firstOrNull;
-      final vibration =
-          candidates.vibration
-              .where(
-                (waveform) => oneResonancePresetId(waveform) == vibrationId,
-              )
-              .firstOrNull;
-      if (ref
-              .read(oneControllerStateNotifierProvider.notifier)
-              .applyPresetSelection(swing: swing, vibration: vibration) !=
-          ControllerPresetSelectionApplyResult.applied) {
-        return false;
-      }
+  void _setPresetIntensity(ResonanceMotorId motor, int intensity) {
+    switch (motor) {
+      case ResonanceMotorId.oneSwing:
+        ref
+            .read(oneControllerStateNotifierProvider.notifier)
+            .setSwingIntensity(intensity);
+      case ResonanceMotorId.oneVibration:
+        ref
+            .read(oneControllerStateNotifierProvider.notifier)
+            .setVibrationIntensity(intensity);
+      case ResonanceMotorId.mioSuction:
+        ref
+            .read(mioControllerStateNotifierProvider.notifier)
+            .setStrength(intensity);
     }
-
-    if (controls.any(
-      (control) => control.motor.id == ResonanceMotorId.mioSuction,
-    )) {
-      if (!ref
-          .read(mioControllerStateNotifierProvider.notifier)
-          .selectPreset(selectedPresetIds[ResonanceMotorId.mioSuction])) {
-        return false;
-      }
-    }
-    return true;
   }
 }
 

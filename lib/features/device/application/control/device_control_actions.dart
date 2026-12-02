@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/logging/app_logger.dart';
 import 'device_control_manager.dart';
 import 'device_control_target.dart';
 import 'device_output_contract.dart';
@@ -187,8 +188,8 @@ final deviceControlActionsProvider = Provider<DeviceControlActions>((ref) {
   final manager = ref.watch(deviceControlManagerProvider);
   return _CatalogCheckedDeviceControlActions(
     manager: manager,
-    currentTargetOf: (logicalDeviceId) =>
-        ref.read(deviceTargetProvider(logicalDeviceId)),
+    currentTargetOf:
+        (logicalDeviceId) => ref.read(deviceTargetProvider(logicalDeviceId)),
   );
 });
 
@@ -219,6 +220,11 @@ final class _CatalogCheckedDeviceControlActions
   }) {
     final current = _currentTargetOf(target.logicalDeviceId);
     if (current is! DeviceTargetAvailable || current.target != target) {
+      AppLogger().warning(
+        '[Output-Arbitration] reject before manager '
+        'owner=${owner.name} requested=${target.key} '
+        'current=${_describeAvailability(current)}',
+      );
       return Future<DeviceOutputGrantResult>.value(
         const DeviceOutputRejected(
           DeviceOutputRejectionReason.targetUnavailable,
@@ -227,6 +233,12 @@ final class _CatalogCheckedDeviceControlActions
     }
     return _manager.acquireOutput(target: target, owner: owner);
   }
+
+  String _describeAvailability(DeviceTargetAvailability availability) =>
+      switch (availability) {
+        DeviceTargetAvailable(:final target) => 'available:${target.key}',
+        DeviceTargetUnavailable(:final reason) => 'unavailable:${reason.name}',
+      };
 
   @override
   Future<void> releaseOutput(DeviceOutputGrant grant) =>

@@ -876,8 +876,7 @@ class ControllerPresetOutputControl {
     _outputGeneration++;
     final held = _grant;
     _grant = null;
-    _player.stop();
-    _player.bindOutput(null);
+    _player.detachOutputForManagedRelease();
     if (held != null) await _actions.releaseOutput(held);
     return true;
   }
@@ -887,8 +886,7 @@ class ControllerPresetOutputControl {
     if (held != null && held.target == target) return true;
     if (held != null) {
       _grant = null;
-      _player.stop();
-      _player.bindOutput(null);
+      _player.detachOutputForManagedRelease();
       await _actions.releaseOutput(held);
     }
     final result = await _actions.acquireOutput(
@@ -1375,6 +1373,26 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
     return true;
   }
 
+  /// Stops Controller preset output before Resonance takes the same target.
+  ///
+  /// Unlike [resetIntensities], this is not a user Controller action and must
+  /// not create usage-log work. The returned future completes only after the
+  /// Device control boundary has released the preset grant and completed its
+  /// safety stop, so the caller can safely acquire a resonance grant next.
+  Future<void> handOffToSynchronousResonance() async {
+    AppLogger().info(
+      '[Output-Handoff] controller preset release requested product=omao_one',
+    );
+    state = state.copyWith(swingIntensity: 0, vibrationIntensity: 0);
+    final output = ref.read(
+      controllerPresetOutputControlForProductProvider(OmaoProductId.omaoOne),
+    );
+    await output.setEnabled(false);
+    AppLogger().info(
+      '[Output-Handoff] controller preset release completed product=omao_one',
+    );
+  }
+
   bool clearForTargetSession({
     required String logicalDeviceId,
     required int connectionSessionId,
@@ -1432,21 +1450,28 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
   /// The participant remains responsible for waiting for the resulting grant;
   /// this notifier never acquires or stores a BLE lease.
   void _requestPresetMode(bool enabled) {
-    final selected = ref.read(
-      controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
-    );
-    if (selected.hasSelection && !selected.isOutputAvailable && enabled) {
-      return;
-    }
-    unawaited(
-      ref
-          .read(
-            controllerPresetOutputControlForProductProvider(
-              OmaoProductId.omaoOne,
-            ),
-          )
-          .setEnabled(enabled),
-    );
+    // Acquiring a grant synchronously publishes Device's ownership state.
+    // This method is called by an input-driven notifier update, while
+    // Riverpod can still be traversing that notifier's dependencies. Defer
+    // the cross-feature state transition so the output-state listener cannot
+    // rebuild the same dependency graph reentrantly.
+    _deferProviderReaction(() {
+      final selected = ref.read(
+        controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
+      );
+      if (selected.hasSelection && !selected.isOutputAvailable && enabled) {
+        return;
+      }
+      unawaited(
+        ref
+            .read(
+              controllerPresetOutputControlForProductProvider(
+                OmaoProductId.omaoOne,
+              ),
+            )
+            .setEnabled(enabled),
+      );
+    });
   }
 
   void _handleOutputStateChanged(
@@ -1722,6 +1747,21 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
     return true;
   }
 
+  /// See [OneControllerStateNotifier.handOffToSynchronousResonance].
+  Future<void> handOffToSynchronousResonance() async {
+    AppLogger().info(
+      '[Output-Handoff] controller preset release requested product=omao_mio',
+    );
+    state = state.copyWith(intensity: 0);
+    final output = ref.read(
+      controllerPresetOutputControlForProductProvider(OmaoProductId.omaoMio),
+    );
+    await output.setEnabled(false);
+    AppLogger().info(
+      '[Output-Handoff] controller preset release completed product=omao_mio',
+    );
+  }
+
   bool selectPage(
     int page, {
     String? logicalDeviceId,
@@ -1887,22 +1927,27 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
   }
 
   void _requestPresetMode(bool enabled) {
-    final selected = ref.read(
-      controllerProductDeviceContextProvider(OmaoProductId.omaoMio),
-    );
-    if (!selected.isProduct(OmaoProductId.omaoMio) ||
-        (enabled && !selected.isOutputAvailable)) {
-      return;
-    }
-    unawaited(
-      ref
-          .read(
-            controllerPresetOutputControlForProductProvider(
-              OmaoProductId.omaoMio,
-            ),
-          )
-          .setEnabled(enabled),
-    );
+    // Match ONE's asynchronous control-boundary hand-off. A grant publishes
+    // an output-state update, so it must not run inside this notifier's
+    // current Riverpod dependency traversal.
+    _deferProviderReaction(() {
+      final selected = ref.read(
+        controllerProductDeviceContextProvider(OmaoProductId.omaoMio),
+      );
+      if (!selected.isProduct(OmaoProductId.omaoMio) ||
+          (enabled && !selected.isOutputAvailable)) {
+        return;
+      }
+      unawaited(
+        ref
+            .read(
+              controllerPresetOutputControlForProductProvider(
+                OmaoProductId.omaoMio,
+              ),
+            )
+            .setEnabled(enabled),
+      );
+    });
   }
 
   void _handleOutputStateChanged(

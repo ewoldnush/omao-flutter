@@ -46,6 +46,8 @@ class WaveformPlaybackScheduler {
     required int swingIntensity,
     required int vibrationIntensity,
   }) {
+    final wasSwingActive = _swingIntensity > 0;
+    final wasVibrationActive = _vibrationIntensity > 0;
     _swingWaveform = swingWaveform;
     _vibrationWaveform = vibrationWaveform;
     _swingIntensity =
@@ -61,6 +63,15 @@ class WaveformPlaybackScheduler {
       _timer?.cancel();
       _timer = null;
       return;
+    }
+    // ONE's two motors share a product frame, but their strength controls are
+    // independent.  If one running channel is switched off while its sibling
+    // remains active, send the updated frame immediately so the peripheral
+    // receives a zero for that channel rather than retaining its last value
+    // until the next periodic tick.
+    if ((wasSwingActive && _swingIntensity == 0) ||
+        (wasVibrationActive && _vibrationIntensity == 0)) {
+      _tick();
     }
     _timer ??= _timerFactory(tickInterval, (_) => _tick());
   }

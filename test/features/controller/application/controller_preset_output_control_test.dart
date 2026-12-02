@@ -55,6 +55,36 @@ void main() {
     expect(player.target, isNull);
   });
 
+  test(
+    'controller.output-grant.release-uses-device-safety-stop-as-the-only-idle-path',
+    () async {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'one',
+        connectionSessionId: 7,
+      );
+      final actions = _RecordingActions();
+      final player = WaveformPlayerService();
+      final control = ControllerPresetOutputControl(
+        actions: actions,
+        targetAvailability:
+            () => const DeviceTargetAvailable(
+              target: target,
+              product: OmaoProductId.omaoOne,
+            ),
+        player: player,
+      );
+      addTearDown(player.dispose);
+
+      await control.setEnabled(true);
+      await control.setEnabled(false);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(actions.released.single.target, target);
+      expect(actions.output.idleRequests, 0);
+      expect(player.target, isNull);
+    },
+  );
+
   test('controller.output-grant.deduplicates-inflight-same-target', () async {
     const target = DeviceSignalControlTarget(
       logicalDeviceId: 'mio',
@@ -166,6 +196,7 @@ class _RecordingActions implements DeviceControlActions {
 
 class _RecordingOutput implements DeviceSignalOutput {
   final submissions = <DeviceSignalFrame>[];
+  var idleRequests = 0;
 
   @override
   Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async {
@@ -174,8 +205,10 @@ class _RecordingOutput implements DeviceSignalOutput {
   }
 
   @override
-  Future<DeviceOutputSubmissionResult> submitIdle() async =>
-      const DeviceOutputSubmissionResult.accepted();
+  Future<DeviceOutputSubmissionResult> submitIdle() async {
+    idleRequests++;
+    return const DeviceOutputSubmissionResult.accepted();
+  }
 }
 
 class _DelayedActions implements DeviceControlActions {

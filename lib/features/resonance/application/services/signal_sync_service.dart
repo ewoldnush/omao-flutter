@@ -2,11 +2,20 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../../../../core/devices/models/device_channel.dart';
+import '../../../../core/devices/models/omao_product_id.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../device/application/control/device_control_actions.dart';
 import '../../../device/application/control/device_output_contract.dart';
 import '../../../controller/domain/services/waveform_strength_policy.dart';
 import '../../domain/models/signal_timeline.dart';
+
+abstract interface class ResonanceProductSignalOutput
+    implements DeviceSignalOutput {
+  Future<DeviceOutputSubmissionResult> submitForProduct(
+    OmaoProductId product,
+    DeviceSignalFrame frame,
+  );
+}
 
 /// Synchronizes signal output with audio playback position.
 /// Uses 200ms timer to interpolate between keyframes and submit to BLE.
@@ -19,6 +28,7 @@ class SignalSyncService {
   bool _isPlaybackActive = true;
   int _swingPercent = 0;
   int _vibrationPercent = 0;
+  int _mioSuctionPercent = 0;
 
   static const _syncInterval = Duration(milliseconds: 200);
 
@@ -86,12 +96,16 @@ class SignalSyncService {
   void setIntensity({
     required int swingPercent,
     required int vibrationPercent,
+    int? mioSuctionPercent,
   }) {
     _swingPercent = swingPercent.clamp(0, 100);
     _vibrationPercent = vibrationPercent.clamp(0, 100);
+    _mioSuctionPercent = (mioSuctionPercent ?? vibrationPercent).clamp(0, 100);
     // Coordinator handles the normal all-zero mode transition. Submit an idle
     // frame here as well so direct service users cannot leave stale output.
-    if (_swingPercent == 0 && _vibrationPercent == 0) {
+    if (_swingPercent == 0 &&
+        _vibrationPercent == 0 &&
+        _mioSuctionPercent == 0) {
       _submitIdleOutput();
     }
   }
@@ -103,7 +117,11 @@ class SignalSyncService {
     }
 
     // 强度均为 0 时跳过发送
-    if (_swingPercent == 0 && _vibrationPercent == 0) return;
+    if (_swingPercent == 0 &&
+        _vibrationPercent == 0 &&
+        _mioSuctionPercent == 0) {
+      return;
+    }
 
     final positionMs = _getPosition().inMilliseconds;
     final (rawSwing, rawVibration) = _interpolate(
@@ -121,11 +139,37 @@ class SignalSyncService {
       rawValue: rawVibration,
       intensityPercent: _vibrationPercent,
     );
+    final mioSuction = _applyIntensity(
+      rawValue: rawVibration,
+      intensityPercent: _mioSuctionPercent,
+    );
 
-    if (swing == 0 && vibration == 0) return;
+    if (swing == 0 && vibration == 0 && mioSuction == 0) return;
+
+    final output = _output;
+    if (output is ResonanceProductSignalOutput) {
+      unawaited(
+        output.submitForProduct(
+          OmaoProductId.omaoOne,
+          DeviceSignalFrame(
+            levels: {
+              WaveformChannel.swing: swing,
+              WaveformChannel.vibration: vibration,
+            },
+          ),
+        ),
+      );
+      unawaited(
+        output.submitForProduct(
+          OmaoProductId.omaoMio,
+          DeviceSignalFrame(levels: {WaveformChannel.vibration: mioSuction}),
+        ),
+      );
+      return;
+    }
 
     unawaited(
-      _output.submit(
+      output.submit(
         DeviceSignalFrame(
           levels: {
             WaveformChannel.swing: swing,
