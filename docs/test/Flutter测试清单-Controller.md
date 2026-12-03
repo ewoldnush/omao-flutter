@@ -587,14 +587,16 @@
 | 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 
-##### MIO Controller 页面目录状态
+##### MIO Controller 页面状态
 
-| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
-|---|---|---|---|---|
-| `controller.mio-page.catalog-loading-hides-preset-card` | MIO 生产目录读取中不得展示迁移期默认卡片或把 loading 误作空候选。 | Widget | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
-| `controller.mio-page.catalog-error-shows-retryable-message` | MIO 生产目录读取失败时页面展示错误与重新加载入口，不展示可操作预设卡片。 | Widget | ✅ | 同上 |
-| `controller.mio-page.offline-keeps-committed-presets-and-disables-strength` | MIO 生产目录读取成功且本产品离线时，仍展示已提交官方候选并保留预设选择/配置入口；仅强度下发禁用，不出现迁移期默认预设。 | Widget | ✅ | 同上 |
-| `controller.debug-entry.exposes-one-and-mio-pages` | debug 入口只覆盖产品历史读取，固定暴露 ONE 与 MIO 两个控制器页面资格；不模拟 BLE runtime 或输出能力。 | Provider override | ✅ | `test/main_debug_test.dart` |
+| 目标用例名 | 测试内容 | 层级 | 所需数据 | 状态 | 测试文件 |
+|---|---|---|---|---|---|
+| `controller.mio-page.catalog-loading-hides-preset-card` | MIO 生产目录读取中不得展示迁移期默认卡片或把 loading 误作空候选。 | Widget | 无 | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
+| `controller.mio-page.catalog-error-shows-retryable-message` | MIO 生产目录读取失败时页面展示错误与重新加载入口，不展示可操作预设卡片。 | Widget | 无 | ✅ | 同上 |
+| `controller.mio-page.offline-keeps-committed-presets-and-disables-strength` | MIO 生产目录读取成功且本产品离线时，仍展示已提交官方候选并保留预设选择/配置入口；仅强度下发禁用，不出现迁移期默认预设。 | Widget | 无 | ✅ | 同上 |
+| `controller.mio-page.connection.keeps-product-title` | 状态卡在未连接、连接中和已连接时都显示 OMAO-MIO，连接状态照常更新。设备广播名不会覆盖产品名。 | 页面 + Device 运行时状态 | 无 | 🟡（待运行） | 同上 |
+| `controller.mio-page.battery.follows-current-session` | 首次尚未收到电量时显示 `—`，收到读数后刷新百分比。更换会话或断开时清除旧电量，当前会话上报零时显示 `0%`。 | 页面 + Device 运行时与遥测状态 | 无 | 🟡（待运行） | 同上 |
+| `controller.debug-entry.exposes-one-and-mio-pages` | debug 入口只覆盖产品历史读取，固定暴露 ONE 与 MIO 两个控制器页面资格；不模拟 BLE runtime 或输出能力。 | Provider override | 无 | ✅ | `test/main_debug_test.dart` |
 
 ##### ONE 产品适配卡片
 
@@ -1177,7 +1179,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.product-page.mio-composes-single-motor-content` | MIO 产品页持有独立滚动容器和状态卡，只渲染一张具有 MIO 标题/描述的 `mio-vibration` 单电机卡，且不得渲染 ONE 的摇摆或震动卡。 | 同上 | ✅ | 同上 |
 | `controller.editor.mio-scope.allows-vibration-only-device` | MIO 的 vibration 路由在设备 scope 与能力匹配时允许进入编辑器；仍由能力校验拒绝不支持频道。 | Widget + Provider override | ✅ | `test/features/controller/presentation/controller_editor_context_gate_test.dart` |
 | `controller.editor.mio-scope.rejects-unsupported-swing` | MIO 路由即使携带正确 scope，若请求未声明的 swing 频道仍必须在入口处拒绝。 | Widget + Provider override | ✅ | 同上 |
-| `controller.mio-editor.shows-single-suction-channel-without-tabs` | MIO 常用配置复用波形模型但仅读取 vibration；页面显示“吮吸”且不创建双通道切换标签。 | Widget + scoped Provider override | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
+| `controller.mio-editor.open.shows-selected-suction-tab` | MIO 常用配置显示单个已选中的「吮吸」标签，带图标、深紫色选中底色和 16 号文字。页面继续展示 MIO 的波形与常用槽。 | 页面 + MIO 配置数据替身 | 🟡（待运行） | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.editor.mio-routes.allow-vibration-scope` | Router 在 MIO device context 的 scope 与 vibration 能力匹配时，常用配置和新建波形路由均进入对应编辑页面。 | Router + Widget | ✅ | `test/core/router/app_router_test.dart` |
 | `controller.editor.mio-offline-route-preserves-mio-scope` | MIO 控制页在没有当前 Device runtime 的离线场景进入常用配置时，路由仍携带 `omaoMio` scope 并跳过仅依赖设备 ID 的运行时校验；不得回退为 ONE 双通道配置。 | Router + Widget | ✅ | 同上 |
 | `controller.remote-config-fetcher.fetches-scoped-channels-and-accepts-legacy-one-response` | 所有拉取请求均携带 `scope`；历史响应缺失 `scope` 时固定解释为 `omao_one`，保证 ONE 的存量数据可继续读取。 | Application + fake API | ✅ | `test/features/controller/application/remote_waveform_config_fetcher_test.dart` |
@@ -1195,7 +1197,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.notifier.capability-rejects-unsupported-channel` | SelectedDeviceContext 已提供能力事实时，ONE Notifier 拒绝未声明的通道选择、强度和双通道提交；不产生播放意图。 | Provider + SelectedDeviceContext | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.product-page.mio-hides-one-connection-state` | 全局连接流确认连接 ONE 时，MIO 页面必须投影为未连接，不能展示 ONE 的设备名、电量或连接态。 | 同上 | ✅ | 同上 |
 | `controller.connection.product-view.hides-other-connected-product` | 单一连接流已确认 ONE 后，产品状态投影仅向 ONE 暴露设备信息；MIO 视图必须为默认未连接状态。 | Application model / pure unit | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
-| `controller.connection.product-view.never-falls-back-to-feature-connection-facts` | RuntimeCatalog 没有该产品设备时，即使 Feature state 遗留连接态、设备名、电量或选择 ID，产品视图也必须投影默认未连接状态，不能把旧字段重新当作连接事实。 | Application model / pure unit | ✅ | 同上 |
+| `controller.connection.product-view.never-falls-back-to-feature-connection-facts` | 设备目录没有该产品时，即使 Controller 仍保留旧设备名和已连接状态，产品视图也显示默认名称和未连接状态，且不暴露可选设备。 | Application model / pure unit | 🟡（待运行） | 同上 |
 | `controller.connection.product-view.blocks-conflicting-product-devices` | 同产品存在多个连接时，产品视图报告冲突，不暴露已连接状态或设备 ID。 | Application model / pure unit | ✅ | 同上 |
 | `controller.connection.product-view.exposes-only-own-operation` | 扫描/连接意图属于 MIO 时，只有 MIO 产品视图可见连接中与扫描状态；ONE 视图保持未连接。 | 同上 | ✅ | 同上 |
 | `controller.connection.product-view.projects-device-disconnecting` | MIO runtime 发布断开中时，只有 MIO 产品页投影设备名与断开中状态；ONE 页面仍保持未连接，且 MIO 不再视为已连接。 | 同上 | ✅ | 同上 |
@@ -1208,6 +1210,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.binding.compatibility-entry.remains-removed` | Controller Provider 不得重新暴露 active/list/by-id binding 入口或经 Controller repository 读取 binding；绑定读取只能从 Device Provider 进入。 | Static dependency contract | ✅ | 同上 |
 | `controller.usage-log.device-binding.serializes-fallback-identity` | 使用日志已有明确逻辑设备但连接快照缺少名称/序列号时，必须经 Device binding 仓储补全型号和序列号，并按既有上传请求契约发送。 | Service + Device Repository + 内存 Drift + recording HTTP adapter | ✅ | `test/features/controller/application/services/waveform_usage_log_service_test.dart` |
 | `controller.connection.product-intent.rejects-mismatched-profile` | 从 MIO 页面发起连接而最终确认 ONE Profile 时，连接流必须主动断开、清除产品操作/连接身份并且不写产品历史。 | Controller Flow + Device Repository fake | ✅ | `test/features/controller/application/controller_connection_flow_session_test.dart` |
+| `controller.connection.link-loss.projects-device-lifecycle` | Controller 将当前逻辑设备的重连中与恢复失败分别投影为连接中和断开。终态后迟到的 ready 无效；确认连接写入本地绑定与连接历史，后续遥测中的名称不覆盖连接展示名。 | 连接流程 + Registry + 可控 Manager + 内存 Drift | 🟡（待运行） | 同上 |
 
 <br>
 

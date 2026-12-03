@@ -39,6 +39,8 @@ import 'package:omao_app/core/bluetooth/profiles/omao_mio_ble_profile_configurat
 import 'package:omao_app/core/bluetooth/profiles/omao_one_ble_profile_configuration.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/device/application/control/device_target_provider.dart';
+import 'package:omao_app/features/device/application/status/device_status_provider.dart';
+import 'package:omao_app/features/device/domain/models/device_status.dart';
 
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
@@ -208,7 +210,7 @@ void main() {
   );
 
   test(
-    'controller-connection.stale-connect-failure-does-not-update-ui',
+    'controller.connection.logout.ignores-late-connection-failure',
     () async {
       final resources = TestResources();
       final database = resources.own(
@@ -253,7 +255,7 @@ void main() {
       final connect = flow.connectCandidate(
         _publicCandidate(container, candidate.device.name),
       );
-      await manager.connectStarted.future.timeout(const Duration(seconds: 2));
+      await manager.connectStarted.future;
 
       lifecycle.beginTermination(SessionTerminationReason.userLogout);
       manager.failConnect(candidate);
@@ -277,7 +279,10 @@ void main() {
         container.read(controllerConnectionFlowProvider).deviceName,
         'OMAO',
       );
-      expect(container.read(controllerConnectionFlowProvider).batteryLevel, 0);
+      expect(
+        container.read(deviceConnectionRuntimeCatalogProvider).devices,
+        isEmpty,
+      );
     },
   );
 
@@ -441,69 +446,15 @@ void main() {
   );
 
   test(
-    'controller-connection.projects-profile-recovery-lifecycle-to-ui',
+    'controller.connection.link-loss.projects-device-lifecycle',
     () async {
       final resources = TestResources();
-      final database = resources.own(
-        TestDatabase(),
-        (database) => database.close(),
-      );
-      final manager = resources.own(
-        _RecordingBleConnectionManager(
-          deviceInfo: const <String, dynamic>{
-            'deviceName': 'Registry device',
-            'batteryLevel': 72,
-          },
-        ),
-        (manager) => manager.dispose(),
-      );
-      final history = _RecordingDeviceHistoryRepository();
-      final repository = ControllerRepositoryImpl(
-        database.controllerDaoFor(),
-        database.db.userDao,
-      );
-      final container = resources.providerContainer(
-        overrides: [
-          bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
-          bleDeviceDiscoveryProvider.overrideWithValue(
-            manager.discoveryService,
-          ),
-          controllerRepositoryProvider.overrideWithValue(repository),
-          deviceBindingRepositoryProvider.overrideWithValue(
-            DeviceBindingRepositoryImpl(database.db.userDao),
-          ),
-          deviceHistoryRepositoryProvider.overrideWithValue(history),
-          userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
-        ],
-      );
       addTearDown(resources.dispose);
-
-      container.read(sessionLifecycleProvider).beginSession('controller-user');
-      const candidate = BleDeviceCandidate(
-        device: BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40),
-      );
-      final flow = container.read(controllerConnectionFlowProvider.notifier);
-      await flow.startScan();
-      await manager.waitForDiscoverySubscription();
-      manager.emitScanResult(<BleDeviceCandidate>[
-        candidate,
-        _selectionCompanion(candidate),
-      ]);
-      await Future<void>.delayed(Duration.zero);
-      await flow.connectCandidate(
-        _publicCandidate(container, candidate.device.name),
-      );
-      final logicalDeviceId =
-          container
-              .read(deviceConnectionRuntimeCatalogProvider)
-              .devices
-              .single
-              .logicalDeviceId;
-      expect(logicalDeviceId, isNotNull);
-      await Future<void>.delayed(Duration.zero);
+      final (:container, :manager, :history, :logicalDeviceId, :deviceName) =
+          await _connectRecordedDevice(resources);
       final binding = await container
           .read(deviceBindingRepositoryProvider)
-          .getByLogicalDeviceId(logicalDeviceId!);
+          .getByLogicalDeviceId(logicalDeviceId);
       expect(binding?.logicalDeviceId, logicalDeviceId);
       expect(binding?.platformDeviceId, 'device-1');
       expect(binding?.serialNumber, isNull);
@@ -512,7 +463,7 @@ void main() {
         binding?.identityStatus,
         device_binding.DeviceBindingIdentityStatus.resolved,
       );
-      expect(binding?.deviceName, candidate.device.name);
+      expect(binding?.deviceName, deviceName);
       expect(
         history.records,
         contains(
@@ -520,21 +471,17 @@ void main() {
             deviceSn: 'device-1',
             logicalDeviceId: logicalDeviceId,
             platformDeviceId: 'device-1',
-            deviceModel: candidate.device.name,
+            deviceModel: deviceName,
           ),
         ),
       );
-      expect(container.read(controllerConnectionFlowProvider).batteryLevel, 0);
-      manager.emitDeviceInfo(<String, dynamic>{
-        'deviceName': 'Telemetry update',
-        'batteryLevel': 88,
-      });
+      manager.emitDeviceInfo({'deviceName': 'Telemetry update'});
       await Future<void>.delayed(Duration.zero);
       expect(
         container.read(controllerConnectionFlowProvider).deviceName,
-        candidate.device.name,
+        deviceName,
       );
-      expect(container.read(controllerConnectionFlowProvider).batteryLevel, 0);
+
       manager.emitConnectionState(BleConnectionState.reconnecting);
       await Future<void>.delayed(Duration.zero);
 
@@ -578,6 +525,37 @@ void main() {
       );
     },
   );
+
+  test('device.status.battery.delivers-initial-and-live-readings', () async {
+    final resources = TestResources();
+    addTearDown(resources.dispose);
+    final connected = await _connectRecordedDevice(
+      resources,
+      deviceInfo: const {'batteryLevel': 72},
+    );
+    final status = deviceStatusProvider(connected.logicalDeviceId);
+
+    expect(
+      connected.container.read(status).batteryLevel,
+      isA<DeviceStatusAvailable<int>>().having(
+        (value) => value.value,
+        'value',
+        72,
+      ),
+    );
+
+    connected.manager.emitDeviceInfo({'batteryLevel': 88});
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      connected.container.read(status).batteryLevel,
+      isA<DeviceStatusAvailable<int>>().having(
+        (value) => value.value,
+        'value',
+        88,
+      ),
+    );
+  });
 
   test('controller.connection.logout.keeps-other-product-binding', () async {
     final resources = TestResources();
@@ -1574,6 +1552,77 @@ class _SnapshotRegistry extends BleConnectionRegistry {
 
 Never _unusedManagerFactory() => throw UnimplementedError();
 
+Future<
+  ({
+    ProviderContainer container,
+    _RecordingBleConnectionManager manager,
+    _RecordingDeviceHistoryRepository history,
+    String logicalDeviceId,
+    String deviceName,
+  })
+>
+_connectRecordedDevice(
+  TestResources resources, {
+  Map<String, dynamic> deviceInfo = const {},
+}) async {
+  final database = resources.own(
+    TestDatabase(),
+    (database) => database.close(),
+  );
+  final manager = resources.own(
+    _RecordingBleConnectionManager(deviceInfo: deviceInfo),
+    (manager) => manager.dispose(),
+  );
+  final history = _RecordingDeviceHistoryRepository();
+  final repository = ControllerRepositoryImpl(
+    database.controllerDaoFor(),
+    database.db.userDao,
+  );
+  final container = resources.providerContainer(
+    overrides: [
+      bleRegistryManagerFactoryProvider.overrideWithValue(() => manager),
+      bleDeviceDiscoveryProvider.overrideWithValue(
+        manager.discoveryService,
+      ),
+      controllerRepositoryProvider.overrideWithValue(repository),
+      deviceBindingRepositoryProvider.overrideWithValue(
+        DeviceBindingRepositoryImpl(database.db.userDao),
+      ),
+      deviceHistoryRepositoryProvider.overrideWithValue(history),
+      userStorageNotifierProvider.overrideWith(_LoadingUserStorage.new),
+    ],
+  );
+  container.read(sessionLifecycleProvider).beginSession('controller-user');
+  const candidate = BleDeviceCandidate(
+    device: BleDevice(id: 'device-1', name: 'OMAO Test', rssi: -40),
+  );
+  final flow = container.read(controllerConnectionFlowProvider.notifier);
+  await flow.startScan();
+  await manager.waitForDiscoverySubscription();
+  manager.emitScanResult(<BleDeviceCandidate>[
+    candidate,
+    _selectionCompanion(candidate),
+  ]);
+  await Future<void>.delayed(Duration.zero);
+  await flow.connectCandidate(
+    _publicCandidate(container, candidate.device.name),
+  );
+  final logicalDeviceId =
+      container
+          .read(deviceConnectionRuntimeCatalogProvider)
+          .devices
+          .single
+          .logicalDeviceId;
+  await Future<void>.delayed(Duration.zero);
+  return (
+    container: container,
+    manager: manager,
+    history: history,
+    logicalDeviceId: logicalDeviceId,
+    deviceName: candidate.device.name,
+  );
+}
+
 class _RecordingBleConnectionManager extends BleConnectionManager {
   _RecordingBleConnectionManager({
     this.profileId = OmaoOneBleProfileConfiguration.profileId,
@@ -1626,6 +1675,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
   BleRecoveryCandidateLocator? _recoveryCandidateLocator;
   BleDiscoveredDevice? _lastDiscoveredDevice;
   var _sessionId = 0;
+  var _connectionState = BleConnectionState.disconnected;
   var _hasConnectionIntent = false;
   var _disposed = false;
 
@@ -1636,6 +1686,9 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
 
   @override
   int get connectionSessionId => _sessionId;
+
+  @override
+  BleConnectionState get connectionState => _connectionState;
 
   @override
   bool get hasConnectionIntent => _hasConnectionIntent;
@@ -1674,6 +1727,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
     }
     _activeProfile = _profile;
     _sessionId++;
+    _connectionState = BleConnectionState.ready;
     return _activeProfile!;
   }
 
@@ -1730,6 +1784,7 @@ class _RecordingBleConnectionManager extends BleConnectionManager {
 
   void emitConnectionState(BleConnectionState state) {
     if (_disposed) return;
+    _connectionState = state;
     _connectionStates.add(state);
   }
 

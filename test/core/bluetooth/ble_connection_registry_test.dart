@@ -17,6 +17,8 @@ import 'package:omao_app/core/bluetooth/models/ble_device.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 
+import '../../support/test_resources.dart';
+
 void main() {
   group('core.bluetooth.connection-registry', () {
     test('discovery-complete-without-candidates-emits-completed', () async {
@@ -483,6 +485,74 @@ void main() {
         );
       },
     );
+
+    test('reconnect.replays-current-telemetry', () async {
+      final resources = TestResources();
+      addTearDown(resources.dispose);
+      final fixture = resources.own(_Fixture(), (fixture) => fixture.dispose());
+      final scope = Object();
+      fixture.registry.bindTelemetryScope(scope);
+      final candidate =
+          (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+      final connected =
+          await fixture.registry.connectCandidate(
+                candidate,
+                const BleConnectionRequest(
+                  reconnectPolicy: BleReconnectPolicy.whileRequestIsActive,
+                ),
+              )
+              as BleConnectionSucceeded;
+      final logicalDeviceId = connected.logicalDeviceId!;
+      final original =
+          fixture.registry.activateTelemetryDelivery(
+            scope: scope,
+            logicalDeviceId: logicalDeviceId,
+            connectionSessionId: connected.sessionId,
+          ) as BleTelemetryActivated;
+      final originalDeltas = <BleScopedTelemetryDelta>[];
+      final originalSubscription = fixture.registry
+          .openTelemetrySubscription(scope: scope, lease: original.lease)
+          .listen(originalDeltas.add);
+      resources.addCleanup(originalSubscription.cancel);
+      final manager = fixture.managers.single;
+      manager.emitDeviceInfo({'batteryLevel': 82});
+      await _flush();
+
+      manager.emit(BleConnectionState.reconnecting);
+      manager.emitDeviceInfo({'batteryLevel': 67});
+      await _flush();
+      final nextSessionId = connected.sessionId + 1;
+      manager.recover(sessionId: nextSessionId);
+      await _flush();
+
+      expect(
+        fixture.registry.isCurrentTelemetryDeliveryLease(
+          scope: scope,
+          lease: original.lease,
+        ),
+        isFalse,
+      );
+      final replacement =
+          fixture.registry.activateTelemetryDelivery(
+            scope: scope,
+            logicalDeviceId: logicalDeviceId,
+            connectionSessionId: nextSessionId,
+          ) as BleTelemetryActivated;
+      final replacementDeltas = <BleScopedTelemetryDelta>[];
+      final replacementSubscription = fixture.registry
+          .openTelemetrySubscription(scope: scope, lease: replacement.lease)
+          .listen(replacementDeltas.add);
+      resources.addCleanup(replacementSubscription.cancel);
+      await _flush();
+
+      expect(originalDeltas, hasLength(1));
+      expect(originalDeltas.single.delta.deviceInfoDelta, {'batteryLevel': 82});
+      expect(replacementDeltas, hasLength(1));
+      final delta = replacementDeltas.single;
+      expect(delta.delta.connectionSessionId, nextSessionId);
+      expect(delta.delta.sourceRevision, 1);
+      expect(delta.delta.deviceInfoDelta, {'batteryLevel': 67});
+    });
 
     test('device.telemetry.scope-tombstone-is-bounded', () async {
       final fixture = _Fixture(blockManagerConnect: true);
@@ -2075,6 +2145,7 @@ class _Manager
 
   final _states = StreamController<BleConnectionState>.broadcast();
   final _deviceInfo = StreamController<Map<String, dynamic>>.broadcast();
+  Map<String, dynamic> _deviceInfoSnapshot = const {};
   final _transport = _Transport();
   BleDeviceProfile? _activeProfile;
   BleConnectionState _state = BleConnectionState.disconnected;
@@ -2110,7 +2181,7 @@ class _Manager
   @override
   String? get deviceSerialNumber => serialNumber;
   @override
-  Map<String, dynamic> get deviceInfoSnapshot => const <String, dynamic>{};
+  Map<String, dynamic> get deviceInfoSnapshot => _deviceInfoSnapshot;
   @override
   Stream<Map<String, dynamic>> get deviceInfoStream => _deviceInfo.stream;
   @override
@@ -2200,8 +2271,10 @@ class _Manager
     _states.add(state);
   }
 
-  void emitDeviceInfo(Map<String, dynamic> deviceInfo) =>
-      _deviceInfo.add(deviceInfo);
+  void emitDeviceInfo(Map<String, dynamic> deviceInfo) {
+    _deviceInfoSnapshot = deviceInfo;
+    _deviceInfo.add(deviceInfo);
+  }
 
   void recover({required int sessionId}) {
     _sessionId = sessionId;

@@ -1,3 +1,5 @@
+import 'dart:ui' show Tristate;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +12,7 @@ import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/models/controller_catalog_initialization_result.dart';
 import 'package:omao_app/features/controller/application/services/waveform_playback_registry.dart';
+import 'package:omao_app/features/controller/controller_assets.dart';
 import 'package:omao_app/features/controller/data/controller_repository_impl.dart';
 import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
@@ -18,10 +21,10 @@ import 'package:omao_app/features/controller/presentation/screens/edit_waveforms
 import 'package:omao_app/features/controller/presentation/screens/new_waveform_screen.dart';
 import 'package:omao_app/features/controller/presentation/controllers/favorite_slot_configuration_editor.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_editor_route_context.dart';
-import 'package:omao_app/features/controller/presentation/widgets/edit_waveforms_channel_tabs.dart';
 import 'package:omao_app/core/router/route_names.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/test_app_harness.dart';
 import '../../../support/test_database.dart';
 import '../../../support/test_resources.dart';
 
@@ -29,7 +32,7 @@ var _configurationFallbackSequence = 0;
 
 void main() {
   testWidgets(
-    'controller.mio-editor.shows-single-suction-channel-without-tabs',
+    'controller.mio-editor.open.shows-selected-suction-tab',
     (tester) async {
       const waveform = Waveform(
         id: 801,
@@ -46,24 +49,27 @@ void main() {
         index: 0,
         waveformId: 801,
       );
+      final harness = TestAppHarness(
+        overrides: [
+          waveformsForScopeProvider(
+            ConfigurationScope.omaoMio,
+          ).overrideWith((ref) async => const [waveform]),
+          favoriteSlotsForScopeProvider(
+            ConfigurationScope.omaoMio,
+          ).overrideWith((ref) async => const [slot]),
+        ],
+      );
+      addTearDown(() => harness.dispose(tester));
+      final semantics = tester.ensureSemantics();
+      addTearDown(semantics.dispose);
       await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            waveformsForScopeProvider(
-              ConfigurationScope.omaoMio,
-            ).overrideWith((ref) async => const [waveform]),
-            favoriteSlotsForScopeProvider(
-              ConfigurationScope.omaoMio,
-            ).overrideWith((ref) async => const [slot]),
-          ],
-          child: const MaterialApp(
-            home: EditWaveformsMainScreen(
-              initialChannel: WaveformChannel.vibration,
-              routeContext: ControllerEditorRouteContext(
-                logicalDeviceId: 'mio',
-                scope: ConfigurationScope.omaoMio,
-                channel: WaveformChannel.vibration,
-              ),
+        harness.material(
+          home: const EditWaveformsMainScreen(
+            initialChannel: WaveformChannel.vibration,
+            routeContext: ControllerEditorRouteContext(
+              logicalDeviceId: 'mio',
+              scope: ConfigurationScope.omaoMio,
+              channel: WaveformChannel.vibration,
             ),
           ),
         ),
@@ -71,7 +77,39 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('吮吸'), findsOneWidget);
-      expect(find.byType(EditWaveformsChannelTabs), findsNothing);
+      final tab = find.bySemanticsIdentifier(
+        'controller.waveform.editor.channel',
+      );
+      expect(tab, findsOneWidget);
+      expect(
+        tester.getSemantics(tab).flagsCollection.isSelected,
+        Tristate.isTrue,
+      );
+      expect(find.text('摇摆波形'), findsNothing);
+      expect(find.text('震动波形'), findsNothing);
+      expect(
+        find.descendant(
+          of: tab,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Image &&
+                widget.image ==
+                    const AssetImage(ControllerAssets.vibratingTag),
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: tab,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Material && widget.color == ControllerAssets.accent,
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.widget<Text>(find.text('吮吸')).style?.fontSize, 16);
       expect(find.text('MIO 吮吸波形'), findsNWidgets(2));
     },
   );

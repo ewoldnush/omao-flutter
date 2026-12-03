@@ -144,7 +144,6 @@ void main() {
     () {
       const staleFeatureState = ControllerConnectionFlowState(
         deviceName: 'stale ONE',
-        batteryLevel: 99,
         connectionStatus: DeviceConnectionStatus.connected,
       );
 
@@ -156,7 +155,6 @@ void main() {
       expect(view.isConnected, isFalse);
       expect(view.connectionStatus, DeviceConnectionStatus.disconnected);
       expect(view.deviceName, 'OMAO');
-      expect(view.batteryLevel, 0);
       expect(view.productLogicalDeviceId, isNull);
       expect(view.isSelectedControlTarget, isFalse);
     },

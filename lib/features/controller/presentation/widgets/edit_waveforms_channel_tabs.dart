@@ -5,15 +5,29 @@ import '../../controller_assets.dart';
 class EditWaveformsChannelTabs extends StatelessWidget {
   const EditWaveformsChannelTabs({
     required this.selectedIndex,
-    required this.onChanged,
+    required ValueChanged<int> onChanged,
     super.key,
-  });
+  }) : _onChanged = onChanged;
+
+  const EditWaveformsChannelTabs.suction({super.key})
+    : selectedIndex = 0,
+      _onChanged = null;
 
   final int selectedIndex;
-  final ValueChanged<int> onChanged;
+  final ValueChanged<int>? _onChanged;
 
   @override
   Widget build(BuildContext context) {
+    final onChanged = _onChanged;
+    if (onChanged == null) {
+      return const _ChannelTabButton(
+        label: '吮吸',
+        iconAsset: ControllerAssets.vibratingTag,
+        selected: true,
+        semanticsIdentifier: 'controller.waveform.editor.channel',
+      );
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.3),
@@ -50,20 +64,20 @@ class _ChannelTabButton extends StatelessWidget {
     required this.label,
     required this.iconAsset,
     required this.selected,
-    required this.onTap,
+    this.onTap,
     this.semanticsIdentifier,
   });
 
   final String label;
   final String iconAsset;
   final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      button: true,
+      button: onTap != null,
       label: label,
       selected: selected,
       identifier: semanticsIdentifier,

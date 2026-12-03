@@ -776,6 +776,7 @@ class BleConnectionRegistry {
         (deviceInfo) => _handleManagerTelemetry(entry, deviceInfo),
       );
       _entries[identity.logicalDeviceId] = entry;
+      _journalTelemetry(entry);
       _pending.remove(operation.id);
       _releaseTerminatedScopeIfUnused(operation.telemetryScope);
       _bindProfileSlot(profile.id, operation.id, identity.logicalDeviceId);
@@ -884,7 +885,6 @@ class BleConnectionRegistry {
         );
       }
       entry.lastFailureReason = null;
-      entry.deviceInfo = _immutableDeviceInfo(entry.manager.deviceInfoSnapshot);
       entry.connectedAt = DateTime.now();
       await _handleManagerState(entry, BleConnectionState.ready);
       return BleConnectionSucceeded(
@@ -968,7 +968,8 @@ class BleConnectionRegistry {
       );
     }
     if (entry == null ||
-        entry.manager.connectionSessionId != connectionSessionId) {
+        entry.manager.connectionSessionId != connectionSessionId ||
+        entry.telemetrySessionId != connectionSessionId) {
       return const BleTelemetryActivationRejected(
         BleTelemetryActivationRejection.sessionUnavailable,
       );
@@ -1210,6 +1211,17 @@ class BleConnectionRegistry {
           entry.state = BleConnectionState.degraded;
         }
       }
+      if (entry.state == BleConnectionState.ready &&
+          identical(_entries[entry.logicalDeviceId], entry) &&
+          entry.manager.connectionSessionId == sessionId &&
+          entry.telemetrySessionId != sessionId) {
+        _revokeTelemetryDelivery(entry);
+        entry.telemetryDeliveryRevoked = false;
+        entry.telemetrySessionId = sessionId;
+        entry.nextTelemetryRevision = 0;
+        entry.deviceInfo = _immutableDeviceInfo(entry.manager.deviceInfoSnapshot);
+        _journalTelemetry(entry);
+      }
     } else if (state == BleConnectionState.disconnected ||
         state == BleConnectionState.degraded ||
         state == BleConnectionState.reconnecting) {
@@ -1304,17 +1316,29 @@ class BleConnectionRegistry {
     _ManagedEntry entry,
     Map<String, dynamic> deviceInfo,
   ) {
-    if (!identical(_entries[entry.logicalDeviceId], entry)) return;
+    // Recovery reads occur before the Manager commits the new session ID.
+    // The ready transition seeds those reads from the new session's snapshot.
+    if (!identical(_entries[entry.logicalDeviceId], entry) ||
+        entry.manager.connectionState != BleConnectionState.ready ||
+        entry.manager.connectionSessionId != entry.telemetrySessionId) {
+      return;
+    }
     entry.deviceInfo = _immutableDeviceInfo(deviceInfo);
+    _journalTelemetry(entry);
+    _publishConnections();
+  }
+
+  void _journalTelemetry(_ManagedEntry entry) {
     final scope = entry.telemetryScope;
-    if (scope != null &&
+    if (entry.deviceInfo.isNotEmpty &&
+        scope != null &&
         !entry.telemetryDeliveryRevoked &&
         identical(_currentTelemetryScope, scope)) {
       final delta = BleTelemetryDelta(
         logicalDeviceId: entry.logicalDeviceId,
-        connectionSessionId: entry.manager.connectionSessionId,
+        connectionSessionId: entry.telemetrySessionId,
         sourceRevision: ++entry.nextTelemetryRevision,
-        deviceInfoDelta: Map<String, Object?>.from(deviceInfo),
+        deviceInfoDelta: entry.deviceInfo,
       );
       entry.telemetryJournal[delta.sourceRevision] = delta;
       if (entry.telemetryLease != null) {
@@ -1323,7 +1347,6 @@ class BleConnectionRegistry {
         );
       }
     }
-    _publishConnections();
   }
 
   Map<String, dynamic> _immutableDeviceInfo(Map<String, dynamic> deviceInfo) =>
@@ -1721,7 +1744,8 @@ class _ManagedEntry {
     required this.target,
     required this.state,
     required this.telemetryScope,
-  }) : deviceInfo = _immutableDeviceInfo(manager.deviceInfoSnapshot),
+  }) : telemetrySessionId = manager.connectionSessionId,
+       deviceInfo = _immutableDeviceInfo(manager.deviceInfoSnapshot),
        connectedAt = DateTime.now();
 
   final BleLogicalDeviceIdentity identity;
@@ -1735,6 +1759,7 @@ class _ManagedEntry {
   BleConnectionFailureReason? lastFailureReason;
   BleConnectionTerminationReason? requestedTerminationReason;
   final Object? telemetryScope;
+  int telemetrySessionId;
   int nextTelemetryRevision = 0;
   bool telemetryDeliveryRevoked = false;
   BleTelemetryDeliveryLease? telemetryLease;

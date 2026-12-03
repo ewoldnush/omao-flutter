@@ -197,32 +197,20 @@ class _EditWaveformsMainScreenState
                             foregroundColor: Colors.white,
                           ),
                           const SizedBox(height: 16),
-                          if (_supportedChannels.length > 1)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 75,
-                              ),
-                              child: EditWaveformsChannelTabs(
-                                selectedIndex: _selectedChannelIndex,
-                                onChanged: (index) {
-                                  setState(() {
-                                    _selectedChannelIndex = index;
-                                  });
-                                },
-                              ),
-                            )
-                          else
-                            Semantics(
-                              identifier: 'controller.waveform.editor.channel',
-                              child: const Text(
-                                '吮吸',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 75),
+                            child:
+                                _supportedChannels.length == 1
+                                    ? const EditWaveformsChannelTabs.suction()
+                                    : EditWaveformsChannelTabs(
+                                      selectedIndex: _selectedChannelIndex,
+                                      onChanged: (index) {
+                                        setState(() {
+                                          _selectedChannelIndex = index;
+                                        });
+                                      },
+                                    ),
+                          ),
                           const SizedBox(height: 24),
                           EditWaveformsCommonWaveformsSection(
                             pages: pages,

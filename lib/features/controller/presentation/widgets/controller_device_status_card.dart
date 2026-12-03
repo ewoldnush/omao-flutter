@@ -18,7 +18,7 @@ class ControllerDeviceStatusCard extends ConsumerStatefulWidget {
   });
 
   final String deviceName;
-  final int batteryLevel;
+  final int? batteryLevel;
   final DeviceConnectionStatus connectionStatus;
   final VoidCallback onConnectionTap;
 
@@ -63,6 +63,7 @@ class _ControllerDeviceStatusCardState
     );
     final statusConfig = _statusConfig(widget.connectionStatus);
     final buttonLabel = _buttonLabel(widget.connectionStatus);
+    final batteryLevel = widget.batteryLevel;
 
     return Container(
       height: 104,
@@ -96,7 +97,7 @@ class _ControllerDeviceStatusCardState
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      '${widget.batteryLevel}%',
+                      batteryLevel == null ? '—' : '$batteryLevel%',
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 10,

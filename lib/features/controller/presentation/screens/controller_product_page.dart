@@ -27,6 +27,8 @@ import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
 import '../../../device/application/connection/device_runtime_catalog.dart';
 import '../../../device/application/control/device_control_actions.dart';
+import '../../../device/application/status/device_status_provider.dart';
+import '../../../device/domain/models/device_status.dart';
 import '../../../device/domain/services/configuration_scope_for_product.dart';
 import '../../controller_assets.dart';
 import '../../domain/models/controller_preset_candidates.dart';
@@ -740,6 +742,18 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     ValueChanged<double>? onContentScroll,
     Widget? topOverlay,
   }) {
+    final logicalDeviceId = connectionFlow.productLogicalDeviceId;
+    final batteryLevel =
+        connectionFlow.isConnected && logicalDeviceId != null
+            ? ref.watch(
+              deviceStatusProvider(logicalDeviceId).select(
+                (status) => switch (status.batteryLevel) {
+                  DeviceStatusAvailable<int>(:final value) => value,
+                  _ => null,
+                },
+              ),
+            )
+            : null;
     final content = Semantics(
       container: true,
       identifier:
@@ -756,8 +770,8 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
         child: Column(
           children: [
             ControllerDeviceStatusCard(
-              deviceName: connectionFlow.deviceName,
-              batteryLevel: connectionFlow.batteryLevel,
+              deviceName: product.pageConfiguration.title,
+              batteryLevel: batteryLevel,
               connectionStatus: connectionFlow.connectionStatus,
               onConnectionTap: () => _handleConnectionTap(connectionFlow),
             ),

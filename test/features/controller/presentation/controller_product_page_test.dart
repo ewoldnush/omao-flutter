@@ -14,10 +14,15 @@ import 'package:omao_app/features/controller/domain/models/favorite_slot.dart';
 import 'package:omao_app/features/controller/domain/models/waveform.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
+import 'package:omao_app/features/device/application/facts/device_profile_fact_catalog.dart';
+import 'package:omao_app/features/device/application/facts/device_telemetry_fact_mapper.dart';
+import 'package:omao_app/features/device/application/status/device_telemetry_store.dart';
 import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 import 'package:omao_app/features/controller/presentation/models/controller_product.dart';
 import 'package:omao_app/features/controller/presentation/screens/controller_product_page.dart';
 import 'package:omao_app/features/controller/presentation/widgets/mio_motor_preset_card.dart';
+
+import '../../../support/test_app_harness.dart';
 
 void main() {
   test('controller.product-page.fixture.uses-product-runtime-target', () {
@@ -49,6 +54,74 @@ void main() {
             .runtime;
     expect(runtime?.logicalDeviceId, 'one');
     expect(runtime?.connectionSessionId, 4);
+  });
+
+  testWidgets('controller.mio-page.connection.keeps-product-title', (
+    tester,
+  ) async {
+    final harness = await _mountMioPage(tester);
+    final runtime = harness.container.read(deviceRuntimeStoreProvider.notifier);
+    final title = find.text('OMAO-MIO');
+
+    expect(title, findsOneWidget);
+    expect(find.text('设备未连接'), findsOneWidget);
+
+    runtime.replace(
+      _mioSession(1, connectionState: DeviceConnectionState.connecting),
+    );
+    await tester.pump();
+    expect(title, findsOneWidget);
+    expect(find.text('设备连接中'), findsOneWidget);
+
+    runtime.replace(_mioSession(1));
+    await tester.pump();
+    expect(title, findsOneWidget);
+    expect(find.text('设备已连接'), findsOneWidget);
+    expect(find.text('设备广播名'), findsNothing);
+  });
+
+  testWidgets('controller.mio-page.battery.follows-current-session', (
+    tester,
+  ) async {
+    final harness = await _mountMioPage(tester);
+    final runtime = harness.container.read(deviceRuntimeStoreProvider.notifier);
+    final telemetry = harness.container.read(
+      deviceTelemetryStoreProvider.notifier,
+    );
+    final scope = Object();
+    telemetry.bindRuntimeScope(scope);
+
+    void publishBattery(int sessionId, int level) {
+      telemetry.applyPatch(
+        logicalDeviceId: 'mio',
+        connectionSessionId: sessionId,
+        patch: DeviceTelemetryPatch(
+          sourceRevision: 1,
+          batteryLevel: DeviceTelemetryAvailable(level),
+        ),
+        scope: scope,
+      );
+    }
+
+    runtime.replace(_mioSession(1));
+    await tester.pump();
+    expect(find.text('—'), findsOneWidget);
+    publishBattery(1, 72);
+    await tester.pump();
+    expect(find.text('72%'), findsOneWidget);
+
+    runtime.replace(_mioSession(2));
+    await tester.pump();
+    expect(find.text('72%'), findsNothing);
+    expect(find.text('—'), findsOneWidget);
+    publishBattery(2, 0);
+    await tester.pump();
+    expect(find.text('0%'), findsOneWidget);
+
+    runtime.replace(DeviceRuntimeState.empty());
+    await tester.pump();
+    expect(find.text('0%'), findsNothing);
+    expect(find.text('—'), findsOneWidget);
   });
 
   testWidgets('controller.mio-page.catalog-loading-hides-preset-card', (
@@ -122,16 +195,54 @@ void main() {
   );
 }
 
-Widget _mioPage(Override mioCandidates) => ProviderScope(
-  overrides: [
-    mioCandidates,
-    controllerConnectionFlowProvider.overrideWith(_IdleConnectionFlow.new),
-    backgroundDeviceControlProvider.overrideWith(_IdleBackgroundControl.new),
-  ],
-  child: const MaterialApp(
-    home: ControllerProductPage(product: ControllerProduct.omaoMio),
-  ),
+const _mioProductPage = ControllerProductPage(product: ControllerProduct.omaoMio);
+
+Future<TestAppHarness> _mountMioPage(WidgetTester tester) async {
+  final harness = TestAppHarness(
+    overrides: _mioPageOverrides(
+      mioControllerPresetCandidatesProvider.overrideWith(
+        (ref) async => _mioCandidates(),
+      ),
+    ),
+  );
+  addTearDown(() => harness.dispose(tester));
+  await tester.pumpWidget(harness.material(home: _mioProductPage));
+  return harness;
+}
+
+DeviceRuntimeState _mioSession(
+  int sessionId, {
+  DeviceConnectionState connectionState = DeviceConnectionState.ready,
+}) => DeviceRuntimeState.entries(
+  entriesByLogicalDeviceId: {
+    'mio': DeviceRuntimeEntry(
+      snapshot: DeviceRuntimeSnapshot(
+        logicalDeviceId: 'mio',
+        connectionSessionId: sessionId,
+        connectionState: connectionState,
+        displayName: '设备广播名',
+        isOutputAvailable: connectionState == DeviceConnectionState.ready,
+        product: OmaoProductId.omaoMio,
+      ),
+      telemetrySupport: const DeviceProfileTelemetrySupport(
+        batteryLevel: true,
+        remainingTime: false,
+      ),
+      admissionProductIntent: null,
+    ),
+  },
 );
+
+Widget _mioPage(Override mioCandidates) => ProviderScope(
+  overrides: _mioPageOverrides(mioCandidates),
+  child: const MaterialApp(home: _mioProductPage),
+);
+
+List<Override> _mioPageOverrides(Override mioCandidates) => [
+  mioCandidates,
+  controllerConnectionFlowProvider.overrideWith(_IdleConnectionFlow.new),
+  backgroundDeviceControlProvider.overrideWith(_IdleBackgroundControl.new),
+];
 
 class _IdleConnectionFlow extends ControllerConnectionFlowController {
   @override

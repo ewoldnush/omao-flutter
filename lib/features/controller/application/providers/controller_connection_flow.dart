@@ -14,7 +14,6 @@ class ControllerConnectionFlowState {
   const ControllerConnectionFlowState({
     this.devices = const [],
     this.deviceName = 'OMAO',
-    this.batteryLevel = 0,
     this.connectionStatus = DeviceConnectionStatus.disconnected,
     this.isSearching = false,
     this.errorMessage,
@@ -35,7 +34,6 @@ class ControllerConnectionFlowState {
   /// Feature-visible, yet-to-be-confirmed BLE candidates.
   final List<DeviceDiscoveryCandidate> devices;
   final String deviceName;
-  final int batteryLevel;
   final DeviceConnectionStatus connectionStatus;
   final bool isSearching;
   final String? errorMessage;
@@ -118,7 +116,6 @@ class ControllerConnectionFlowState {
   ControllerConnectionFlowState copyWith({
     List<DeviceDiscoveryCandidate>? devices,
     String? deviceName,
-    int? batteryLevel,
     DeviceConnectionStatus? connectionStatus,
     bool? isSearching,
     Object? errorMessage = _sentinel,
@@ -138,7 +135,6 @@ class ControllerConnectionFlowState {
     return ControllerConnectionFlowState(
       devices: devices ?? this.devices,
       deviceName: deviceName ?? this.deviceName,
-      batteryLevel: batteryLevel ?? this.batteryLevel,
       connectionStatus: connectionStatus ?? this.connectionStatus,
       isSearching: isSearching ?? this.isSearching,
       errorMessage:
@@ -240,10 +236,6 @@ class ControllerProductConnectionView {
   String get deviceName {
     if (device != null) return device!.displayName;
     return 'OMAO';
-  }
-
-  int get batteryLevel {
-    return 0;
   }
 
   String? get productLogicalDeviceId => device?.logicalDeviceId;
@@ -389,7 +381,6 @@ class ControllerConnectionFlowController
       connectedProduct: null,
       operationProduct: null,
       deviceName: 'OMAO',
-      batteryLevel: 0,
       pendingSingleDevice: null,
       connectingDeviceId: null,
       isAwaitingDeviceSelection: false,
@@ -522,7 +513,6 @@ class ControllerConnectionFlowController
       connectedDevice: device,
       connectedProduct: device.product,
       deviceName: device.displayName,
-      batteryLevel: 0,
       connectionStatus: _deviceConnectionStatusFor(device.connectionState),
     );
   }
