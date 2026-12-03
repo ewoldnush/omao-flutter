@@ -637,12 +637,10 @@ class DeviceConnectionCoordinator
       }
       final connection = registry.connectionOf(logicalDeviceId);
       if (connection == null) {
-        if (logicalDeviceId.isNotEmpty) {
-          await registry.requestDisconnect(
-            logicalDeviceId,
-            expectedConnectionSessionId: success.sessionId,
-          );
-        }
+        await registry.requestDisconnect(
+          logicalDeviceId,
+          expectedConnectionSessionId: success.sessionId,
+        );
         state = state.copyWith(
           connectingPlatformDeviceId: null,
           productIntent: null,

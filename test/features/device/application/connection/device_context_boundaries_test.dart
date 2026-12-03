@@ -198,6 +198,70 @@ void main() {
     );
   });
 
+  test('device.context.runtime-source.ignores-unrelated-device-updates', () {
+    const catalog = DeviceProfileFactCatalog();
+    final oneFacts =
+        catalog.resolveConfirmed(OmaoOneBleProfileConfiguration.profileId)!;
+    final mioFacts =
+        catalog.resolveConfirmed(OmaoMioBleProfileConfiguration.profileId)!;
+    final one = _runtimeEntry(
+      logicalDeviceId: 'one',
+      connectionSessionId: 1,
+      displayName: 'ONE',
+      facts: oneFacts,
+    );
+    final before = DeviceContextRuntimeSource.fromRuntime(
+      DeviceRuntimeState.entries(
+        entriesByLogicalDeviceId: {
+          'one': one,
+          'mio': _runtimeEntry(
+            logicalDeviceId: 'mio',
+            connectionSessionId: 1,
+            displayName: 'MIO',
+            facts: mioFacts,
+          ),
+        },
+      ),
+      'one',
+    );
+    final afterUnrelatedUpdate = DeviceContextRuntimeSource.fromRuntime(
+      DeviceRuntimeState.entries(
+        entriesByLogicalDeviceId: {
+          'one': one,
+          'mio': _runtimeEntry(
+            logicalDeviceId: 'mio',
+            connectionSessionId: 1,
+            displayName: 'MIO refreshed',
+            facts: mioFacts,
+          ),
+        },
+      ),
+      'one',
+    );
+    final afterTargetSessionChanged = DeviceContextRuntimeSource.fromRuntime(
+      DeviceRuntimeState.entries(
+        entriesByLogicalDeviceId: {
+          'one': _runtimeEntry(
+            logicalDeviceId: 'one',
+            connectionSessionId: 2,
+            displayName: 'ONE replacement',
+            facts: oneFacts,
+          ),
+          'mio': _runtimeEntry(
+            logicalDeviceId: 'mio',
+            connectionSessionId: 1,
+            displayName: 'MIO',
+            facts: mioFacts,
+          ),
+        },
+      ),
+      'one',
+    );
+
+    expect(afterUnrelatedUpdate, equals(before));
+    expect(afterTargetSessionChanged, isNot(equals(before)));
+  });
+
   test(
     'device.target.uses-current-domain-snapshot-during-stream-attach',
     () async {
@@ -264,6 +328,7 @@ void main() {
     'device.context.legacy-entry-without-facts-does-not-grant-context',
     () async {
       final container = _container(
+        binding: _binding(),
         devices: {'one': _connection('one', null, 'unknown')},
       );
       addTearDown(container.dispose);
@@ -429,6 +494,25 @@ ProviderContainer _container({
       'one',
     ).overrideWith((ref) async => binding),
   ],
+);
+
+DeviceRuntimeEntry _runtimeEntry({
+  required String logicalDeviceId,
+  required int connectionSessionId,
+  required String displayName,
+  required DeviceProfileFacts facts,
+}) => DeviceRuntimeEntry(
+  snapshot: DeviceRuntimeSnapshot(
+    logicalDeviceId: logicalDeviceId,
+    connectionSessionId: connectionSessionId,
+    connectionState: DeviceConnectionState.ready,
+    displayName: displayName,
+    isOutputAvailable: true,
+    product: facts.product,
+  ),
+  profileFacts: facts,
+  telemetrySupport: facts.telemetrySupport,
+  admissionProductIntent: null,
 );
 
 class _RuntimeStore extends DeviceRuntimeStore {

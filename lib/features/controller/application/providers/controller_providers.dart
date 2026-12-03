@@ -877,30 +877,87 @@ class ControllerPresetOutputControl {
     final held = _grant;
     _grant = null;
     _player.detachOutputForManagedRelease();
-    if (held != null) await _actions.releaseOutput(held);
+    if (held != null) {
+      AppLogger().debug(
+        '[ControllerOutput] release held grant '
+        'target=${held.target.key} grant=${identityHashCode(held.id)}',
+      );
+      await _actions.releaseOutput(held);
+    }
     return true;
   }
 
   Future<bool> _enable(DeviceSignalControlTarget target, int generation) async {
     final held = _grant;
-    if (held != null && held.target == target) return true;
-    if (held != null) {
+    if (held != null && held.target == target) {
+      if (!_player.isBoundTo(target)) {
+        AppLogger().warning(
+          '[ControllerOutput] discard detached held grant '
+          'target=${target.key} grant=${identityHashCode(held.id)}',
+        );
+        _grant = null;
+        await _actions.releaseOutput(held);
+      } else {
+        AppLogger().warning(
+          '[ControllerOutput] reuse held grant '
+          'target=${target.key} grant=${identityHashCode(held.id)} '
+          'playerTarget=${_player.target?.key} playerPlaying=${_player.isPlaying}',
+        );
+        return true;
+      }
+    }
+    final previous = _grant;
+    if (previous != null) {
       _grant = null;
       _player.detachOutputForManagedRelease();
-      await _actions.releaseOutput(held);
+      AppLogger().debug(
+        '[ControllerOutput] replace held grant '
+        'previousTarget=${previous.target.key} previousGrant=${identityHashCode(previous.id)} '
+        'nextTarget=${target.key}',
+      );
+      await _actions.releaseOutput(previous);
     }
     final result = await _actions.acquireOutput(
       target: target,
       owner: DeviceOutputOwner.preset,
     );
-    if (result is! DeviceOutputGranted) return false;
+    if (result is! DeviceOutputGranted) {
+      final reason =
+          result is DeviceOutputRejected ? result.reason.name : 'unknown';
+      AppLogger().warning(
+        '[ControllerOutput] acquire rejected '
+        'target=${target.key} reason=$reason',
+      );
+      return false;
+    }
     if (generation != _outputGeneration) {
       await _actions.releaseOutput(result.grant);
       return false;
     }
     _grant = result.grant;
+    AppLogger().debug(
+      '[ControllerOutput] acquire granted '
+      'target=${result.grant.target.key} '
+      'grant=${identityHashCode(result.grant.id)}',
+    );
     _player.bindOutput(result.grant.output, target: result.grant.target);
     return true;
+  }
+
+  /// Called from the Device control-state subscription owned by the Feature.
+  /// A revoked grant must not survive merely because its target object happens
+  /// to compare equal to a subsequently selected target.
+  void handleOutputState(DeviceOutputControlState? state) {
+    final held = _grant;
+    if (held == null || (state != null && state.isActive(held))) return;
+    _outputGeneration++;
+    _grant = null;
+    AppLogger().warning(
+      '[ControllerOutput] held grant revoked '
+      'target=${held.target.key} grant=${identityHashCode(held.id)} '
+      'state=${state?.status.name ?? 'unavailable'}',
+    );
+    _player.detachOutputForManagedRelease();
   }
 
   void update({
@@ -1015,6 +1072,11 @@ final controllerPresetOutputControlForProductProvider = Provider.family<
     targetAvailability:
         () => ref.read(controllerProductDeviceContextProvider(product)).target,
     player: ref.watch(waveformPlayerServiceForProductProvider(product)),
+  );
+  ref.listen<DeviceOutputControlState?>(
+    controllerProductOutputControlStateProvider(product),
+    (_, next) => control.handleOutputState(next),
+    fireImmediately: true,
   );
   ref.onDispose(() => unawaited(control.setEnabled(false)));
   return control;

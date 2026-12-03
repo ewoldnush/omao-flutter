@@ -113,6 +113,9 @@ class DeviceRuntimeReducer {
     } else {
       final terminal =
           current.lastUnavailableByLogicalDeviceId[event.logicalDeviceId];
+      // Registry-issued session identities never restart when a fresh Manager
+      // is created for the same logical device. A terminal session therefore
+      // fences both older and equal confirmation events.
       if (terminal != null &&
           event.connectionSessionId <= terminal.connectionSessionId) {
         return current;
@@ -153,6 +156,14 @@ class DeviceRuntimeReducer {
     final existing = current.entriesByLogicalDeviceId[event.logicalDeviceId];
     if (existing == null ||
         existing.snapshot.connectionSessionId != event.connectionSessionId) {
+      return current;
+    }
+    if (existing.snapshot.connectionState == event.connectionState &&
+        existing.snapshot.displayName == event.displayName &&
+        existing.snapshot.isOutputAvailable == event.isOutputAvailable) {
+      // Registry telemetry can republish an unchanged connection snapshot.
+      // Runtime state models connection facts, not telemetry revisions, so an
+      // equal update must not invalidate downstream context consumers.
       return current;
     }
     final entries = Map<String, DeviceRuntimeEntry>.of(

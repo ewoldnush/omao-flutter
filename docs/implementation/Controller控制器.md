@@ -1223,7 +1223,7 @@ CustomWaveformEditor.refreshCollection(latestWaveforms)
 
 共鸣播放器的“使用预设”不维护独立的 resonance 波形库、强度状态或输出授权。它只消费当前用户库中**已经提交**的常用槽位配置，并投影 Controller 当前的选择和强度；共鸣预设的数据和控制器的常用槽配置保持相同。
 
-播放页的电机展示资格则是另一条纯运行时数据流：`activeResonanceMotorsProvider` 由 Device 层 `connectedOmaoProductConnectionsProvider` 投影而来，只在 Registry 有 `ready && isOutputAvailable` 的已确认产品连接时返回 descriptor。`ResonanceMotorId` 是产品电机身份（`oneSwing`、`oneVibration`、`mioSuction`），不能用 `WaveformChannel` 代替；前者可跨产品扩展，后者当前仅表达 ONE 的双频道波形库。
+播放页的电机展示资格则是另一条纯运行时数据流：`activeResonanceMotorsProvider` 由 Device 层 `deviceConnectionRuntimeCatalogProvider.readyOutputDevices` 经 `resonanceReadyProductRuntimesProvider` 投影而来，只在已准入的 RuntimeCatalog 有 `ready && isOutputAvailable` 的产品连接时返回 descriptor。`ResonanceMotorId` 是产品电机身份（`oneSwing`、`oneVibration`、`mioSuction`），不能用 `WaveformChannel` 代替；前者可跨产品扩展，后者当前仅表达 ONE 的双频道波形库。
 
 `activeResonanceMotorControlsProvider` 再将运行时 descriptor 适配为面板和选择弹窗共用的 `ResonanceMotorControlState`。ONE 读取 `ControllerPresetCandidates`；MIO 读取 `mioControllerPresetCandidatesProvider`，两者都只投影相应 scope 已提交的官方目录与常用槽位。MIO 的 target-local 选择和强度由 `MioControllerStateNotifier` 维护，并在会话失效时重置；它不调用 ONE 的 `ControllerStateNotifier` 或 `SignalModeNotifier` 强度接口。选中或调节 MIO 时，Notifier 经 `controllerPresetOutputControlProvider` 写入当前 Device target，由生产 Profile 与多目标输出链路执行，绝不使用迁移期本地 seed 或旁路 BLE。
 
@@ -2471,7 +2471,7 @@ omao.single-motor.v1                           ─┤
 - 为避免 core BLE 依赖 `features/controller`，`OmaoProductId` 应放在中性的设备产品模型位置；Controller 领域直接复用它，而不是反向让 `BleDeviceProfile` import `ControllerProduct`。
 - **当前边界**：已完成 `OmaoProductId`、DAO、Device Repository、Profile→产品映射及连接成功回调；不修改 `BleDeviceProfile`、Profile 注册或扫描逻辑。当前已注册的 ONE Profile 成功连接时自动新增/更新历史；MIO 映射待其 Profile 注册后自动生效。未知 Profile、扫描、连接失败和取消不写入。产品页入口仍待后续接入。
 
-Resonance 等运行时控制面不能用 `DeviceProductHistory` 判断设备是否可用。Device 层的 `managedBleConnectionsProvider` 订阅 `BleConnectionRegistry.watchConnections()`，`connectedOmaoProductConnectionsProvider` 只投影 `ready && isOutputAvailable` 的已确认 Profile，并经 `BleProfileProductResolver` 转为 `OmaoProductId`。结果固定按 ONE→MIO 排序、每个产品最多一个连接目标；同产品意外重复时优先最新 `connectionSessionId`，再以 `logicalDeviceId` 作确定性选择。投影项保留 `logicalDeviceId`、`connectionSessionId` 和展示名，供后续 Resonance 以精确连接 session 路由输出。连接降级、断开、会话结束或未知 Profile 时必须从该**纯内存**集合移除；Provider 不读写产品历史、数据库或后端。
+Resonance 等运行时控制面不能用 `DeviceProductHistory` 判断设备是否可用。Registry 的 `watchConnections()` 只在 BLE→Device Coordinator 边界归约；Device 以已准入的 `deviceConnectionRuntimeCatalogProvider.readyOutputDevices` 投影 `ready && isOutputAvailable` 的 `DeviceRuntimeSnapshot`，再由 `resonanceReadyProductRuntimesProvider` 按 `OmaoProductId` 分组。结果固定按 ONE→MIO 排序，每个产品组保留所有 ready runtime，供输出协调器以各自的精确 `logicalDeviceId + connectionSessionId` 路由；不得从产品历史、当前 Controller 页面或 UI 选择推断/替换目标。连接降级、断开、会话结束或未通过准入时必须从该**纯内存**集合移除；Provider 不读写产品历史、数据库或后端。
 
 `UserDao` 已增加 `ControllerProductHistories` accessor，并提供下列 SQL 能力：
 

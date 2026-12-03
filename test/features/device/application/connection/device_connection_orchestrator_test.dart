@@ -893,6 +893,73 @@ void main() {
   );
 
   test(
+    'device.connection-coordinator.reconnects-after-user-disconnect-with-new-registry-session',
+    () async {
+      final discovery = _RecordingDiscovery();
+      final registry = _StreamingConfirmedRegistry(
+        discovery,
+        connection: _connection(
+          profileId: OmaoOneBleProfileConfiguration.profileId,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: <Override>[
+          bleConnectionRegistryProvider.overrideWithValue(registry),
+          ..._persistenceOverrides(),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await registry.dispose();
+        await discovery.dispose();
+      });
+
+      await _connectConfirmed(container, discovery);
+      registry.emitTermination(
+        const BleConnectionTerminated(
+          logicalDeviceId: 'device',
+          connectionSessionId: 1,
+          reason: BleConnectionTerminationReason.userDisconnected,
+        ),
+      );
+      await _flush();
+      expect(container.read(deviceRuntimeProvider('device')), isNull);
+
+      // A new BLE Manager may restart its private transport counter at one,
+      // but the Registry must expose a new, strictly greater public session.
+      registry.connection = _connection(
+        profileId: OmaoOneBleProfileConfiguration.profileId,
+        sessionId: 2,
+      );
+
+      final actions = container.read(deviceConnectionActionsProvider);
+      await actions.startDiscovery();
+      await discovery.secondSubscription;
+      discovery.emit(<BleDiscoveredDevice>[
+        _candidate(id: 'candidate', name: 'Confirmed OMAO', rssi: -40),
+      ]);
+      await _flush();
+      final candidate =
+          (container.read(deviceConnectionOperationStateProvider)
+                  as DeviceDiscovering)
+              .candidates
+              .single;
+
+      await actions.connectCandidate(candidate.ref);
+      await _flush();
+
+      expect(
+        container.read(deviceConnectionOperationStateProvider),
+        isA<DeviceConnectionCompleted>(),
+      );
+      expect(
+        container.read(deviceRuntimeProvider('device'))?.connectionSessionId,
+        2,
+      );
+    },
+  );
+
+  test(
     'device.connection-coordinator.recovery-exhausted.terminates-reconnecting-session-once',
     () async {
       final discovery = _RecordingDiscovery();

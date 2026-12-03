@@ -55,6 +55,40 @@ void main() {
     expect(player.target, isNull);
   });
 
+  test('controller.output-grant.revocation-detaches-and-reacquires', () async {
+    const target = DeviceSignalControlTarget(
+      logicalDeviceId: 'one',
+      connectionSessionId: 7,
+    );
+    final actions = _RecordingActions();
+    final player = WaveformPlayerService();
+    final control = ControllerPresetOutputControl(
+      actions: actions,
+      targetAvailability:
+          () => const DeviceTargetAvailable(
+            target: target,
+            product: OmaoProductId.omaoOne,
+          ),
+      player: player,
+    );
+    addTearDown(player.dispose);
+
+    expect(await control.setEnabled(true), isTrue);
+    control.handleOutputState(
+      const DeviceOutputControlState.revoked(
+        target,
+        DeviceOutputRevocationReason.connectionLost,
+      ),
+    );
+
+    expect(player.target, isNull);
+    expect(await control.setEnabled(true), isTrue);
+    expect(actions.acquisitions, [
+      (target, DeviceOutputOwner.preset),
+      (target, DeviceOutputOwner.preset),
+    ]);
+  });
+
   test(
     'controller.output-grant.release-uses-device-safety-stop-as-the-only-idle-path',
     () async {
@@ -165,6 +199,46 @@ void main() {
       );
     },
   );
+
+  test(
+    'controller.player.stops-after-current-session-output-is-rejected',
+    () async {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'one',
+        connectionSessionId: 7,
+      );
+      final output = _RejectedOutput();
+      late final _ManualPeriodicTimer timer;
+      final player = WaveformPlayerService(
+        output: output,
+        outputTarget: target,
+        periodicTimerFactory:
+            (_, callback) => timer = _ManualPeriodicTimer(callback),
+      );
+      addTearDown(player.dispose);
+
+      player.update(
+        vibrationWaveform: const Waveform(
+          id: 1,
+          name: 'Vibration',
+          channel: WaveformChannel.vibration,
+          keyframes: [WaveformKeyframe(timeMs: 0, value: 100)],
+        ),
+        swingIntensity: 0,
+        vibrationIntensity: 50,
+      );
+      timer.fire();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(output.submissions, hasLength(1));
+      expect(player.isPlaying, isFalse);
+      expect(player.target, isNull);
+
+      timer.fire();
+      await Future<void>.delayed(Duration.zero);
+      expect(output.submissions, hasLength(1));
+    },
+  );
 }
 
 class _RecordingActions implements DeviceControlActions {
@@ -209,6 +283,22 @@ class _RecordingOutput implements DeviceSignalOutput {
     idleRequests++;
     return const DeviceOutputSubmissionResult.accepted();
   }
+}
+
+class _RejectedOutput implements DeviceSignalOutput {
+  final submissions = <DeviceSignalFrame>[];
+
+  @override
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async {
+    submissions.add(frame);
+    return DeviceOutputSubmissionResult.rejected(
+      DeviceOutputSubmissionStatus.grantRevoked,
+    );
+  }
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitIdle() async =>
+      const DeviceOutputSubmissionResult.accepted();
 }
 
 class _DelayedActions implements DeviceControlActions {
