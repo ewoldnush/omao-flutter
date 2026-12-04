@@ -617,6 +617,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
               ),
         ),
       ],
+      footer: [if (Platform.isAndroid) _buildBackgroundControlCard()],
     );
   }
 
@@ -716,21 +717,27 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
               ),
         ),
       ],
-      footer: [
-        if (Platform.isAndroid)
-          ControllerBackgroundControlCard(
-            isSwitchOn: ref.watch(backgroundDeviceControlProvider).isSwitchOn,
-            onHelpTap: () => context.pushNamed(RouteNames.overlayHelp),
-            onSwitchTap:
-                () => _handleBackgroundControlSwitchTap(
-                  isConnected: connectionFlow.isConnected,
-                  isSwitchOn:
-                      ref.read(backgroundDeviceControlProvider).isSwitchOn,
-                ),
-          ),
-      ],
+      footer: [if (Platform.isAndroid) _buildBackgroundControlCard()],
       onContentScroll: _handleContentScroll,
       topOverlay: _buildOneTopOverlay(),
+    );
+  }
+
+  Widget _buildBackgroundControlCard() {
+    final oneConnection = ref
+        .watch(controllerConnectionFlowProvider)
+        .productView(
+          ControllerProduct.omaoOne.productId,
+          ref.watch(deviceConnectionRuntimeCatalogProvider),
+        );
+    return ControllerBackgroundControlCard(
+      isSwitchOn: ref.watch(backgroundDeviceControlProvider).isSwitchOn,
+      onHelpTap: () => context.pushNamed(RouteNames.overlayHelp),
+      onSwitchTap:
+          () => _handleBackgroundControlSwitchTap(
+            isConnected: oneConnection.isConnected,
+            isSwitchOn: ref.read(backgroundDeviceControlProvider).isSwitchOn,
+          ),
     );
   }
 
