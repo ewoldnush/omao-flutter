@@ -39,7 +39,7 @@ class OmaoApplication : Application() {
         fun ensureFlutterEngineCached(): FlutterEngine? {
             val cache = FlutterEngineCache.getInstance()
             cache.get(MainActivity.FLUTTER_ENGINE_ID)?.let { existing ->
-                Log.d(tag, "ensureFlutterEngineCached: reuse cached engine")
+                if (BuildConfig.DEBUG) Log.d(tag, "ensureFlutterEngineCached: reuse cached engine")
                 return existing
             }
 
@@ -54,7 +54,7 @@ class OmaoApplication : Application() {
                 return null
             }
 
-            Log.d(tag, "ensureFlutterEngineCached: creating process-lifetime engine")
+            if (BuildConfig.DEBUG) Log.d(tag, "ensureFlutterEngineCached: creating process-lifetime engine")
             val engine = FlutterEngine(appContext)
             engine.dartExecutor.executeDartEntrypoint(
                 DartExecutor.DartEntrypoint.createDefault(),

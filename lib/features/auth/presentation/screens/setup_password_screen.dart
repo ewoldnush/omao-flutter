@@ -72,7 +72,7 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
     try {
       // Step 1: 注册并认证，但不更新 auth state（避免 GoRouter 跳转导致页面卸载）
       AppLogger().info(
-        '[SetupPassword] calling registerOnly: phone=${widget.phone}, codeLen=${widget.code.length}',
+        '[SetupPassword] calling registerOnly',
       );
       final user = await ref
           .read(authNotifierProvider.notifier)
@@ -81,10 +81,10 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
             code: widget.code,
             password: _passwordController.text,
           );
-      AppLogger().info('[SetupPassword] registerOnly succeeded: id=${user.id}');
+      AppLogger().info('[SetupPassword] registerOnly succeeded');
 
       // Step 2: 设置用户名（非致命错误不阻断流程）
-      AppLogger().info('[SetupPassword] calling updateNickname: $username');
+      AppLogger().info('[SetupPassword] calling updateNickname');
       try {
         await ref
             .read(profileNotifierProvider.notifier)
@@ -92,13 +92,13 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
         AppLogger().info('[SetupPassword] updateNickname succeeded');
       } catch (e) {
         AppLogger().warning(
-          '[SetupPassword] updateNickname failed (non-fatal): $e',
+          '[SetupPassword] updateNickname failed (non-fatal): ${e.runtimeType}',
         );
       }
 
       // Step 3: 设置头像（非致命错误不阻断流程）
       if (_avatarPath != null) {
-        AppLogger().info('[SetupPassword] calling updateAvatar: $_avatarPath');
+        AppLogger().info('[SetupPassword] calling updateAvatar');
         try {
           await ref
               .read(profileNotifierProvider.notifier)
@@ -106,7 +106,7 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
           AppLogger().info('[SetupPassword] updateAvatar succeeded');
         } catch (e) {
           AppLogger().warning(
-            '[SetupPassword] updateAvatar failed (non-fatal): $e',
+            '[SetupPassword] updateAvatar failed (non-fatal): ${e.runtimeType}',
           );
         }
       }
@@ -124,7 +124,7 @@ class _SetupPasswordScreenState extends ConsumerState<SetupPasswordScreen> {
     } catch (e, stackTrace) {
       AppLogger().error(
         '[SetupPassword] submit failed',
-        error: e,
+        error: e.runtimeType,
         stackTrace: stackTrace,
       );
       if (mounted) {

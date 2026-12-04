@@ -809,10 +809,9 @@ class BleConnectionRegistry {
       AppLogger().debug(
         '[BleConnectionRegistry] output target ready '
         'source=initialConnect '
-        'logicalDeviceId=${identity.logicalDeviceId} '
         'manager=${identityHashCode(operation.manager)} '
         'managerSession=${operation.manager.connectionSessionId} '
-        'target=${target.logicalDeviceId}#${target.connectionSessionId}',
+        'targetSession=${target.connectionSessionId}',
       );
       _publishOutputTargetLifecycle(BleOutputTargetReady(target));
       _publishConnections();
@@ -1242,10 +1241,9 @@ class BleConnectionRegistry {
           AppLogger().debug(
             '[BleConnectionRegistry] output target ready '
             'source=managerReady '
-            'logicalDeviceId=${entry.logicalDeviceId} '
             'manager=${identityHashCode(entry.manager)} '
             'managerSession=$managerSessionId '
-            'target=${target.logicalDeviceId}#${target.connectionSessionId}',
+            'targetSession=${target.connectionSessionId}',
           );
           _publishOutputTargetLifecycle(BleOutputTargetReady(target));
           entry.profileId = profile.id;
@@ -1317,10 +1315,9 @@ class BleConnectionRegistry {
     if (target == null) return;
     AppLogger().warning(
       '[BleConnectionRegistry] output target invalidated '
-      'logicalDeviceId=${entry.logicalDeviceId} '
       'manager=${identityHashCode(entry.manager)} '
       'managerSession=${entry.manager.connectionSessionId} '
-      'target=${target.logicalDeviceId}#${target.connectionSessionId} '
+      'targetSession=${target.connectionSessionId} '
       'reason=${reason.name}',
     );
     _outputStopRegistry.markOutputInvalidated(target);

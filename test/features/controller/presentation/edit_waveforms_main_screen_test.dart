@@ -61,56 +61,59 @@ void main() {
       );
       addTearDown(() => harness.dispose(tester));
       final semantics = tester.ensureSemantics();
-      addTearDown(semantics.dispose);
-      await tester.pumpWidget(
-        harness.material(
-          home: const EditWaveformsMainScreen(
-            initialChannel: WaveformChannel.vibration,
-            routeContext: ControllerEditorRouteContext(
-              logicalDeviceId: 'mio',
-              scope: ConfigurationScope.omaoMio,
-              channel: WaveformChannel.vibration,
+      try {
+        await tester.pumpWidget(
+          harness.material(
+            home: const EditWaveformsMainScreen(
+              initialChannel: WaveformChannel.vibration,
+              routeContext: ControllerEditorRouteContext(
+                logicalDeviceId: 'mio',
+                scope: ConfigurationScope.omaoMio,
+                channel: WaveformChannel.vibration,
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('吮吸'), findsOneWidget);
-      final tab = find.bySemanticsIdentifier(
-        'controller.waveform.editor.channel',
-      );
-      expect(tab, findsOneWidget);
-      expect(
-        tester.getSemantics(tab).flagsCollection.isSelected,
-        Tristate.isTrue,
-      );
-      expect(find.text('摇摆波形'), findsNothing);
-      expect(find.text('震动波形'), findsNothing);
-      expect(
-        find.descendant(
-          of: tab,
-          matching: find.byWidgetPredicate(
-            (widget) =>
-                widget is Image &&
-                widget.image ==
-                    const AssetImage(ControllerAssets.vibratingTag),
+        expect(find.text('吮吸'), findsOneWidget);
+        final tab = find.bySemanticsIdentifier(
+          'controller.waveform.editor.channel',
+        );
+        expect(tab, findsOneWidget);
+        expect(
+          tester.getSemantics(tab).flagsCollection.isSelected,
+          Tristate.isTrue,
+        );
+        expect(find.text('摇摆波形'), findsNothing);
+        expect(find.text('震动波形'), findsNothing);
+        expect(
+          find.descendant(
+            of: tab,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Image &&
+                  widget.image ==
+                      const AssetImage(ControllerAssets.vibratingTag),
+            ),
           ),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: tab,
-          matching: find.byWidgetPredicate(
-            (widget) =>
-                widget is Material && widget.color == ControllerAssets.accent,
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: tab,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Material && widget.color == ControllerAssets.accent,
+            ),
           ),
-        ),
-        findsOneWidget,
-      );
-      expect(tester.widget<Text>(find.text('吮吸')).style?.fontSize, 16);
-      expect(find.text('MIO 吮吸波形'), findsNWidgets(2));
+          findsOneWidget,
+        );
+        expect(tester.widget<Text>(find.text('吮吸')).style?.fontSize, 16);
+        expect(find.text('MIO 吮吸波形'), findsNWidgets(2));
+      } finally {
+        semantics.dispose();
+      }
     },
   );
 

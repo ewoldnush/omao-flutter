@@ -66,16 +66,13 @@ class AuthRepositoryImpl implements AuthRepository {
     });
     AppLogger().info(
       '[Auth] register response: code=${json['code']}, '
-      'dataKeys=${(json['data'] as Map?)?.keys.toList()}, '
-      'message=${json['message']}',
+      'dataType=${json['data'].runtimeType}',
     );
     final user = _parseUserResponse(
       json,
     ).copyWith(needsPasswordSetup: password == null);
     AppLogger().info(
-      '[Auth] register parsed user: id=${user.id}, '
-      'hasToken=${user.token != null}, '
-      'phone=${user.phone}, nickname=${user.nickname}',
+      '[Auth] register parsed user: hasToken=${user.token != null}',
     );
     if (user.token == null || user.token!.isEmpty) {
       AppLogger().error('[Auth] register: server returned no token!');
@@ -163,7 +160,7 @@ class AuthRepositoryImpl implements AuthRepository {
 
     AppLogger().info(
       '[Auth] verifyIdentity response: code=$code, '
-      'dataType=${data.runtimeType}, message=$message',
+      'dataType=${data.runtimeType}',
     );
 
     // 200：成年 + 身份一致（data 为完整 response 对象）
@@ -271,7 +268,7 @@ class AuthRepositoryImpl implements AuthRepository {
         return user;
       }
     } catch (e) {
-      AppLogger().warning('getCurrentUser failed: $e');
+      AppLogger().warning('getCurrentUser failed: ${e.runtimeType}');
       // Credential cleanup belongs to AuthNotifier's scoped termination path.
       // This repository call may be the delayed result of an old session and
       // must never delete whichever token happens to be current now.
@@ -409,9 +406,6 @@ class AuthRepositoryImpl implements AuthRepository {
     final id = _readField(data, const ['id']);
     final userId = _readField(data, const ['userId']);
     final loginId = _readField(data, const ['loginId']);
-    AppLogger().info(
-      '[Auth] _extractUserId: id=$id, userId=$userId, loginId=$loginId',
-    );
     // userId 是真正的用户标识，id 可能是会话/记录 id
     final raw = userId ?? loginId ?? id;
     if (raw == null) return '';

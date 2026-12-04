@@ -54,7 +54,7 @@ object UnityChannelHost {
     fun attach(messenger: BinaryMessenger, activity: Activity) {
         hostActivityRef = WeakReference(activity)
         attachChannels(messenger)
-        Log.d(tag, "attach hostActivity=${activity.hashCode()}")
+        if (BuildConfig.DEBUG) Log.d(tag, "attach hostActivity=${activity.hashCode()}")
     }
 
     /**
@@ -80,12 +80,12 @@ object UnityChannelHost {
         if (hostActivity != null) {
             attach(engine.dartExecutor.binaryMessenger, hostActivity)
         } else {
-            Log.d(tag, "ensureFlutterChannelAttached: re-attaching without host activity ref")
+            if (BuildConfig.DEBUG) Log.d(tag, "ensureFlutterChannelAttached: re-attaching without host activity ref")
             attachChannels(engine.dartExecutor.binaryMessenger)
         }
 
         val attached = unityChannel != null
-        Log.d(tag, "ensureFlutterChannelAttached: attached=$attached")
+        if (BuildConfig.DEBUG) Log.d(tag, "ensureFlutterChannelAttached: attached=$attached")
         return attached
     }
 
@@ -111,7 +111,7 @@ object UnityChannelHost {
         activity: UnityPlayerHostActivity,
         relay: (String) -> Unit,
     ) {
-        Log.d(
+        if (BuildConfig.DEBUG) Log.d(
             tag,
             "bindUnityActivity activity=${activity.hashCode()} activeVisit=$activeUnityVisit",
         )
@@ -128,7 +128,7 @@ object UnityChannelHost {
     fun onUnityActivityResumed(activity: UnityPlayerHostActivity) {
         val activeVisit = activeUnityVisit
         val runtimeWasReady = readyUnityActivityRef?.get() === activity
-        Log.d(
+        if (BuildConfig.DEBUG) Log.d(
             tag,
             "onUnityActivityResumed activity=${activity.hashCode()} " +
                 "activeVisit=$activeVisit runtimeWasReady=$runtimeWasReady",
@@ -144,7 +144,7 @@ object UnityChannelHost {
     }
 
     fun onUnityActivityPaused(activity: UnityPlayerHostActivity) {
-        Log.d(
+        if (BuildConfig.DEBUG) Log.d(
             tag,
             "onUnityActivityPaused activity=${activity.hashCode()} " +
                 "activeVisit=$activeUnityVisit readyVisit=$readyUnityVisit",
@@ -156,7 +156,7 @@ object UnityChannelHost {
     }
 
     fun onUnityActivityDestroyed(activity: UnityPlayerHostActivity) {
-        Log.d(
+        if (BuildConfig.DEBUG) Log.d(
             tag,
             "onUnityActivityDestroyed activity=${activity.hashCode()} " +
                 "activeVisit=$activeUnityVisit",
@@ -172,7 +172,7 @@ object UnityChannelHost {
     }
 
     fun notifyUnityExitRequested() {
-        Log.d(tag, "notifyUnityExitRequested")
+        if (BuildConfig.DEBUG) Log.d(tag, "notifyUnityExitRequested")
         requestReturnToFlutter()
         dispatchUnityMessage(unityRequestExitJson)
     }
@@ -199,7 +199,7 @@ object UnityChannelHost {
 
     @JvmStatic
     fun onUnityMessage(json: String) {
-        Log.d(tag, "onUnityMessage type=${messageType(json)} json=$json")
+        if (BuildConfig.DEBUG) Log.d(tag, "onUnityMessage type=${messageType(json)} length=${json.length}")
         if (isRequestExitMessage(json)) {
             requestReturnToFlutter()
         }
@@ -245,7 +245,7 @@ object UnityChannelHost {
                 pendingFlutterMessages.addLast(
                     PendingFlutterMessage(visit = visit, json = json),
                 )
-                Log.d(
+                if (BuildConfig.DEBUG) Log.d(
                     tag,
                     "queueFlutterMessage type=${messageType(json)} visit=$visit " +
                         "readyVisit=$readyUnityVisit pending=${pendingFlutterMessages.size}",
@@ -275,7 +275,7 @@ object UnityChannelHost {
                 activeUnityVisit = visit
                 readyUnityVisit = null
                 pendingFlutterMessages.clear()
-                Log.d(tag, "launchUnity visit=$visit")
+                if (BuildConfig.DEBUG) Log.d(tag, "launchUnity visit=$visit")
                 val intent = Intent(hostActivity, UnityPlayerHostActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                     addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -296,7 +296,7 @@ object UnityChannelHost {
 
     private fun dismissUnity(result: MethodChannel.Result) {
         mainHandler.post {
-            Log.d(tag, "dismissUnity")
+            if (BuildConfig.DEBUG) Log.d(tag, "dismissUnity")
             requestReturnToFlutter()
             result.success(null)
         }
@@ -309,7 +309,7 @@ object UnityChannelHost {
 
     private fun destroyUnity(result: MethodChannel.Result) {
         mainHandler.post {
-            Log.d(tag, "destroyUnity")
+            if (BuildConfig.DEBUG) Log.d(tag, "destroyUnity")
             unityInitialized = false
             unityVisible = false
             flutterToUnityRelay = null
@@ -331,7 +331,7 @@ object UnityChannelHost {
     private fun flushPendingFlutterMessages() {
         val visit = activeUnityVisit
         if (visit == null || readyUnityVisit != visit) {
-            Log.d(
+            if (BuildConfig.DEBUG) Log.d(
                 tag,
                 "flushPendingFlutterMessages deferred activeVisit=$visit " +
                     "readyVisit=$readyUnityVisit pending=${pendingFlutterMessages.size}",
@@ -339,7 +339,7 @@ object UnityChannelHost {
             return
         }
         if (!unityVisible) {
-            Log.d(
+            if (BuildConfig.DEBUG) Log.d(
                 tag,
                 "flushPendingFlutterMessages deferred visible=false pending=${pendingFlutterMessages.size}",
             )
@@ -349,7 +349,7 @@ object UnityChannelHost {
         while (pendingFlutterMessages.isNotEmpty()) {
             val nextMessage = pendingFlutterMessages.first()
             if (nextMessage.visit != visit) {
-                Log.d(
+                if (BuildConfig.DEBUG) Log.d(
                     tag,
                     "dropFlutterMessage type=${messageType(nextMessage.json)} " +
                         "messageVisit=${nextMessage.visit} activeVisit=$visit",
@@ -358,7 +358,7 @@ object UnityChannelHost {
                 continue
             }
             try {
-                Log.d(
+                if (BuildConfig.DEBUG) Log.d(
                     tag,
                     "relayFlutterMessage type=${messageType(nextMessage.json)} visit=$visit",
                 )
@@ -375,7 +375,7 @@ object UnityChannelHost {
         invalidateUnityVisit(reason = "return-to-flutter")
         mainHandler.post {
             val activity = unityActivityRef?.get()
-            Log.d(
+            if (BuildConfig.DEBUG) Log.d(
                 tag,
                 "requestReturnToFlutter activity=${activity?.hashCode()} visible=$unityVisible",
             )
@@ -397,7 +397,7 @@ object UnityChannelHost {
                 if (activity != null && activeUnityVisit != null) {
                     readyUnityActivityRef = WeakReference(activity)
                     readyUnityVisit = activeUnityVisit
-                    Log.d(
+                    if (BuildConfig.DEBUG) Log.d(
                         tag,
                         "unityReady activity=${activity.hashCode()} visit=$activeUnityVisit " +
                             "pending=${pendingFlutterMessages.size}",
@@ -410,7 +410,7 @@ object UnityChannelHost {
                     )
                 }
             }
-            Log.d(
+            if (BuildConfig.DEBUG) Log.d(
                 tag,
                 "forwardUnityMessage type=$type visit=$activeUnityVisit readyVisit=$readyUnityVisit",
             )
@@ -420,7 +420,7 @@ object UnityChannelHost {
 
     private fun invalidateUnityVisit(reason: String) {
         val visit = activeUnityVisit
-        Log.d(
+        if (BuildConfig.DEBUG) Log.d(
             tag,
             "invalidateUnityVisit reason=$reason visit=$visit " +
                 "readyVisit=$readyUnityVisit pending=${pendingFlutterMessages.size}",

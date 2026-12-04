@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/error/omao_exception.dart';
+import '../../../../core/logging/app_logger.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/omao_app_bar.dart';
@@ -247,9 +248,8 @@ class _OriginalPasswordScreenState
           }
         },
       );
-    } catch (e, st) {
-      debugPrint('[ChangePassword UI] catch: ${e.runtimeType}: $e');
-      debugPrint('[ChangePassword UI] stack: $st');
+    } catch (e) {
+      AppLogger().warning('[ChangePassword UI] error: ${e.runtimeType}');
       _showFailureMessage(e.errorDisplayMessage);
     }
   }

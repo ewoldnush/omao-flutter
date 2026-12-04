@@ -29,7 +29,7 @@ class MainActivity : AudioServiceActivity() {
         FlutterEngineCache.getInstance().put(FLUTTER_ENGINE_ID, flutterEngine)
         super.configureFlutterEngine(flutterEngine)
         attachPlatformHosts(flutterEngine)
-        Log.d(tag, "configureFlutterEngine engine=${flutterEngine.hashCode()}")
+        if (BuildConfig.DEBUG) Log.d(tag, "configureFlutterEngine engine=${flutterEngine.hashCode()}")
     }
 
     override fun shouldDestroyEngineWithHost(): Boolean = TestEnvironment.isInstrumentedTest
@@ -43,7 +43,7 @@ class MainActivity : AudioServiceActivity() {
      */
     override fun popSystemNavigator(): Boolean {
         val moved = moveTaskToBack(true)
-        Log.d(tag, "popSystemNavigator moveTaskToBack=$moved")
+        if (BuildConfig.DEBUG) Log.d(tag, "popSystemNavigator moveTaskToBack=$moved")
         return moved
     }
 
@@ -55,12 +55,12 @@ class MainActivity : AudioServiceActivity() {
         }
         // Keep the cached engine, MethodChannels, and Dart isolate alive while
         // UnityPlayerHostActivity is in the foreground.
-        Log.d(tag, "cleanUpFlutterEngine skipped for cached engine")
+        if (BuildConfig.DEBUG) Log.d(tag, "cleanUpFlutterEngine skipped for cached engine")
     }
 
     @Suppress("unused")
     fun onUnityMessage(json: String) {
-        Log.d(tag, "onUnityMessage fallback from Unity currentActivity: $json")
+        if (BuildConfig.DEBUG) Log.d(tag, "onUnityMessage fallback from Unity currentActivity length=${json.length}")
         UnityChannelHost.onUnityMessage(json)
     }
 

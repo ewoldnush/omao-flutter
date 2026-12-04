@@ -1,7 +1,7 @@
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/logging/app_logger.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../domain/models/device_history_record.dart';
@@ -39,8 +39,8 @@ class DeviceHistoryRepositoryImpl implements DeviceHistoryRepository {
         );
       }
       return List<DeviceHistoryRecord>.unmodifiable(data.map(_parseRecord));
-    } catch (e, st) {
-      debugPrint('[DeviceHistory] fetchMyDevices failed: $e\n$st');
+    } catch (error) {
+      AppLogger().warning('[DeviceHistory] fetchMyDevices failed: ${error.runtimeType}');
       rethrow;
     }
   }
@@ -62,7 +62,7 @@ class DeviceHistoryRepositoryImpl implements DeviceHistoryRepository {
   }) async {
     final sn = deviceSn.trim();
     if (sn.isEmpty) {
-      debugPrint('[DeviceHistory] recordConnection skipped: empty sn');
+      AppLogger().warning('[DeviceHistory] recordConnection skipped: empty sn');
       return;
     }
     try {
@@ -97,19 +97,14 @@ class DeviceHistoryRepositoryImpl implements DeviceHistoryRepository {
         );
       }
       if (!_isSuccess(json)) {
-        final code = json['code'];
-        debugPrint(
-          '[DeviceHistory] recordConnection failed code=$code '
-          'msg=${json['message'] ?? json['msg']}',
-        );
+        AppLogger().warning('[DeviceHistory] recordConnection failed');
         return;
       }
-      debugPrint(
-        '[DeviceHistory] recorded connection deviceSn=$sn '
-        'model=${deviceModel ?? ""} brand=${brand ?? ""}',
+      AppLogger().info('[DeviceHistory] recorded connection');
+    } catch (error) {
+      AppLogger().warning(
+        '[DeviceHistory] recordConnection error: ${error.runtimeType}',
       );
-    } catch (e, st) {
-      debugPrint('[DeviceHistory] recordConnection error: $e\n$st');
     }
   }
 

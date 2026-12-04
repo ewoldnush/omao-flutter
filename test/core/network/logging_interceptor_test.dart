@@ -92,4 +92,40 @@ void main() {
     expect(output, isNot(contains('error-secret')));
     expect(output, isNot(contains('api-key-secret')));
   });
+
+  test('core.network.logging.redacts-transport-error-details', () async {
+    final captured = <Object?>[];
+    final adapter = RecordingHttpAdapter(
+      (request) => throw DioException(
+        requestOptions: request,
+        message: 'password=exception-secret',
+        error: StateError('token=underlying-secret'),
+      ),
+    );
+    final dio =
+        Dio()
+          ..httpClientAdapter = adapter
+          ..interceptors.add(LoggingInterceptor(debugLog: captured.add));
+    addTearDown(dio.close);
+
+    await expectLater(
+      dio.post<void>(
+        'https://test.omao.invalid/auth/login?token=query-secret',
+        data: {'password': 'request-secret'},
+      ),
+      throwsA(
+        isA<DioException>().having(
+          (error) => error.message,
+          'message',
+          'password=exception-secret',
+        ),
+      ),
+    );
+
+    expect(captured.join('\n'), contains('type=DioExceptionType.unknown'));
+    expect(captured.join('\n'), isNot(contains('query-secret')));
+    expect(captured.join('\n'), isNot(contains('request-secret')));
+    expect(captured.join('\n'), isNot(contains('exception-secret')));
+    expect(captured.join('\n'), isNot(contains('underlying-secret')));
+  });
 }

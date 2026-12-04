@@ -83,8 +83,7 @@ class ExportService {
     await _safeDeleteTempFile(tempZipPath);
     if (resolvedPath == null) return null;
 
-    // ignore: avoid_print
-    print('[OMAO_EXPORT] Saved to: $resolvedPath');
+    AppLogger().info('[OMAO_EXPORT] Export saved');
 
     return resolvedPath;
   }

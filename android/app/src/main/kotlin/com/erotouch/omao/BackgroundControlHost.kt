@@ -31,7 +31,7 @@ object BackgroundControlHost : MethodChannel.MethodCallHandler {
                 it.setMethodCallHandler(this)
             }
         }
-        Log.d(tag, "attach")
+        if (BuildConfig.DEBUG) Log.d(tag, "attach")
     }
 
     fun setActivity(activity: Activity) {
@@ -56,7 +56,7 @@ object BackgroundControlHost : MethodChannel.MethodCallHandler {
         when (call.method) {
             "isOverlayPermissionGranted" -> {
                 val granted = isOverlayPermissionGranted(context)
-                Log.d(tag, "isOverlayPermissionGranted=$granted")
+                if (BuildConfig.DEBUG) Log.d(tag, "isOverlayPermissionGranted=$granted")
                 result.success(granted)
             }
             "openOverlayPermissionSettings" -> {

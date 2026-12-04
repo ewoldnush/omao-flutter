@@ -41,6 +41,7 @@
 | `core.network.api-base-url.release-ignores-local-and-invalid-url` | Profile/Release 构建或非法地址始终回退生产 API 根地址，`omao.sh build release` 不会连接本地 mock | Endpoint 配置 | ✅ | 同上 |
 | `core.network.logging.redacts-request-metadata-and-payload` | 请求日志仅输出安全路径、header 存在状态与 payload 结构；Authorization、Cookie、API key、风险扩展、query、请求/响应 body 中的敏感值和用户内容均不得出现 | Interceptor + fake logger | ✅ | `test/core/network/logging_interceptor_test.dart` |
 | `core.network.logging.redacts-form-data-and-error-response` | FormData、5xx 响应与 Dio 异常日志仅输出字段/条目数量和状态码，不输出验证码、密码、错误响应内容或 API key | Interceptor + fake logger | ✅ | 同上 |
+| `core.network.logging.redacts-transport-error-details` | 网络异常及其底层错误包含敏感数据时，日志只输出异常类型和请求结构摘要，不输出查询参数、请求内容或异常原文。 | Interceptor + fake logger | 🟡（待运行） | 同上 |
 | `core.network.auth-interceptor.injects-token` | 本地有 token 时，出站请求自动附带 `satoken` header 与 `Cookie: satoken=…` | Client + fake storage | ✅ | `test/core/network/auth_interceptor_test.dart` |
 | `core.network.auth-interceptor.force-logout-on-401` | HTTP 401 或业务 code `401`/`1020` 时清 token 并触发强退回调；并发响应只触发一次 | Client + fake storage | ✅ | 同上 |
 | `core.network.auth-interceptor.skips-auth-paths` | `/auth/login` 等鉴权相关路径不触发强退；`getCurrentUserInfo` 仍可触发（供 heartbeat 踢下线） | Client + fake storage | ✅ | 同上 |

@@ -1,5 +1,4 @@
-import 'package:flutter/foundation.dart';
-
+import '../../../core/logging/app_logger.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../domain/models/permission_code.dart';
@@ -36,7 +35,7 @@ class PermissionRepositoryImpl implements PermissionRepository {
     } catch (error) {
       // Permission discovery is a safe-deny boundary: callers receive an
       // empty catalog and therefore cannot enable a protected feature.
-      debugPrint('[Permission] getPermissions failed: $error');
+      AppLogger().warning('[Permission] getPermissions failed: ${error.runtimeType}');
       return const [];
     }
   }
@@ -88,24 +87,21 @@ class PermissionRepositoryImpl implements PermissionRepository {
 
   @override
   Future<void> bindDevice(String deviceSn, {required String omaoId}) async {
-    debugPrint(
-      '[BindDevice] POST ${ApiEndpoints.userDevices} '
-      'body: {deviceSn: $deviceSn, omaoId: $omaoId}',
-    );
+    AppLogger().info('[BindDevice] request started');
     try {
       final json = await _apiClient.post(
         ApiEndpoints.userDevices,
         data: {'deviceSn': deviceSn, 'omaoId': omaoId},
         options: ApiClient.withClientRiskMetadata(null),
       );
-      debugPrint('[BindDevice] response: $json');
+
       final respCode = json['code'] as int?;
       if (respCode != 200 && respCode != 0) {
         final message = json['message'] as String? ?? '设备验证失败';
         throw Exception(message);
       }
     } catch (e) {
-      debugPrint('[BindDevice] error: ${e.runtimeType}: $e');
+      AppLogger().warning('[BindDevice] error: ${e.runtimeType}');
       rethrow;
     }
   }

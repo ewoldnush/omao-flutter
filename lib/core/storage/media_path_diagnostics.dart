@@ -21,7 +21,6 @@ class MediaPathDiagnostics {
     required String userId,
     required String importDirectory,
   }) async {
-    final appDir = await getApplicationDocumentsDirectory();
     final importDir = Directory(importDirectory);
     final importExists = await importDir.exists();
     var importFileCount = 0;
@@ -35,10 +34,6 @@ class MediaPathDiagnostics {
 
     AppLogger().info(
       '$_tag storageSnapshot: '
-      'userId=$userId, '
-      'appDocuments=${appDir.path}, '
-      'containerUuid=${extractIosContainerUuid(appDir.path) ?? 'n/a'}, '
-      'importDirectory=$importDirectory, '
       'importDirExists=$importExists, '
       'importFileCount=$importFileCount',
     );
@@ -119,20 +114,15 @@ class MediaPathDiagnostics {
     final buffer = StringBuffer()
       ..write('$_tag missingMedia[$reason]: ')
       ..write('entryId=${entryId ?? 'n/a'}, ')
-      ..write('title=${entryTitle ?? 'n/a'}, ')
-      ..write('storedPath=$normalizedPath, ')
       ..write('fileExists=$fileExists, ')
       ..write('pathKind=$pathKind, ')
-      ..write('storedContainerUuid=${storedContainerUuid ?? 'n/a'}, ')
-      ..write('currentContainerUuid=${currentContainerUuid ?? 'n/a'}, ')
       ..write('containerUuidMatch=${storedContainerUuid != null && storedContainerUuid == currentContainerUuid}, ')
-      ..write('currentAppDocuments=${appDir.path}');
+      ..write('hasStoredContainerUuid=${storedContainerUuid != null}');
 
     if (resolvedImportDir != null) {
       final importDir = Directory(resolvedImportDir);
       final importDirExists = await importDir.exists();
       buffer
-        ..write(', expectedImportDir=$resolvedImportDir')
         ..write(', importDirExists=$importDirExists')
         ..write(
           ', storedUnderCurrentImportDir=${p.isWithin(resolvedImportDir, normalizedPath) || p.normalize(normalizedPath).startsWith(p.normalize(resolvedImportDir))}',
@@ -144,11 +134,10 @@ class MediaPathDiagnostics {
           basename,
         );
         buffer
-          ..write(', basename=$basename')
-          ..write(', exactBasenameMatch=${lookup.exactMatch ?? 'none'}')
-          ..write(', caseInsensitiveMatch=${lookup.caseInsensitiveMatch ?? 'none'}');
+          ..write(', exactBasenameMatch=${lookup.exactMatch != null}')
+          ..write(', caseInsensitiveMatch=${lookup.caseInsensitiveMatch != null}');
         if (lookup.similarNames.isNotEmpty) {
-          buffer.write(', similarInImportDir=${lookup.similarNames.join(' | ')}');
+          buffer.write(', similarInImportDirCount=${lookup.similarNames.length}');
         }
       }
     }

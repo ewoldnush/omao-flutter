@@ -24,7 +24,7 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
     override fun onCreate(savedInstanceState: Bundle?) {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
-        Log.d(tag, "onCreate activity=${hashCode()}")
+        if (BuildConfig.DEBUG) Log.d(tag, "onCreate activity=${hashCode()}")
         registerPredictiveBackCallback()
 
         unityPlayer = UnityPlayer(this, this)
@@ -39,14 +39,14 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
 
     override fun onResume() {
         super.onResume()
-        Log.d(tag, "onResume activity=${hashCode()}")
+        if (BuildConfig.DEBUG) Log.d(tag, "onResume activity=${hashCode()}")
         returningToFlutter = false
         unityPlayer.onResume()
         UnityChannelHost.onUnityActivityResumed(this)
     }
 
     override fun onPause() {
-        Log.d(tag, "onPause activity=${hashCode()}")
+        if (BuildConfig.DEBUG) Log.d(tag, "onPause activity=${hashCode()}")
         UnityChannelHost.onUnityActivityPaused(this)
         unityPlayer.onPause()
         super.onPause()
@@ -54,19 +54,19 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
 
     override fun onStart() {
         super.onStart()
-        Log.d(tag, "onStart activity=${hashCode()}")
+        if (BuildConfig.DEBUG) Log.d(tag, "onStart activity=${hashCode()}")
         unityPlayer.onStart()
     }
 
     override fun onStop() {
-        Log.d(tag, "onStop activity=${hashCode()}")
+        if (BuildConfig.DEBUG) Log.d(tag, "onStop activity=${hashCode()}")
         super.onStop()
         unityPlayer.onStop()
     }
 
     override fun onDestroy() {
         unregisterPredictiveBackCallback()
-        Log.d(
+        if (BuildConfig.DEBUG) Log.d(
             tag,
             "onDestroy activity=${hashCode()} destroyingUnity=$destroyingUnity",
         )
@@ -74,20 +74,20 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
         if (destroyingUnity) {
             destroyUnityPlayer()
         } else {
-            Log.d(tag, "skip destroyUnityPlayer after unload return")
+            if (BuildConfig.DEBUG) Log.d(tag, "skip destroyUnityPlayer after unload return")
         }
         super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        Log.d(tag, "onNewIntent activity=${hashCode()}")
+        if (BuildConfig.DEBUG) Log.d(tag, "onNewIntent activity=${hashCode()}")
         setIntent(intent)
         unityPlayer.newIntent(intent)
     }
 
     override fun onBackPressed() {
-        Log.d(tag, "onBackPressed")
+        if (BuildConfig.DEBUG) Log.d(tag, "onBackPressed")
         UnityChannelHost.notifyUnityExitRequested()
     }
 
@@ -96,7 +96,7 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
         val callback = OnBackInvokedCallback {
             // Android 13+ can otherwise bypass onBackPressed and invoke the
             // default Activity finish path, destroying the retained Unity host.
-            Log.d(tag, "onBackInvoked return to Flutter")
+            if (BuildConfig.DEBUG) Log.d(tag, "onBackInvoked return to Flutter")
             UnityChannelHost.notifyUnityExitRequested()
         }
         predictiveBackCallback = callback
@@ -115,12 +115,12 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
     }
 
     override fun onUnityPlayerUnloaded() {
-        Log.d(tag, "onUnityPlayerUnloaded")
+        if (BuildConfig.DEBUG) Log.d(tag, "onUnityPlayerUnloaded")
         returnToFlutter()
     }
 
     override fun onUnityPlayerQuitted() {
-        Log.d(tag, "onUnityPlayerQuitted")
+        if (BuildConfig.DEBUG) Log.d(tag, "onUnityPlayerQuitted")
         if (!destroyingUnity) {
             UnityChannelHost.notifyUnityExitRequested()
         }
@@ -157,7 +157,7 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
-            Log.d(tag, "onKeyUp BACK")
+            if (BuildConfig.DEBUG) Log.d(tag, "onKeyUp BACK")
             UnityChannelHost.notifyUnityExitRequested()
             return true
         }
@@ -166,7 +166,7 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
-            Log.d(tag, "onKeyDown BACK")
+            if (BuildConfig.DEBUG) Log.d(tag, "onKeyDown BACK")
             return true
         }
         return unityPlayer.injectEvent(event)
@@ -183,20 +183,20 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
     fun returnToFlutter() {
         runOnUiThread {
             if (returningToFlutter || isFinishing) {
-                Log.d(
+                if (BuildConfig.DEBUG) Log.d(
                     tag,
                     "returnToFlutter ignored returning=$returningToFlutter finishing=$isFinishing",
                 )
                 return@runOnUiThread
             }
             returningToFlutter = true
-            Log.d(tag, "returnToFlutter bring Flutter to front")
+            if (BuildConfig.DEBUG) Log.d(tag, "returnToFlutter bring Flutter to front")
             bringFlutterActivityToFront()
         }
     }
 
     fun destroyUnityAndFinish() {
-        Log.d(tag, "destroyUnityAndFinish")
+        if (BuildConfig.DEBUG) Log.d(tag, "destroyUnityAndFinish")
         destroyingUnity = true
         try {
             unityPlayer.quit()
@@ -208,7 +208,7 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
 
     @Suppress("unused")
     fun onUnityMessage(json: String) {
-        Log.d(tag, "onUnityMessage from Unity: $json")
+        if (BuildConfig.DEBUG) Log.d(tag, "onUnityMessage from Unity length=${json.length}")
         UnityChannelHost.onUnityMessage(json)
     }
 
@@ -216,7 +216,7 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
         if (unityPlayerDestroyed) return
         unityPlayerDestroyed = true
         try {
-            Log.d(tag, "destroyUnityPlayer")
+            if (BuildConfig.DEBUG) Log.d(tag, "destroyUnityPlayer")
             unityPlayer.destroy()
         } catch (error: Throwable) {
             Log.e(tag, "Failed to destroy Unity player", error)
@@ -244,7 +244,7 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
                 addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                 addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
-            Log.d(tag, "bringFlutterActivityToFront")
+            if (BuildConfig.DEBUG) Log.d(tag, "bringFlutterActivityToFront")
             startActivity(intent)
         } catch (error: Throwable) {
             Log.e(tag, "Failed to bring Flutter activity to front", error)

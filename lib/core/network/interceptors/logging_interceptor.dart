@@ -38,7 +38,7 @@ class LoggingInterceptor extends Interceptor {
     body=${_describeData(err.requestOptions.data)}
     status=${err.response?.statusCode}
     response=${_describeData(err.response?.data)}
-    ''', err);
+    ''');
     handler.next(err);
   }
 
@@ -50,11 +50,11 @@ class LoggingInterceptor extends Interceptor {
     }
   }
 
-  void _logError(String message, Object error) {
+  void _logError(String message) {
     if (_debugLog case final debugLog?) {
       debugLog(message);
     } else {
-      _logger.e(message, error: error);
+      _logger.e(message);
     }
   }
 
