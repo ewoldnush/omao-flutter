@@ -16,6 +16,7 @@
 | 读取控制器数据并展示候选 | `waveformsProvider`、`favoriteSlotsProvider`、`FavoriteSlotPresetResolver`、`controllerPresetCandidatesProvider` | 读取 Provider 先等待初始化成功，再读当前用户库；Resolver 将有效同频道的“槽位 + 可播放波形”解析为控制器和 resonance 共用的预设集合。 |
 | 主页与设备状态 | `ControllerPageShell`、`ControllerProductPage`、`FirstConnectionScreen`、`ControllerConnectDevicePage`、`ControllerScreen`、`ControllerMotorWaveformCard`、`connectedControllerProductsProvider`、`ControllerProductPresentationOrderProvider`、`controllerProductEntryFactsProvider`、`ControllerEntryFocusPolicy` | 控制器入口已按当前账号的成功连接历史决定首次连接页或统一产品容器；有任一历史产品时，产品集合由统一展示顺序 Provider 排列，并在横向分页末尾固定追加“新增设备”页。入口焦点组件按当前产品排序在“有效强度输出 → ready 连接 → 新增设备页”间选择外部进入首屏。`ControllerPageShell` 统一控制器页面外壳，供首次连接和产品分页容器使用。ONE 页面使用带 `one-swing` / `one-vibration` 身份的通用电机卡，MIO 使用独立单卡内容。产品历史只表示“曾成功连接”，不表示当前 BLE 在线。 |
 | 选择波形、调整强度和蓝牙播放 | `ControllerStateNotifier`、`WaveformPlayerService`、`WaveformPlaybackRegistry` | 维护双频道内存选中/强度，按波形关键帧产生实际输出；Registry 对外公布正在播放的稳定身份，供编辑保护与 resonance 共用。 |
+| 预设输出授权范围 | 现有 ONE/MIO Controller 产品输出边界及其共享的 scope 同步 | Controller 是一个业务 owner，而非按产品各自抢占输出；一次用户开启预设时，现有产品输出组件共同对当前全部 ready 且可输出的设备 session 分别申请 `DeviceOutputOwner.preset`。产品 Notifier 仅维护各自 UI 意图和帧投影。 |
 | 编辑常用波形布局 | `FavoriteSlotConfigurationEditor`、`FavoriteSlotNormalizer`、`FavoriteSlotValidator`、`WaveformMutationCoordinator.commitFavoriteSlotConfiguration` | 页面先维护内存草稿；提交期检查播放中的波形仍被保留，在 Repository 事务内复核、规整并原子写入槽位与必要的同步状态。 |
 | 新建、修改、删除自定义波形 | `CustomWaveformEditor`、`WaveformContentValidator`、`WaveformCollectionValidator`、`WaveformMutationCoordinator` | 编辑器提供草稿与即时提示；Coordinator 取得播放/并发 mutation lease 后交给 Repository 作最终事务复核、写入波形/关键帧，并在影响常用配置时更新 outbox。 |
 | 已提交后的读取更新 | `ControllerConfigurationReadRefresh`、`controllerConfigurationReadRefreshProvider`、各读取 Provider | 任何控制器配置事务成功后发布一个提交版本；读取 Provider 失效并从数据库重读，页面不直接读写版本号。 |
@@ -655,15 +656,14 @@ WaveformPlayerService.update(...)
 用户拖动某频道强度（关 / 弱 / 中 / 强 = 0 / 33 / 66 / 100）
         │
         ├─ 未连接 ───────────────────────► 保持禁用，提示“请先连接设备”
-        ├─ 剧情控制中 ───────────────────► 保持禁用，提示“剧情进行中，暂不可调整设备控制”
         │
-        └─ 已连接且非剧情控制
+        └─ 已连接
               │
               ▼
-SignalModeNotifier.setPresetSwingIntensity()
-或 setPresetVibrationIntensity()
+ControllerStateNotifier.setSwingIntensity()
+或 setVibrationIntensity()
               │
-              ├─ 正强度：申请切换 / 保持 SignalMode.preset
+              ├─ 正强度：以 `DeviceOutputOwner.preset` 提交输出申请
               └─ 写入 ControllerStateNotifier 的频道强度
                               │
                               ▼
@@ -673,20 +673,24 @@ SignalModeNotifier.setPresetSwingIntensity()
                  按关键帧计算当前值 → BleSignalArbitrator → BLE
 ```
 
+<br>
+
 **波形选择**
 
 - 页面仅允许点击 `controllerPresetCandidatesProvider` 输出的 `ResolvedFavoriteSlotPreset`。空位、已被 Resolver 过滤的失效引用和跨频道波形没有可选择目标；点击有效槽位时，按频道调用 `ControllerStateNotifier.selectSwingWaveform` 或 `selectVibrationWaveform`。
 - 选择只更新 `ControllerUiState` 中该频道的内存选中项，并把完整的当前“摇摆 + 震动 + 强度”组合交给 `WaveformPlayerService`。它不写用户库、不发布读取刷新、不上传远端，也不改变常用槽布局。
 - 选择新波形时如果该频道已有非零强度，播放器改用新波形继续输出；如果强度为零，则只更新页面选中态，不登记实际播放活动。候选刷新使当前选择失效时，由 `ControllerStateNotifier` 回退到该频道第一个候选或清空选择与强度，规则见 2.7.1。
 
+<br>
+
 **强度与输出模式**
 
 - 两个频道的 UI 档位固定为 `关 / 弱 / 中 / 强`，对应强度 `0 / 33 / 66 / 100`。页面只传递档位对应数值；关键帧的归一化、插值、档位缩放和两频道合成由 `WaveformPlayerService` 与 `BleSignalArbitrator` 执行。
 - 两频道均为 0 时停止定时器并释放“预设控制”蓝牙信号源。
-- 强度控件仅在**设备已连接且未处于 `SignalMode.story`** 时可用。禁用交互只展示原因，不调用 `SignalModeNotifier`、`ControllerStateNotifier` 或播放器；连续点击的“请先连接设备”提示会去重。
-- 可用时，页面必须经 `SignalModeNotifier` 修改预设强度，不能直接调用 `ControllerStateNotifier.setSwingIntensity` / `setVibrationIntensity`。正强度会先请求预设模式的信号仲裁，确保共鸣输出先被交接；随后才更新该频道强度并刷新播放器。
-- `SignalMode.story` 是独占控制：主页不允许通过强度操作抢占输出。会话未激活或仲裁拒绝时，`SignalModeNotifier` 返回拒绝，页面不应假设已开始 BLE 输出。
-- 从已连接变为断开时，连接流与信号模式链路会清零两频道强度、停止播放器并关闭预设输出；已选波形仍是内存选择，重新连接后用户必须再次主动调高强度，旧输出不会自动恢复。
+- 强度控件仅在**设备已连接**时可用。禁用交互只展示“请先连接设备”，不修改 Controller 意图或播放器；连续点击提示会去重。页面不得读取当前 `activeOwner`、Story 状态或任何仲裁优先级来决定是否允许用户发起 preset 申请。
+- 可用时，页面经 `ControllerStateNotifier.setSwingIntensity` / `setVibrationIntensity` 更新预设意图。正强度由预设协调器按当前 exact session 提交 `DeviceOutputOwner.preset` 申请；页面与 Notifier 不预测或等待仲裁结果。只有该申请获批且对应 grant 仍有效时，播放器才输出。
+- Story、resonance 或其他来源当前持有输出权时，Controller 仍允许用户提交 preset 申请；是否授权、等待交接或拒绝完全由 Device 决定。Controller 只将自己申请的 `requesting`、`granted`、`rejected`、`unavailable` 或 `preempted` 来源状态投影给 UI，不能据其他 owner 的身份阻止操作。
+- 从已连接变为断开时，连接流、`ControllerStateNotifier` 与预设输出协调器会清零两频道强度、停止播放器并关闭预设输出；已选波形仍是内存选择，重新连接后用户必须再次主动调高强度，旧输出不会自动恢复。
 
 - 播放器每 200 ms 取一次波形值。它以经过时间对 `durationMs` 取模实现循环播放，在相邻关键帧间线性插值；无关键帧时使用 50，只有一个关键帧时使用该固定值。
 - 关键帧原始强度先归一化：`≤7` 为 0，`8–15` 提升为最小可运行强度 15，其他值限制在 0–100。随后结合用户选择的三档强度缩放输出，并通过 `BleSignalArbitrator` 将两频道合成为一个蓝牙信号。
@@ -710,13 +714,33 @@ SignalModeNotifier.setPresetSwingIntensity()
 
 - 用户必须先连接蓝牙设备才能从界面开启控制；设备断开时两频道强度归零、播放器停止，并结算进行中的使用记录。剧情播放期间会阻止调整设备控制。Android 后台悬浮控制还要求已连接设备和悬浮窗权限。
 
+<br>
+
+**多设备预设授权与停止规则**
+
+- Controller 的预设输出边界是现有业务组件的职责，不新增 Device 层全局协调器。ONE/MIO 继续各自持有本产品 session 的 grant 与播放器；一次“开启/修改预设强度”的用户动作通过共享 scope 同步读取全部 `ready && outputAvailable` session，并逐个以 `DeviceOutputOwner.preset` 申请授权。每个申请仍由 Device 的逐 target Policy 决定，Controller 不假设全体原子成功，也不绕过被拒绝的 target。
+- UI 仍按 ONE/MIO 分产品维护选中波形与强度，但授权范围不再等于触发操作的产品。对于每一台已获 grant 的设备，播放器按其 confirmed Profile 投影帧：用户已开启的产品/频道按波形计算值输出；未开启的产品或通道明确输出 `0`。因此用户仅开启 ONE 时，MIO 也处于 `preset` 的业务范围但只收到关闭帧，不能保留 Resonance 或旧 Controller 帧；反向同理。
+- 从 `resonance` 切换到 `preset` 时，Controller 对全部目标分别申请，且只在该 target 的新 `preset` grant 已签发后发送对应帧。旧 owner 的停止与交接由每个 target 的 Policy 完成；Controller 不拿 ONE 的 grant 为 MIO 写入，也不因某个 target 的交接失败而向它回放缓存强度。
+- 任一 target 的 grant 被撤销、释放、变为 unavailable，或一次提交返回拒绝时，Controller 立即清除该产品输出组件持有的 grant，解绑该 target 的 `WaveformPlayerService` 输出并清除该 target 的活动播放登记。之后页面返回、产品切换、Provider 重建、重新 ready 或模式 reconciliation 都不得以保留的滑块值自动重建授权或恢复正强度；只有新的用户强度操作才可重新按当时全部 session 申请。
+
+<br>
+
+**请求句柄的单一所有权** 
+
+`PresetControlState` 协调器是 Controller 预设来源中唯一持有和取消输出申请句柄的组件。页面只提交用户操作和订阅状态，不直接持有、取消或在 dispose 时清理共享申请；页面切换、重建和多个入口订阅均不结束预设意图。协调器只在当前意图明确结束、被替代或对应 target 失效时取消等待，并在已获批时释放对应 grant。
+
+- 异步回调必须捕获 `requestId`、exact target 和意图代次；取消或清理前须确认它们仍对应协调器当前要结束的预设意图，迟到的旧回调不得取消新请求或释放新 grant。
+- 同一申请出现多个底层句柄时，它们仍属于同一预设协调器；取消作用于同一 Device 申请。Device 只保证按请求身份幂等取消，不推断页面所有权，页面订阅数量不决定输出生命周期。
+
+<br>
 
 **与配置编辑的边界**
 
 - 选波形/调强度不是“编辑常用配置”：它不进入 `WaveformMutationCoordinator`、`ControllerRepository` 或用户库写队列。添加、删除、替换、重排常用槽位另走 1.7 的保存事务。
 - `WaveformPlaybackRegistry` 只在 `WaveformPlayerService` 真实输出时登记活动波形，供后续槽位或波形编辑的保护逻辑读取；它不把“页面已选中”当作播放事实。
 
-
+<br>
+<br>
 
 ### 1.7 常用波形配置
 
@@ -1272,7 +1296,7 @@ Controller 预设输出边界 → BLE
 - 当前选中的波形仍存在于对应频道候选时，Notifier 保留其选择并替换为最新读取的波形内容；已失效时，按槽位顺序回退到第一个候选。频道独立，不能跨频道借用波形；任一频道没有候选时清空该频道选择和强度。
 - 弹窗只暂存当前电机的本次选择；点击“完成”时调用对应 Controller Notifier 的选择接口。Notifier 以当前共享候选复核该产品/频道；候选缺失、跨频道或已失效时返回拒绝，页面保持弹窗和草稿。选择本身不改常用槽、不创建 outbox，也不由 Resonance 申请预设输出。
 - 弹窗打开期间若初始化修复、重置、本地编辑或已确认的远端应用提交了新配置，候选会随读取刷新更新。仍有效的临时选择可保留；失效的临时选择即使被页面遗漏清除，也会被共享提交接口拒绝，不能提交给播放器。
-- 预设输出只由 Controller 持有：ONE 的 `OneControllerStateNotifier` 经 `controllerPresetOutputControlForProductProvider` 与产品级 `WaveformPlayerService` 输出，MIO 的 `MioControllerStateNotifier` 经同一 Controller 输出边界输出。Resonance 不申请 `DeviceOutputOwner.preset` 授权、不调度预设帧；其 `preset` 模式仅用于展示预设面板。
+- 预设输出只由 Controller 持有：ONE 的 `OneControllerStateNotifier` 与 MIO 的 `MioControllerStateNotifier` 均把 UI 意图交给**同一个业务范围的** Controller 预设输出边界；现有两个产品输出组件由该范围同步共同覆盖所有 ready session，并按各产品 Profile 投影输出。Resonance 不申请 `DeviceOutputOwner.preset` 授权、不调度预设帧；其 `preset` 模式仅用于展示预设面板。
 
 #### 1.9.3 初始化与远端同步边界
 
@@ -2199,14 +2223,14 @@ ControllerProductPage 展示已校验的 remote pending
                    └─ UI 按结果刷新提示；仅实际远端应用提交后发布读取刷新
 ```
 
-1. 用户选择“使用远端”时，Coordinator 必须重新 Fetch、规整、校验并比较；随后在 Repository 单事务内复核本地 guard（hash + revision）后才应用。不得复用旧 pending 的内容直接覆盖。
-2. 用户选择“保留本地”时，Coordinator 将当前最新本地 Snapshot 入 outbox 并 POST；上传成功才清对应 pending，失败保留 outbox 等待后续重试。
+- 用户选择“使用远端”时，Coordinator 必须重新 Fetch、规整、校验并比较；随后在 Repository 单事务内复核本地 guard（hash + revision）后才应用。不得复用旧 pending 的内容直接覆盖。
+- 用户选择“保留本地”时，Coordinator 将当前最新本地 Snapshot 入 outbox 并 POST；上传成功才清对应 pending，失败保留 outbox 等待后续重试。
 
 **远端合法性、比较**
 
-1. Fetcher 成功仅表示响应可被传输层解码；Coordinator 必须用当前已初始化官方索引调用 Normalizer。
-2. Normalizer 成功后，Coordinator 对候选波形/槽位复用 `WaveformContentValidator`、`WaveformCollectionValidator`、`FavoriteSlotValidator`；任一失败即拒绝该频道远端配置，禁止比较 hash 或写 pending。
-3. 仅两侧 Snapshot 均有效时调用 `WaveformConfigSnapshotComparator`。等价时更新检查状态；不同才持久化 pending 并由 UI 提供“使用远端 / 保留本地”。
+- Fetcher 成功仅表示响应可被传输层解码；Coordinator 必须用当前已初始化官方索引调用 Normalizer。
+- Normalizer 成功后，Coordinator 对候选波形/槽位复用 `WaveformContentValidator`、`WaveformCollectionValidator`、`FavoriteSlotValidator`；任一失败即拒绝该频道远端配置，禁止比较 hash 或写 pending。
+- 仅两侧 Snapshot 均有效时调用 `WaveformConfigSnapshotComparator`。等价时更新检查状态；不同才持久化 pending 并由 UI 提供“使用远端 / 保留本地”。
 
 
 **明确不负责的事项**
@@ -3389,10 +3413,10 @@ CustomWaveformIntegrityPlan
 
 **初始化审计规则**
 
-1. 每条 local custom 先调用 `WaveformContentValidator(context=persistedAudit, expectedKind=custom)`；名称为空、关键帧为空/越界、时序非法或身份/key 非法等不可播放内容没有 survivor，计划删除该波形及其槽位引用。
-2. 内容合格的 custom 按频道进入 `WaveformCollectionValidator(operation=persistedAudit)`：正式 `waveformKey` 重复、custom 与 official 或其他 custom 重名均形成冲突组。
-3. 每个可收敛冲突组调用 `WaveformDuplicateSurvivorSelector` 和 `WaveformDuplicateResolutionPlanner`。与最终已确认官方行同名时官方行为 survivor；其余冲突按 `updatedAt` 最新、ID 最大保留。删除 loser 的同频道槽位可重定向，跨频道/无法安全重定向的引用失效后由槽位流程清理。
-4. custom 数量超过编辑上限只记录 `customLimitExceededChannels` 与诊断，初始化不删除历史 custom；后续新增流程仍以该上限拒绝创建。
+- 每条 local custom 先调用 `WaveformContentValidator(context=persistedAudit, expectedKind=custom)`；名称为空、关键帧为空/越界、时序非法或身份/key 非法等不可播放内容没有 survivor，计划删除该波形及其槽位引用。
+- 内容合格的 custom 按频道进入 `WaveformCollectionValidator(operation=persistedAudit)`：正式 `waveformKey` 重复、custom 与 official 或其他 custom 重名均形成冲突组。
+- 每个可收敛冲突组调用 `WaveformDuplicateSurvivorSelector` 和 `WaveformDuplicateResolutionPlanner`。与最终已确认官方行同名时官方行为 survivor；其余冲突按 `updatedAt` 最新、ID 最大保留。删除 loser 的同频道槽位可重定向，跨频道/无法安全重定向的引用失效后由槽位流程清理。
+- custom 数量超过编辑上限只记录 `customLimitExceededChannels` 与诊断，初始化不删除历史 custom；后续新增流程仍以该上限拒绝创建。
 
 重复组按“正式 `waveformKey` → 显示名”的顺序处理：每轮先从活动集合中选 survivor、移除 loser，再用剩余活动集合构造下一轮冲突组。这样同一历史行同时参与 key、名称冲突时只会删除一次，也不会让两个独立分组给出相互矛盾的 survivor。
 
@@ -3545,10 +3569,10 @@ PersistedWaveformRowAuditResult
 
 **审计规则**
 
-1. `id` 必须为正数且在本次读取快照内唯一，`channel` 只能为 `swing` / `vibration`，`kind` 只能为 `official` / `custom`。任一条件不满足时，该行不进入领域波形集合，并为每个独立问题输出诊断；重复 ID 的所有行均拒绝，不猜测 survivor。
-2. 审计不对枚举值做 `trim`、大小写兼容或猜测映射；例如 `" swing "` 仍是未知频道。历史数据只能被明确诊断，不能被静默猜测为其他频道。
-3. 其余字段按原值构造领域 `Waveform`，再交由后续内容、集合、官方身份和重复项组件判断业务有效性；例如空名称、空 key、关键帧非法不属于本组件的拒绝范围。
-4. 输入关键帧和所有输出集合均不可变。组件不修改原始行，也不产生数据库操作或最终槽位布局。
+- `id` 必须为正数且在本次读取快照内唯一，`channel` 只能为 `swing` / `vibration`，`kind` 只能为 `official` / `custom`。任一条件不满足时，该行不进入领域波形集合，并为每个独立问题输出诊断；重复 ID 的所有行均拒绝，不猜测 survivor。
+- 审计不对枚举值做 `trim`、大小写兼容或猜测映射；例如 `" swing "` 仍是未知频道。历史数据只能被明确诊断，不能被静默猜测为其他频道。
+- 其余字段按原值构造领域 `Waveform`，再交由后续内容、集合、官方身份和重复项组件判断业务有效性；例如空名称、空 key、关键帧非法不属于本组件的拒绝范围。
+- 输入关键帧和所有输出集合均不可变。组件不修改原始行，也不产生数据库操作或最终槽位布局。
 
 **初始化接入位置**
 
@@ -3834,6 +3858,23 @@ ControllerProductEntryFacts
 | `isConnected` | 本产品唯一 runtime Device 为 `ready`，且不存在产品冲突。 | connecting、reconnecting、历史曾连接、扫描候选。 |
 
 该 Provider 只归约单个产品当前事实；它不决定产品是否可展示、不定义产品排序、不决定焦点、也不写入或停止输出。
+
+<br>
+<br>
+
+#### 4.5.5 共享预设控制状态 `PresetControlState`
+
+
+`PresetControlState` 是 Controller 应用层的预设控制状态及其协调边界。Controller 预设页和 Resonance 预设面板是同一个 `preset` 输出来源的两个入口：它们读写同一份状态，使用同一套输出组件，不能各自申请、持有或释放一套 grant。页面切换和重建不构成启动或停止操作。
+
+该状态的业务协调器是 preset 申请句柄的唯一持有者和取消者；两个页面只提交操作并订阅状态，页面 dispose 不取消共享申请。异步清理须核对请求身份、target 和意图代次，不能由旧回调取消新意图；详见 [Device 请求句柄的单一所有权](Device设备管理.md#26-设备控制)。
+
+- 状态包含用户意图、各产品和频道的波形及强度，以及按 exact target（`logicalDeviceId + connectionSessionId`）区分的请求、grant 和失败状态。用户意图与 Device 已授权事实分别保存；grant 和 session 仅为运行时引用，不持久化。
+- 用户启动或调整预设时，入口调用同一组件。组件立即发布启动中状态，以 `DeviceOutputOwner.preset` 逐 target 向 Device 申请；Device Policy 决定接管，组件不调用同步共鸣或 Story 的停止接口。各 target 独立获批、等待或失败，不假设多设备原子成功。
+- 获得与当前请求和 target 匹配的 grant 后才绑定相应波形生产者。组件持续订阅持有 grant 的 exact target 控制状态；进入交接、失权、会话失效或提交被拒绝时，停止对应生产者并丢弃绑定，按原因更新共享状态。旧 grant、旧订阅和迟到回调不得影响新请求或新 session。
+- UI 在用户操作时立即显示启动中；只有匹配 grant 获批才显示控制已开启。两个入口订阅同一结果，并可按 target 展示部分成功、被接管和失败原因；grant 不代表外设已确认物理动作。
+- 同一次用户启动遇到临时交接时可等待其完成并由 Device 重新仲裁；用户关闭、请求被替代、断连或 session 改变时取消等待，迟到获批必须释放且不得启动。被抢占或断连后的旧正强度不得仅因页面重建、设备恢复或状态回传而自动重新申请；重新启动需要明确用户操作。
+- 状态协调器只管理 preset 自身的意图、输出和 UI 投影；owner 优先级、停止顺序和 grant 有效性由 Device 负责。同步共鸣与 Story 的对应契约见 [输出来源控制状态](输出来源控制状态.md)。
 
 <br>
 <br>

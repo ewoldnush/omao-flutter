@@ -635,22 +635,8 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     OneControllerUiState uiState,
     ControllerProductConnectionView connectionFlow,
   ) {
-    final isStoryControl =
-        ref
-            .watch(
-              controllerProductOutputControlStateProvider(
-                ControllerProduct.omaoOne.productId,
-              ),
-            )
-            ?.activeOwner ==
-        DeviceOutputOwner.story;
-    final strengthEnabled = connectionFlow.isConnected && !isStoryControl;
-    final disabledHint =
-        isStoryControl
-            ? '剧情进行中，暂不可调整设备控制'
-            : connectionFlow.isConnected
-            ? '请先连接设备'
-            : '请先连接设备';
+    final strengthEnabled = connectionFlow.isConnected;
+    const disabledHint = '请先连接设备';
     final swingPresets = candidates.resolvedForChannel(WaveformChannel.swing);
     final vibrationPresets = candidates.resolvedForChannel(
       WaveformChannel.vibration,
@@ -672,10 +658,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
           onStrengthChanged:
               (index) => _setPresetSwingIntensity(_strengthValues[index]),
           isStrengthEnabled: strengthEnabled,
-          onStrengthDisabledInteraction:
-              isStoryControl
-                  ? _showStoryControlLockedToast
-                  : _showConnectRequiredToast,
+          onStrengthDisabledInteraction: _showConnectRequiredToast,
           strengthSemanticHint: disabledHint,
           strengthSemanticLabel: '摇摆强度',
           strengthSemanticsIdentifier:
@@ -699,10 +682,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
           onStrengthChanged:
               (index) => _setPresetVibrationIntensity(_strengthValues[index]),
           isStrengthEnabled: strengthEnabled,
-          onStrengthDisabledInteraction:
-              isStoryControl
-                  ? _showStoryControlLockedToast
-                  : _showConnectRequiredToast,
+          onStrengthDisabledInteraction: _showConnectRequiredToast,
           strengthSemanticHint: disabledHint,
           strengthSemanticLabel: '震动强度',
           strengthSemanticsIdentifier:
@@ -1108,21 +1088,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     // 该提示在屏幕可见期间只允许存在一份，避免连续拖动强度时重复叠加弹出。
     _isConnectRequiredToastVisible = true;
     TopBannerToast.show(context, message: '请先连接设备');
-    _connectRequiredToastTimer?.cancel();
-    _connectRequiredToastTimer = Timer(
-      TopBannerToast.defaultDuration + _topBannerExitAnimationDuration,
-      () {
-        _isConnectRequiredToastVisible = false;
-      },
-    );
-  }
-
-  void _showStoryControlLockedToast() {
-    if (!mounted || _isConnectRequiredToastVisible) {
-      return;
-    }
-    _isConnectRequiredToastVisible = true;
-    TopBannerToast.show(context, message: '剧情进行中，暂不可调整设备控制');
     _connectRequiredToastTimer?.cancel();
     _connectRequiredToastTimer = Timer(
       TopBannerToast.defaultDuration + _topBannerExitAnimationDuration,

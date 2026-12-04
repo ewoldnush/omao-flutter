@@ -17,7 +17,6 @@ import 'package:omao_app/features/device/application/connection/device_runtime_c
 import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
 import 'package:omao_app/features/device/application/control/device_control_actions.dart';
 import 'package:omao_app/features/device/application/control/device_control_target.dart';
-import 'package:omao_app/features/device/application/control/device_output_contract.dart';
 import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 
 void main() {
@@ -180,11 +179,11 @@ void main() {
               _readyRuntime(OmaoProductId.omaoMio, logicalDeviceId: 'mio'),
             ]),
           ),
-          controllerProductOutputControlStateProvider.overrideWith(
+          controllerPresetControlStateProvider.overrideWith(
             (ref, product) =>
                 product == OmaoProductId.omaoMio
-                    ? _grantedPresetOutput(logicalDeviceId: 'mio')
-                    : null,
+                    ? _grantedPresetState(logicalDeviceId: 'mio')
+                    : const PresetControlState(),
           ),
           mioControllerStateNotifierProvider.overrideWith(
             _PositiveMioControllerStateNotifier.new,
@@ -221,8 +220,8 @@ void main() {
               _readyRuntime(OmaoProductId.omaoMio, logicalDeviceId: 'mio'),
             ]),
           ),
-          controllerProductOutputControlStateProvider.overrideWith(
-            (ref, product) => null,
+          controllerPresetControlStateProvider.overrideWith(
+            (ref, product) => const PresetControlState(),
           ),
           controllerProductPageBuilderProvider.overrideWithValue(
             (_, product) =>
@@ -508,35 +507,19 @@ DeviceRuntimeSnapshot _readyRuntime(
   product: product,
 );
 
-DeviceOutputControlState _grantedPresetOutput({
-  required String logicalDeviceId,
-}) => DeviceOutputControlState.granted(
-  DeviceOutputGrant.internal(
-    id: DeviceOutputGrantId(),
-    target: DeviceSignalControlTarget(
-      logicalDeviceId: logicalDeviceId,
-      connectionSessionId: 1,
-    ),
-    owner: DeviceOutputOwner.preset,
-    output: const _NoopDeviceOutput(),
-  ),
-);
+PresetControlState _grantedPresetState({required String logicalDeviceId}) =>
+    PresetControlState(
+      target: DeviceSignalControlTarget(
+        logicalDeviceId: logicalDeviceId,
+        connectionSessionId: 1,
+      ),
+      status: PresetControlStatus.granted,
+      grantId: DeviceOutputGrantId(),
+    );
 
 class _PositiveMioControllerStateNotifier extends MioControllerStateNotifier {
   @override
   MioControllerUiState build() => const MioControllerUiState(intensity: 66);
-}
-
-class _NoopDeviceOutput implements DeviceSignalOutput {
-  const _NoopDeviceOutput();
-
-  @override
-  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async =>
-      const DeviceOutputSubmissionResult.accepted();
-
-  @override
-  Future<DeviceOutputSubmissionResult> submitIdle() async =>
-      const DeviceOutputSubmissionResult.accepted();
 }
 
 class _FakeRuntimeCatalog implements DeviceConnectionRuntimeCatalog {

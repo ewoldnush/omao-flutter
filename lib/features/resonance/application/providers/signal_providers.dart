@@ -14,6 +14,7 @@ import '../../../../core/storage/file_manager.dart';
 import '../../../controller/application/providers/controller_providers.dart';
 import '../../../device/application/control/device_control_actions.dart';
 import '../../../device/application/control/device_output_contract.dart';
+import '../../../device/application/control/device_control_target.dart';
 import '../../domain/models/signal_timeline.dart';
 import '../services/resonance_output_coordinator.dart';
 import '../services/signal_sync_service.dart';
@@ -66,6 +67,17 @@ final resonanceOutputActiveProvider = Provider<bool>((ref) {
       ResonanceControlMode.resonance;
 });
 
+/// Entering the synchronous panel does not itself resume output. Resonance
+/// reacquires its per-session grants only after a user has set at least one
+/// synchronous strength above zero.
+final resonanceOutputRequestedProvider = Provider<bool>((ref) {
+  if (!ref.watch(resonanceOutputActiveProvider)) return false;
+  final intensity = ref.watch(resonanceIntensityNotifierProvider);
+  return intensity.swing > 0 ||
+      intensity.vibration > 0 ||
+      intensity.mioSuction > 0;
+});
+
 /// Products for which Resonance currently owns an output grant.
 ///
 /// Slider changes are output intent, not merely local UI state.  This stream
@@ -73,24 +85,24 @@ final resonanceOutputActiveProvider = Provider<bool>((ref) {
 /// granted the corresponding product (and disables it again on revocation).
 final resonanceGrantedProductsProvider =
     StreamProvider.autoDispose<Set<OmaoProductId>>((ref) {
-      final router = ref.watch(resonanceSignalOutputProvider);
+      final coordinator = ref.watch(resonanceOutputCoordinatorProvider);
       late final StreamController<Set<OmaoProductId>> controller;
 
-      void emit() {
+      void emit(ResonanceSyncState state) {
         controller.add({
           for (final product in OmaoProductId.values)
-            if (router.hasGrantForProduct(
-              product,
-              owner: DeviceOutputOwner.resonance,
-            ))
-              product,
+            if (state.isGrantedFor(product)) product,
         });
       }
 
-      controller = StreamController<Set<OmaoProductId>>(onListen: emit);
-      router.addGrantListener(emit);
+      controller = StreamController<Set<OmaoProductId>>(
+        onListen: () {
+          emit(coordinator.state);
+        },
+      );
+      final subscription = coordinator.states.listen(emit);
       ref.onDispose(() {
-        router.removeGrantListener(emit);
+        unawaited(subscription.cancel());
         unawaited(controller.close());
       });
       return controller.stream;
@@ -121,6 +133,13 @@ final resonanceControllerPresetReconciliationProvider = Provider<void>((ref) {
       final latestMode = ref.read(resonanceControlModeProvider);
       if (latestMode != ResonanceControlMode.story &&
           latestMode != ResonanceControlMode.preset) {
+        // Controller has taken over output ownership. Its preset state is the
+        // only state that may remain visible; retaining a synchronous
+        // intensity here would make it reappear and resume output when the
+        // user later returns to Resonance without making a new adjustment.
+        ref
+            .read(resonanceIntensityNotifierProvider.notifier)
+            .resetIntensities();
         ref.read(resonanceControlModeProvider.notifier).state =
             ResonanceControlMode.preset;
       }
@@ -144,37 +163,43 @@ final resonanceOutputLifecycleProvider = Provider<void>((ref) {
   final service = ref.read(signalSyncServiceProvider);
   final coordinator = ref.read(resonanceOutputCoordinatorProvider);
 
-  ref.listen<ResonanceControlMode>(resonanceControlModeProvider, (_, mode) {
-    final owner = switch (mode) {
-      ResonanceControlMode.resonance => DeviceOutputOwner.resonance,
-      // Controller is the only preset-output owner. Resonance's preset mode
-      // is presentation intent and must release any prior sync grant.
-      ResonanceControlMode.preset => null,
-      ResonanceControlMode.off || ResonanceControlMode.story => null,
-    };
+  ref.listen<ResonanceControlMode>(resonanceControlModeProvider, (_, __) {
+    final outputRequested = ref.read(resonanceOutputRequestedProvider);
     final targets = ref
         .read(resonanceReadyProductRuntimesProvider)
         .expand((group) => group.runtimes)
         .map(ResonanceOutputTarget.fromRuntime);
-    unawaited(coordinator.synchronize(owner: owner, targets: targets));
+    unawaited(
+      coordinator.synchronize(
+        outputRequested: outputRequested,
+        targets: targets,
+      ),
+    );
   }, fireImmediately: true);
   ref.listen(resonanceReadyProductRuntimesProvider, (_, groups) {
-    final mode = ref.read(resonanceControlModeProvider);
-    final owner = switch (mode) {
-      ResonanceControlMode.resonance => DeviceOutputOwner.resonance,
-      ResonanceControlMode.preset => null,
-      ResonanceControlMode.off || ResonanceControlMode.story => null,
-    };
+    final outputRequested = ref.read(resonanceOutputRequestedProvider);
     final targets = groups
         .expand((group) => group.runtimes)
         .map(ResonanceOutputTarget.fromRuntime);
-    unawaited(coordinator.synchronize(owner: owner, targets: targets));
+    unawaited(
+      coordinator.synchronize(
+        outputRequested: outputRequested,
+        targets: targets,
+      ),
+    );
   });
-  ref.listen<bool>(resonanceOutputActiveProvider, (_, active) {
-    if (!active) service.stop();
+  ref.listen<bool>(resonanceOutputRequestedProvider, (_, requested) {
+    final targets = ref
+        .read(resonanceReadyProductRuntimesProvider)
+        .expand((group) => group.runtimes)
+        .map(ResonanceOutputTarget.fromRuntime);
+    unawaited(
+      coordinator.synchronize(outputRequested: requested, targets: targets),
+    );
+    if (!requested) service.stop();
   });
   ref.listen(playerStateNotifierProvider, (previous, next) {
-    if (!ref.read(resonanceOutputActiveProvider)) return;
+    if (!ref.read(resonanceOutputRequestedProvider)) return;
     if (next.isPlaying) {
       service.resume();
     } else {
@@ -257,8 +282,8 @@ SignalSyncService signalSyncService(Ref ref) {
     }
   }
 
-  ref.listen<bool>(resonanceOutputActiveProvider, (previous, active) {
-    if (!active) {
+  ref.listen<bool>(resonanceOutputRequestedProvider, (previous, requested) {
+    if (!requested) {
       service.stop();
       return;
     }
@@ -267,8 +292,22 @@ SignalSyncService signalSyncService(Ref ref) {
       unawaited(startForCurrentEntry(player.currentEntry!.id));
     }
   });
+  ref.listen<bool>(resonanceOutputActiveProvider, (_, active) {
+    if (!active) {
+      service.stop();
+      return;
+    }
+    final player = ref.read(playerStateNotifierProvider);
+    // Keep the existing paused-entry preload optimization, but never start a
+    // playing sync loop until a user has requested non-zero strength.
+    if (!ref.read(resonanceOutputRequestedProvider) &&
+        !player.isPlaying &&
+        player.currentEntry != null) {
+      unawaited(startForCurrentEntry(player.currentEntry!.id));
+    }
+  });
   ref.listen(playerStateNotifierProvider, (previous, next) {
-    if (!ref.read(resonanceOutputActiveProvider)) return;
+    if (!ref.read(resonanceOutputRequestedProvider)) return;
     if (!next.isPlaying) {
       service.pause();
     } else if (next.currentEntry != null) {
@@ -304,26 +343,20 @@ class ResonanceSignalOutputRouter implements ResonanceProductSignalOutput {
   var _active = true;
   Map<String, ResonanceRoutedOutputGrant> _grants =
       const <String, ResonanceRoutedOutputGrant>{};
-  final Set<void Function()> _grantListeners = <void Function()>{};
+  final Set<void Function(DeviceSignalControlTarget)> _rejectedGrantListeners =
+      <void Function(DeviceSignalControlTarget)>{};
 
-  bool hasGrantForProduct(OmaoProductId product, {DeviceOutputOwner? owner}) =>
-      _active &&
-      _grants.values.any(
-        (grant) =>
-            grant.product == product &&
-            (owner == null || grant.grant.owner == owner),
-      );
+  void addRejectedGrantListener(
+    void Function(DeviceSignalControlTarget) listener,
+  ) => _rejectedGrantListeners.add(listener);
 
-  void addGrantListener(void Function() listener) =>
-      _grantListeners.add(listener);
-
-  void removeGrantListener(void Function() listener) =>
-      _grantListeners.remove(listener);
+  void removeRejectedGrantListener(
+    void Function(DeviceSignalControlTarget) listener,
+  ) => _rejectedGrantListeners.remove(listener);
 
   void deactivate() {
     _active = false;
     _grants = const <String, ResonanceRoutedOutputGrant>{};
-    _notifyGrantListeners();
   }
 
   void replaceGrants(Iterable<ResonanceRoutedOutputGrant> grants) {
@@ -331,12 +364,13 @@ class ResonanceSignalOutputRouter implements ResonanceProductSignalOutput {
     _grants = Map<String, ResonanceRoutedOutputGrant>.unmodifiable({
       for (final routed in grants) routed.grant.target.key: routed,
     });
-    _notifyGrantListeners();
   }
 
-  void _notifyGrantListeners() {
-    for (final listener in List<void Function()>.of(_grantListeners)) {
-      listener();
+  void _notifyRejectedGrant(DeviceSignalControlTarget target) {
+    for (final listener in List<void Function(DeviceSignalControlTarget)>.of(
+      _rejectedGrantListeners,
+    )) {
+      listener(target);
     }
   }
 
@@ -374,6 +408,11 @@ class ResonanceSignalOutputRouter implements ResonanceProductSignalOutput {
         (routed) => routed.grant.output.submit(_frameFor(routed, frame)),
       ),
     );
+    for (var index = 0; index < results.length; index++) {
+      if (results[index].status != DeviceOutputSubmissionStatus.accepted) {
+        _notifyRejectedGrant(grants[index].grant.target);
+      }
+    }
     return results.any(
           (result) => result.status == DeviceOutputSubmissionStatus.accepted,
         )

@@ -18,6 +18,7 @@ void main() {
       ResonanceControlMode.resonance,
     );
     expect(container.read(resonanceOutputActiveProvider), isTrue);
+    expect(container.read(resonanceOutputRequestedProvider), isFalse);
   });
 
   test('resonance.control-mode.selects-preset', () {
@@ -49,6 +50,13 @@ void main() {
 
     container.read(resonanceControlModeProvider.notifier).state =
         ResonanceControlMode.resonance;
+    final resonanceIntensity = container.read(
+      resonanceIntensityNotifierProvider.notifier,
+    );
+    resonanceIntensity
+      ..setSwingIntensity(33)
+      ..setVibrationIntensity(66)
+      ..setMioSuctionIntensity(100);
     container.read(resonanceControllerPresetReconciliationProvider);
 
     (container.read(oneControllerStateNotifierProvider.notifier)
@@ -61,6 +69,11 @@ void main() {
       container.read(resonanceControlModeProvider),
       ResonanceControlMode.preset,
     );
+    expect(container.read(resonanceIntensityNotifierProvider), (
+      swing: 0,
+      vibration: 0,
+      mioSuction: 0,
+    ));
   });
 
   test('resonance.control-mode.reentry-reconciles-controller-preset', () async {
@@ -133,6 +146,21 @@ void main() {
       vibration: 66,
       mioSuction: 100,
     ));
+  });
+
+  test('resonance.sync-output-is-requested-only-by-nonzero-strength', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(resonanceControlModeProvider.notifier).state =
+        ResonanceControlMode.resonance;
+
+    expect(container.read(resonanceOutputRequestedProvider), isFalse);
+
+    container
+        .read(resonanceIntensityNotifierProvider.notifier)
+        .setMioSuctionIntensity(33);
+
+    expect(container.read(resonanceOutputRequestedProvider), isTrue);
   });
 }
 

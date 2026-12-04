@@ -7,8 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/platform/unity_bridge.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
@@ -34,10 +32,6 @@ void main() {
     (tester) async {
       final unityBridge = _FakeUnityBridge();
       final manager = _FakeBleConnectionManager();
-      final arbitrator = BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      );
       var showStoryMenuCalls = 0;
       var deviceHistoryReads = 0;
       final auth = _VerifiedAuthNotifier();
@@ -71,7 +65,6 @@ void main() {
         await controlLeaseCoordinator.dispose();
         lifecycle.dispose();
         unityBridge.dispose();
-        arbitrator.dispose();
         manager.dispose();
       });
 
@@ -106,10 +99,6 @@ void main() {
   ) async {
     final unityBridge = _FakeUnityBridge();
     final manager = _FakeBleConnectionManager();
-    final arbitrator = BleSignalArbitrator.forTestTarget(
-      transport: manager,
-      profile: LegacyDualMotorBleDeviceProfile(),
-    );
     final lifecycle = SessionLifecycle()..beginSession('story-user');
     var exitCalls = 0;
     var showFlutterCalls = 0;
@@ -139,7 +128,6 @@ void main() {
       lifecycle.dispose();
       service.dispose();
       unityBridge.dispose();
-      arbitrator.dispose();
       manager.dispose();
     });
 
@@ -173,10 +161,6 @@ void main() {
   ) async {
     final unityBridge = _FakeUnityBridge();
     final manager = _FakeBleConnectionManager();
-    final arbitrator = BleSignalArbitrator.forTestTarget(
-      transport: manager,
-      profile: LegacyDualMotorBleDeviceProfile(),
-    );
     final lifecycle = SessionLifecycle()..beginSession('story-user');
     var exitCalls = 0;
     var showUnityCalls = 0;
@@ -207,7 +191,6 @@ void main() {
       lifecycle.dispose();
       service.dispose();
       unityBridge.dispose();
-      arbitrator.dispose();
       manager.dispose();
     });
 
@@ -240,10 +223,6 @@ void main() {
   testWidgets('story.control.exit-paths.release-durable-lease', (tester) async {
     final unityBridge = _FakeUnityBridge();
     final manager = _FakeBleConnectionManager();
-    final arbitrator = BleSignalArbitrator.forTestTarget(
-      transport: manager,
-      profile: LegacyDualMotorBleDeviceProfile(),
-    );
     var exitCalls = 0;
     final sentMessages = <UnityMessage>[];
     final lifecycle = SessionLifecycle()..beginSession('story-user');
@@ -304,7 +283,6 @@ void main() {
       lifecycle.dispose();
       service.dispose();
       unityBridge.dispose();
-      arbitrator.dispose();
       manager.dispose();
       container.dispose();
     });
@@ -378,10 +356,6 @@ void main() {
     (tester) async {
       final unityBridge = _FakeUnityBridge();
       final manager = _FakeBleConnectionManager();
-      final arbitrator = BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      );
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       var exitCalls = 0;
       final sentMessages = <UnityMessage>[];
@@ -436,7 +410,6 @@ void main() {
         lifecycle.dispose();
         service.dispose();
         unityBridge.dispose();
-        arbitrator.dispose();
         manager.dispose();
         container.dispose();
       });
@@ -489,131 +462,123 @@ void main() {
     },
   );
 
-  testWidgets(
-    'story.control.recreated-service.return.restores-ble-arbitration',
-    (tester) async {
-      final storageNotifier = _RebuildableUserStorageNotifier(
-        _NoopUserStorageService(),
-      );
-      final unityBridge = UnityBridge();
-      final manager = _FakeBleConnectionManager();
-      final arbitrator = BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      );
-      final lifecycle = SessionLifecycle()..beginSession('story-user');
-      arbitrator.activateSessionOutput(sessionGeneration: lifecycle.generation);
-      final services = <StoryBridgeService>[];
-      final surfaceTransitions = <String>[];
-      var showUnityCalls = 0;
-      late ProviderContainer container;
-      final router = GoRouter(
-        initialLocation: '/',
-        routes: [
-          GoRoute(
-            path: '/',
-            builder:
-                (_, _) => Builder(
-                  builder:
-                      (context) => ElevatedButton(
-                        onPressed: () => context.push('/story'),
-                        child: const Text('open-story'),
-                      ),
-                ),
-          ),
-          GoRoute(path: '/story', builder: (_, _) => const StoryScreen()),
-        ],
-      );
-
-      StoryBridgeService createRebuildableService(Ref ref) {
-        // Production StoryBridgeService depends on user storage. Keeping this
-        // test double dependent on the same notifier makes its identity turn
-        // over on the storage transition while StoryScreen retains its old
-        // read instance, which is the failure topology seen in production.
-        ref.watch(userStorageNotifierProvider);
-        final serviceIndex = services.length + 1;
-        final service = StoryBridgeService(
-          unityMessages: unityBridge.messages,
-          sendToUnity: (_) async {},
-          showUnity: () async => showUnityCalls++,
-          showFlutter: () async {},
-          initUnityEngine: () async {},
-          storyRepository: _FakeStoryRepository(),
-          invalidateStoryProgress: (_, _) {},
-          invalidateStoryCheckpoints: (_) {},
-          onUnitySurfaceVisibilityChanged:
-              (visible) => surfaceTransitions.add('$serviceIndex:$visible'),
-          listenToUnityMessages: false,
-        );
-        services.add(service);
-        ref.onDispose(service.dispose);
-        return service;
-      }
-
-      container = ProviderContainer(
-        overrides: [
-          userStorageNotifierProvider.overrideWith(() => storageNotifier),
-          unityBridgeProvider.overrideWithValue(unityBridge),
-          storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
-          bleSignalArbitratorProvider.overrideWithValue(arbitrator),
-          sessionLifecycleProvider.overrideWithValue(lifecycle),
-          storyBridgeServiceProvider.overrideWith(createRebuildableService),
-          authNotifierProvider.overrideWith(_VerifiedAuthNotifier.new),
-          hasEverConnectedDeviceProvider.overrideWith((_) async => true),
-        ],
-      );
-      addTearDown(() async {
-        router.dispose();
-        container.dispose();
-        unityBridge.dispose();
-        arbitrator.dispose();
-        manager.dispose();
-        lifecycle.dispose();
-      });
-
-      final firstService = container.read(storyBridgeServiceProvider);
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp.router(routerConfig: router),
+  testWidgets('story.control.recreated-service.return.restores-story-control', (
+    tester,
+  ) async {
+    final storageNotifier = _RebuildableUserStorageNotifier(
+      _NoopUserStorageService(),
+    );
+    final unityBridge = UnityBridge();
+    final manager = _FakeBleConnectionManager();
+    final lifecycle = SessionLifecycle()..beginSession('story-user');
+    final services = <StoryBridgeService>[];
+    final surfaceTransitions = <String>[];
+    var showUnityCalls = 0;
+    late ProviderContainer container;
+    final router = GoRouter(
+      initialLocation: '/',
+      routes: [
+        GoRoute(
+          path: '/',
+          builder:
+              (_, _) => Builder(
+                builder:
+                    (context) => ElevatedButton(
+                      onPressed: () => context.push('/story'),
+                      child: const Text('open-story'),
+                    ),
+              ),
         ),
+        GoRoute(path: '/story', builder: (_, _) => const StoryScreen()),
+      ],
+    );
+
+    StoryBridgeService createRebuildableService(Ref ref) {
+      // Production StoryBridgeService depends on user storage. Keeping this
+      // test double dependent on the same notifier makes its identity turn
+      // over on the storage transition while StoryScreen retains its old
+      // read instance, which is the failure topology seen in production.
+      ref.watch(userStorageNotifierProvider);
+      final serviceIndex = services.length + 1;
+      final service = StoryBridgeService(
+        unityMessages: unityBridge.messages,
+        sendToUnity: (_) async {},
+        showUnity: () async => showUnityCalls++,
+        showFlutter: () async {},
+        initUnityEngine: () async {},
+        storyRepository: _FakeStoryRepository(),
+        invalidateStoryProgress: (_, _) {},
+        invalidateStoryCheckpoints: (_) {},
+        onUnitySurfaceVisibilityChanged:
+            (visible) => surfaceTransitions.add('$serviceIndex:$visible'),
+        listenToUnityMessages: false,
       );
-      await tester.tap(find.text('open-story'));
-      await tester.pump();
-      await tester.pump();
+      services.add(service);
+      ref.onDispose(service.dispose);
+      return service;
+    }
 
-      expect(find.byType(StoryScreen), findsOneWidget);
-      expect(showUnityCalls, 1);
+    container = ProviderContainer(
+      overrides: [
+        userStorageNotifierProvider.overrideWith(() => storageNotifier),
+        unityBridgeProvider.overrideWithValue(unityBridge),
+        storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
+        sessionLifecycleProvider.overrideWithValue(lifecycle),
+        storyBridgeServiceProvider.overrideWith(createRebuildableService),
+        authNotifierProvider.overrideWith(_VerifiedAuthNotifier.new),
+        hasEverConnectedDeviceProvider.overrideWith((_) async => true),
+      ],
+    );
+    addTearDown(() async {
+      router.dispose();
+      container.dispose();
+      unityBridge.dispose();
+      manager.dispose();
+      lifecycle.dispose();
+    });
 
-      storageNotifier.markLoading();
-      await tester.pump();
-      storageNotifier.markReady();
-      await tester.pump();
-      await tester.pump();
-      final rebuiltService = container.read(storyBridgeServiceProvider);
+    final firstService = container.read(storyBridgeServiceProvider);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.tap(find.text('open-story'));
+    await tester.pump();
+    await tester.pump();
 
-      expect(identical(rebuiltService, firstService), isFalse);
-      expect(services, hasLength(greaterThanOrEqualTo(2)));
+    expect(find.byType(StoryScreen), findsOneWidget);
+    expect(showUnityCalls, 1);
 
-      await _emitNativeUnityMessage(
-        const UnityMessage(type: UnityToFlutterMessages.requestExit),
-      );
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
+    storageNotifier.markLoading();
+    await tester.pump();
+    storageNotifier.markReady();
+    await tester.pump();
+    await tester.pump();
+    final rebuiltService = container.read(storyBridgeServiceProvider);
 
-      expect(find.byType(StoryScreen), findsNothing);
-      expect(
-        container.read(storyControlLeaseCoordinatorProvider).currentLease,
-        isNull,
-      );
-      expect(
-        surfaceTransitions,
-        contains('${services.indexOf(rebuiltService) + 1}:false'),
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+    expect(identical(rebuiltService, firstService), isFalse);
+    expect(services, hasLength(greaterThanOrEqualTo(2)));
+
+    await _emitNativeUnityMessage(
+      const UnityMessage(type: UnityToFlutterMessages.requestExit),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(StoryScreen), findsNothing);
+    expect(
+      container.read(storyControlLeaseCoordinatorProvider).currentLease,
+      isNull,
+    );
+    expect(
+      surfaceTransitions,
+      contains('${services.indexOf(rebuiltService) + 1}:false'),
+    );
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Future<void> _emitNativeUnityMessage(UnityMessage message) async {

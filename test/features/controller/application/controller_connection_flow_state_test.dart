@@ -79,6 +79,110 @@ void main() {
     }
   });
 
+  test('controller.preset-control-state.hides-device-arbitration-facts', () {
+    const sourceFile =
+        'lib/features/controller/application/providers/controller_providers.dart';
+    final source = File(sourceFile).readAsStringSync();
+    final stateStart = source.indexOf('class PresetControlState');
+    final stateEnd = source.indexOf(
+      'class ControllerPresetOutputControl',
+      stateStart,
+    );
+    final stateSource = source.substring(stateStart, stateEnd);
+
+    expect(stateSource, contains('DeviceOutputGrantId? grantId'));
+    for (final internalFact in const <String>[
+      'DeviceOutputControlState',
+      'activeOwner',
+      'activeGrantId',
+      'requestGeneration',
+    ]) {
+      expect(
+        stateSource,
+        isNot(contains(internalFact)),
+        reason:
+            'PresetControlState must publish only its own source projection, '
+            'not Device arbitration facts.',
+      );
+    }
+  });
+
+  test(
+    'feature.source-coordinators-are-the-only-raw-output-state-listeners',
+    () {
+      const featureRoots = <String>[
+        'lib/features/controller',
+        'lib/features/resonance',
+        'lib/features/story',
+      ];
+      const rawStateReferences = <String>[
+        'DeviceOutputControlState',
+        'watchOutputState(',
+      ];
+      const rawStateProviders = <String>[
+        'deviceOutputControlStateProvider',
+        'deviceOutputSessionStateProvider',
+      ];
+
+      for (final root in featureRoots) {
+        for (final entity in Directory(root).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final source = entity.readAsStringSync();
+          for (final provider in rawStateProviders) {
+            expect(
+              source,
+              isNot(contains(provider)),
+              reason:
+                  '${entity.path} must consume its source projection, not a raw '
+                  'Device output-state provider.',
+            );
+          }
+          final allowedRange = switch (entity.path) {
+            'lib/features/controller/application/providers/'
+                'controller_providers.dart' =>
+              (
+                start: source.indexOf('class ControllerPresetOutputControl'),
+                end: source.indexOf('class ControllerSelectedDeviceContext'),
+              ),
+            'lib/features/resonance/application/services/'
+                'resonance_output_coordinator.dart' =>
+              (
+                start: source.indexOf('class ResonanceOutputCoordinator'),
+                end: source.indexOf('enum ResonanceTargetSyncStatus'),
+              ),
+            'lib/features/story/application/providers/story_providers.dart' => (
+              start: source.indexOf(
+                'final storyControlLeaseCoordinatorProvider',
+              ),
+              end: source.indexOf('@riverpod\nStoryRepository'),
+            ),
+            _ => null,
+          };
+          for (final reference in rawStateReferences) {
+            var occurrence = source.indexOf(reference);
+            while (occurrence != -1) {
+              final isCoordinatorInternal =
+                  allowedRange != null &&
+                  occurrence >= allowedRange.start &&
+                  occurrence < allowedRange.end;
+              expect(
+                isCoordinatorInternal,
+                isTrue,
+                reason:
+                    '${entity.path} must not observe raw Device output state '
+                    'outside its source coordinator.',
+              );
+              occurrence = source.indexOf(
+                reference,
+                occurrence + reference.length,
+              );
+            }
+          }
+        }
+      }
+    },
+  );
+
   test('device.runtime-contracts.removes-global-current-selection', () {
     const runtimeFiles = <String>[
       'lib/features/device/application/connection/device_runtime_store.dart',
@@ -229,6 +333,19 @@ void main() {
       expect(view.productLogicalDeviceId, isNull);
     },
   );
+  test('controller.preset-output-control.owns-a-fixed-device-owner', () {
+    final source =
+        File(
+          'lib/features/controller/application/providers/'
+          'controller_providers.dart',
+        ).readAsStringSync();
+
+    expect(source, contains('owner: DeviceOutputOwner.preset'));
+    expect(
+      source,
+      isNot(contains('setEnabled(bool enabled, DeviceOutputOwner')),
+    );
+  });
 }
 
 class _RuntimeCatalog implements DeviceConnectionRuntimeCatalog {

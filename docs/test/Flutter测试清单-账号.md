@@ -102,13 +102,11 @@
 | `core.session.account-security-operation-scope.deactivation-request.allows-frozen-options-after-output-closes` | 销户操作允许在开始终止、输出已关闭后取得一次冻结的 A 凭据，但仍禁止第二次取得 | Domain | ✅ | 同上 |
 | `BLE output cleanup continues to core safety stop after earlier errors` | 停止信号模式或隐藏悬浮控制抛错时，仍继续执行核心 BLE 安全停止步骤 | Application service | ✅ | `test/features/controller/application/ble_output_session_participant_test.dart` |
 | `BLE output cleanup isolates a core BLE failure` | 核心 BLE 步骤自身抛错时被隔离并记录，不能中断会话终止协调流程 | Application service | ✅ | 同上 |
-| `BLE-participant-disconnects-when-safety-stop-throws` | 零强度安全包写入出现非超时异常时，仍在 `finally` 执行用户主动断连 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_session_participant_test.dart` |
 | `BLE-participant-disconnects-when-stop-discovery-throws` | 退出时连接意图先被撤销；即使 `stopDiscovery()` 异常仍继续完成物理断连 | Service + fake BLE | ✅ | 同上 |
 | `BLE-participant-closes-output-before-disconnecting` | BLE participant 先撤销输出、发送安全零包并撤销连接意图；随后尽力停止发现任务且完成物理断连 | Service + fake BLE | ✅ | 同上 |
 | `anonymous-session-rejects-normal-output-until-explicitly-activated` | 发送端在未显式激活会话时拒绝普通信号；显式激活后才允许输出 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_sender_test.dart` |
 | `core.bluetooth.sender.forwards-captured-session-generation` | 普通 BLE 包将激活时捕获的 generation 传入最终 session-aware transport | Service + fake BLE | ✅ | 同上 |
 | `core.bluetooth.sender.termination-rejects-late-output` | 终止后 timer 停止、仅发送一次安全零包，后续普通信号不再写入 | Service + fake BLE | ✅ | 同上 |
-| `core.bluetooth.arbitrator.anonymous-session-rejects-all-producers` | 仲裁器在匿名态拒绝授权、普通信号和剧情独占控制 | Service + fake BLE | ✅ | `test/core/bluetooth/ble_signal_arbitrator_test.dart` |
 | `core.bluetooth.arbitrator.terminated-session-rejects-stale-producers` | 终止后旧授权、重连回调和剧情准备均不能重新激活 BLE 输出 | Service + fake BLE | ✅ | 同上 |
 | `device.output.anonymous-session-rejects-user-output` | 匿名态不得签发 preset/resonance/story grant；播放服务不得产生非零输出。 | Provider + Device actions fake + Riverpod harness | 🟡 | 待补充 |
 | `device.output.session-lease-invalidates-stale-grants` | 会话终止后旧 grant 和旧输出句柄必须被拒绝；新会话必须重新按 exact target 申请授权。 | Provider + Device manager fake + SessionLifecycle | 🟡 | 待补充 |

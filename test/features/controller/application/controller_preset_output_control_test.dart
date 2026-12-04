@@ -74,12 +74,13 @@ void main() {
     addTearDown(player.dispose);
 
     expect(await control.setEnabled(true), isTrue);
-    control.handleOutputState(
+    actions.emitState(
       const DeviceOutputControlState.revoked(
         target,
         DeviceOutputRevocationReason.connectionLost,
       ),
     );
+    await Future<void>.delayed(Duration.zero);
 
     expect(player.target, isNull);
     expect(await control.setEnabled(true), isTrue);
@@ -88,6 +89,140 @@ void main() {
       (target, DeviceOutputOwner.preset),
     ]);
   });
+
+  test(
+    'controller.output-grant.same-owner-new-grant-detaches-old-output',
+    () async {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'one',
+        connectionSessionId: 7,
+      );
+      final actions = _RecordingActions();
+      final player = WaveformPlayerService();
+      final control = ControllerPresetOutputControl(
+        actions: actions,
+        targetAvailability:
+            () => const DeviceTargetAvailable(
+              target: target,
+              product: OmaoProductId.omaoOne,
+            ),
+        player: player,
+      );
+      addTearDown(player.dispose);
+
+      await control.setEnabled(true);
+      final replacement = DeviceOutputGrant.internal(
+        id: DeviceOutputGrantId(),
+        target: target,
+        owner: DeviceOutputOwner.preset,
+        output: actions.output,
+      );
+      control.handleOutputState(DeviceOutputControlState.granted(replacement));
+
+      expect(player.target, isNull);
+    },
+  );
+
+  test(
+    'controller.preset-state.separates-granted-from-preempted-intent',
+    () async {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'one',
+        connectionSessionId: 7,
+      );
+      final actions = _RecordingActions();
+      final states = <PresetControlState>[];
+      final player = WaveformPlayerService();
+      final control = ControllerPresetOutputControl(
+        actions: actions,
+        targetAvailability:
+            () => const DeviceTargetAvailable(
+              target: target,
+              product: OmaoProductId.omaoOne,
+            ),
+        player: player,
+        onStateChanged: states.add,
+      );
+      addTearDown(player.dispose);
+
+      await control.setEnabled(true);
+      expect(states.last.isAuthorized, isTrue);
+      expect(states.last.status, PresetControlStatus.granted);
+
+      actions.emitState(
+        const DeviceOutputControlState.revoked(
+          target,
+          DeviceOutputRevocationReason.replaced,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(states.last.isAuthorized, isFalse);
+      expect(states.last.status, PresetControlStatus.preempted);
+    },
+  );
+
+  test('controller.preset-state.projects-requesting-and-rejected', () async {
+    const target = DeviceSignalControlTarget(
+      logicalDeviceId: 'one',
+      connectionSessionId: 7,
+    );
+    final actions =
+        _RecordingActions()
+          ..rejection = DeviceOutputRejectionReason.targetUnavailable;
+    final states = <PresetControlState>[];
+    final player = WaveformPlayerService();
+    final control = ControllerPresetOutputControl(
+      actions: actions,
+      targetAvailability:
+          () => const DeviceTargetAvailable(
+            target: target,
+            product: OmaoProductId.omaoOne,
+          ),
+      player: player,
+      onStateChanged: states.add,
+    );
+    addTearDown(player.dispose);
+
+    final enabled = control.setEnabled(true);
+    expect(states.last.status, PresetControlStatus.requesting);
+
+    expect(await enabled, isFalse);
+    expect(states.last.status, PresetControlStatus.unavailable);
+    expect(
+      states.last.rejectionReason,
+      DeviceOutputRejectionReason.targetUnavailable,
+    );
+  });
+
+  test(
+    'controller.output-grant.temporary-null-state-keeps-held-grant',
+    () async {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'one',
+        connectionSessionId: 7,
+      );
+      final actions = _RecordingActions();
+      final player = WaveformPlayerService();
+      final control = ControllerPresetOutputControl(
+        actions: actions,
+        targetAvailability:
+            () => const DeviceTargetAvailable(
+              target: target,
+              product: OmaoProductId.omaoOne,
+            ),
+        player: player,
+      );
+      addTearDown(player.dispose);
+
+      await control.setEnabled(true);
+      control.handleOutputState(null);
+
+      expect(player.target, target);
+      expect(await control.setEnabled(true), isTrue);
+      expect(actions.acquisitions, [(target, DeviceOutputOwner.preset)]);
+    },
+  );
 
   test(
     'controller.output-grant.release-uses-device-safety-stop-as-the-only-idle-path',
@@ -245,13 +380,47 @@ class _RecordingActions implements DeviceControlActions {
   final acquisitions = <(DeviceSignalControlTarget, DeviceOutputOwner)>[];
   final released = <DeviceOutputGrant>[];
   final output = _RecordingOutput();
+  DeviceOutputRejectionReason? rejection;
+  final _states = <String, StreamController<DeviceOutputControlState>>{};
 
   @override
-  Future<DeviceOutputGrantResult> acquireOutput({
+  Stream<DeviceOutputControlState> watchOutputState({
+    required String logicalDeviceId,
+    required int connectionSessionId,
+  }) =>
+      _states
+          .putIfAbsent(
+            '$logicalDeviceId#$connectionSessionId',
+            () => StreamController<DeviceOutputControlState>.broadcast(),
+          )
+          .stream;
+
+  void emitState(DeviceOutputControlState state) =>
+      _states[state.target.key]?.add(state);
+
+  @override
+  DeviceOutputRequest requestOutput({
+    required String logicalDeviceId,
+    required int connectionSessionId,
+    required DeviceOutputOwner owner,
+    required String requestId,
+  }) => _TestOutputRequest(
+    _acquireOutput(
+      target: DeviceSignalControlTarget(
+        logicalDeviceId: logicalDeviceId,
+        connectionSessionId: connectionSessionId,
+      ),
+      owner: owner,
+    ),
+  );
+
+  Future<DeviceOutputGrantResult> _acquireOutput({
     required DeviceSignalControlTarget target,
     required DeviceOutputOwner owner,
   }) async {
     acquisitions.add((target, owner));
+    final rejected = rejection;
+    if (rejected != null) return DeviceOutputRejected(rejected);
     return DeviceOutputGranted(
       DeviceOutputGrant.internal(
         id: DeviceOutputGrantId(),
@@ -266,6 +435,21 @@ class _RecordingActions implements DeviceControlActions {
   Future<void> releaseOutput(DeviceOutputGrant grant) async {
     released.add(grant);
   }
+}
+
+final class _TestOutputRequest implements DeviceOutputRequest {
+  const _TestOutputRequest(this._result);
+
+  final Future<DeviceOutputGrantResult> _result;
+
+  @override
+  Future<DeviceOutputGrantResult> get result => _result;
+
+  @override
+  Future<DeviceOutputCancelResult> cancel() =>
+      Future<DeviceOutputCancelResult>.value(
+        DeviceOutputCancelResult.alreadyCompleted,
+      );
 }
 
 class _RecordingOutput implements DeviceSignalOutput {
@@ -307,7 +491,28 @@ class _DelayedActions implements DeviceControlActions {
   final output = _RecordingOutput();
 
   @override
-  Future<DeviceOutputGrantResult> acquireOutput({
+  Stream<DeviceOutputControlState> watchOutputState({
+    required String logicalDeviceId,
+    required int connectionSessionId,
+  }) => const Stream.empty();
+
+  @override
+  DeviceOutputRequest requestOutput({
+    required String logicalDeviceId,
+    required int connectionSessionId,
+    required DeviceOutputOwner owner,
+    required String requestId,
+  }) => _TestOutputRequest(
+    _acquireOutput(
+      target: DeviceSignalControlTarget(
+        logicalDeviceId: logicalDeviceId,
+        connectionSessionId: connectionSessionId,
+      ),
+      owner: owner,
+    ),
+  );
+
+  Future<DeviceOutputGrantResult> _acquireOutput({
     required DeviceSignalControlTarget target,
     required DeviceOutputOwner owner,
   }) {

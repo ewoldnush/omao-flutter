@@ -98,6 +98,36 @@ void main() {
   });
 
   testWidgets(
+    'resonance.player.synchronous-strength-enables-only-after-source-grant',
+    (tester) async {
+      final container = await _pumpPanel(
+        tester,
+        additionalOverrides: [
+          resonanceGrantedProductsProvider.overrideWith(
+            (ref) => Stream<Set<OmaoProductId>>.value({OmaoProductId.omaoOne}),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(resonanceControlModeProvider.notifier).state =
+          ResonanceControlMode.resonance;
+
+      await tester.tap(
+        find.bySemanticsIdentifier('resonance.player.device-panel.toggle'),
+      );
+      await tester.pumpAndSettle();
+
+      final slider = find.bySemanticsIdentifier(
+        'resonance.player.resonance.one-swing.strength',
+      );
+      expect(
+        tester.getSemantics(slider).flagsCollection.isEnabled,
+        Tristate.isTrue,
+      );
+    },
+  );
+
+  testWidgets(
     'resonance.player.synchronous-mode.clears-controller-preset-strengths',
     (tester) async {
       final container = await _pumpPanel(

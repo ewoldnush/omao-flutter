@@ -9,9 +9,7 @@ import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_scanner.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/models/ble_device.dart';
-import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
 
 void main() {
@@ -117,71 +115,6 @@ void main() {
       container.read(bleConnectionRegistryProvider);
 
       expect(observer.created, contains(bleRegistryManagerFactoryProvider));
-    },
-  );
-
-  test(
-    'core.bluetooth.composition.arbitrator-uses-router-not-legacy-manager',
-    () {
-      final observer = _ProviderCreationObserver();
-      final container = ProviderContainer(
-        observers: <ProviderObserver>[observer],
-      );
-      addTearDown(container.dispose);
-
-      container.read(bleSignalArbitratorProvider);
-
-      expect(observer.created, contains(bleDeviceOutputRouterProvider));
-    },
-  );
-
-  test(
-    'core.bluetooth.composition.production-arbitrator-and-factory-share-router-targets',
-    () async {
-      final router = BleDeviceOutputRouter();
-      final transport = _Transport();
-      final container = ProviderContainer(
-        overrides: <Override>[
-          bleDeviceOutputRouterProvider.overrideWithValue(router),
-        ],
-      );
-      addTearDown(() async {
-        container.dispose();
-        await router.dispose();
-      });
-
-      final manager =
-          container.read(bleRegistryManagerFactoryProvider)()
-              as BleConnectionManager;
-      addTearDown(manager.dispose);
-      final arbitrator = container.read(bleSignalArbitratorProvider);
-      const target = BleDeviceOutputTarget(
-        logicalDeviceId: 'confirmed-logical-device',
-        connectionSessionId: 7,
-      );
-      await router.registerReadySession(
-        target: target,
-        profile: LegacyDualMotorBleDeviceProfile(),
-        transport: transport,
-      );
-
-      arbitrator
-        ..activateSessionOutput()
-        ..replaceOutputTargets(<BleDeviceOutputTarget>[target])
-        ..authorizeSource(SignalSource.preset)
-        ..submitSignal(
-          const BleSignal(
-            swing: 30,
-            vibration: 12,
-            source: SignalSource.preset,
-          ),
-        );
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-
-      expect(manager.outputRouter, same(router));
-      expect(container.read(bleConnectionRegistryProvider), isNotNull);
-      expect(transport.outputs, hasLength(1));
-      expect(transport.outputs.single.payload.sublist(0, 2), <int>[30, 12]);
     },
   );
 

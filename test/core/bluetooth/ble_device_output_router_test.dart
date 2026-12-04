@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_encoder.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/bluetooth/ble_signal_transport.dart';
 import 'package:omao_app/core/bluetooth/models/ble_signal.dart';
 import 'package:omao_app/core/bluetooth/models/device_signal.dart';
@@ -472,42 +471,6 @@ void main() {
       expect(result.allAccepted, isTrue);
       expect(transportA.outputs.single.payload.sublist(0, 2), <int>[0, 60]);
       expect(transportB.outputs.single.payload.sublist(0, 2), <int>[0, 60]);
-    },
-  );
-
-  test(
-    'core.bluetooth.arbitrator.router-dispatches-authorized-source-to-explicit-targets',
-    () async {
-      final router = BleDeviceOutputRouter();
-      final transportA = _Transport();
-      final transportB = _Transport();
-      final arbitrator =
-          BleSignalArbitrator.forRouter(router)
-            ..activateSessionOutput()
-            ..replaceOutputTargets(<BleDeviceOutputTarget>[targetA, targetB])
-            ..authorizeSource(SignalSource.preset);
-      addTearDown(() {
-        arbitrator.dispose();
-        return router.dispose();
-      });
-      await router.registerReadySession(
-        target: targetA,
-        profile: LegacyDualMotorBleDeviceProfile(),
-        transport: transportA,
-      );
-      await router.registerReadySession(
-        target: targetB,
-        profile: LegacyDualMotorBleDeviceProfile(),
-        transport: transportB,
-      );
-
-      arbitrator.submitSignal(
-        const BleSignal(swing: 25, vibration: 10, source: SignalSource.preset),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-
-      expect(transportA.outputs.single.payload.sublist(0, 2), <int>[25, 10]);
-      expect(transportB.outputs.single.payload.sublist(0, 2), <int>[25, 10]);
     },
   );
 

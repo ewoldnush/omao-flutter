@@ -9,8 +9,6 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omao_app/app.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
-import 'package:omao_app/core/bluetooth/profiles/legacy_dual_motor_ble_device_profile.dart';
-import 'package:omao_app/core/bluetooth/ble_signal_arbitrator.dart';
 import 'package:omao_app/core/platform/unity_bridge.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
 import 'package:omao_app/core/router/app_router.dart';
@@ -131,6 +129,119 @@ void main() {
     expect(actions.acquisitions, [(target, DeviceOutputOwner.story)]);
   });
 
+  test(
+    'story.output-grant.same-owner-new-grant-detaches-unity-output',
+    () async {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'one',
+        connectionSessionId: 1,
+      );
+      final lifecycle = SessionLifecycle()..beginSession('story-user');
+      final actions = _StoryRecordingActions();
+      final container = ProviderContainer(
+        overrides: [
+          sessionLifecycleProvider.overrideWithValue(lifecycle),
+          deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+            _StoryRuntimeCatalog([
+              _readyStoryDevice('one', OmaoProductId.omaoOne),
+            ]),
+          ),
+          deviceTargetProvider('one').overrideWithValue(
+            const DeviceTargetAvailable(
+              target: target,
+              product: OmaoProductId.omaoOne,
+            ),
+          ),
+          deviceControlActionsProvider.overrideWithValue(actions),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        lifecycle.dispose();
+      });
+
+      await container.read(storyControlLeaseCoordinatorProvider).acquire();
+      final replacement = DeviceOutputGrant.internal(
+        id: DeviceOutputGrantId(),
+        target: target,
+        owner: DeviceOutputOwner.story,
+        output: _StoryRecordingOutput(),
+      );
+      actions.emitState(DeviceOutputControlState.granted(replacement));
+      await _flush();
+
+      expect(container.read(storyControlStateProvider).isAuthorized, isFalse);
+      expect(
+        container.read(storyControlStateProvider).status,
+        StoryControlStatus.preempted,
+      );
+      expect(
+        (await container
+            .read(storyDeviceSignalOutputProvider)
+            .submit(DeviceSignalFrame(levels: const {}))).status,
+        DeviceOutputSubmissionStatus.notAuthorized,
+      );
+    },
+  );
+
+  test(
+    'story.control-state.projects-requesting-and-target-unavailable',
+    () async {
+      const target = DeviceSignalControlTarget(
+        logicalDeviceId: 'one',
+        connectionSessionId: 1,
+      );
+      final lifecycle = SessionLifecycle()..beginSession('story-user');
+      final actions =
+          _StoryRecordingActions()
+            ..pendingResult = Completer<DeviceOutputGrantResult>();
+      final container = ProviderContainer(
+        overrides: [
+          sessionLifecycleProvider.overrideWithValue(lifecycle),
+          deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+            _StoryRuntimeCatalog([
+              _readyStoryDevice('one', OmaoProductId.omaoOne),
+            ]),
+          ),
+          deviceTargetProvider('one').overrideWithValue(
+            const DeviceTargetAvailable(
+              target: target,
+              product: OmaoProductId.omaoOne,
+            ),
+          ),
+          deviceControlActionsProvider.overrideWithValue(actions),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        lifecycle.dispose();
+      });
+
+      final acquire =
+          container.read(storyControlLeaseCoordinatorProvider).acquire();
+      await _flush();
+      expect(
+        container.read(storyControlStateProvider).status,
+        StoryControlStatus.requesting,
+      );
+
+      actions.completePending(
+        const DeviceOutputRejected(
+          DeviceOutputRejectionReason.targetUnavailable,
+        ),
+      );
+      await acquire;
+
+      final state = container.read(storyControlStateProvider);
+      expect(state.status, StoryControlStatus.unavailable);
+      expect(
+        state.rejectionReason,
+        DeviceOutputRejectionReason.targetUnavailable,
+      );
+      expect(state.isAuthorized, isFalse);
+    },
+  );
+
   test('story.bridge.startup.defers-user-storage-service', () {
     SharedPreferences.setMockInitialValues(const {});
     final bridge = UnityBridge();
@@ -222,10 +333,6 @@ void main() {
       final bridge = UnityBridge();
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       final manager = _CountingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      );
       final surfaceVisibility = <bool>[];
       var returnRequests = 0;
       final service = StoryBridgeService(
@@ -257,7 +364,6 @@ void main() {
         await syncCoordinator.dispose();
         await controlLeaseCoordinator.dispose();
         service.dispose();
-        arbitrator.dispose();
         manager.dispose();
         bridge.dispose();
         lifecycle.dispose();
@@ -282,10 +388,6 @@ void main() {
       final bridge = UnityBridge();
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       final manager = _CountingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      );
       var exitCalls = 0;
       var returnRequests = 0;
       final service = StoryBridgeService(
@@ -318,7 +420,6 @@ void main() {
         await syncCoordinator.dispose();
         await controlLeaseCoordinator.dispose();
         service.dispose();
-        arbitrator.dispose();
         manager.dispose();
         bridge.dispose();
         lifecycle.dispose();
@@ -509,15 +610,7 @@ void main() {
       messenger.setMockMethodCallHandler(unityChannel, (_) async => null);
       final bridge = UnityBridge();
       final manager = _CountingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      );
-      final container = _container(
-        bridge: bridge,
-        manager: manager,
-        arbitrator: arbitrator,
-      );
+      final container = _container(bridge: bridge, manager: manager);
 
       container.read(sessionLifecycleProvider).beginSession('story-user');
       container.read(storyUnitySyncCoordinatorProvider);
@@ -544,15 +637,7 @@ void main() {
       messenger.setMockMethodCallHandler(unityChannel, (_) async => null);
       final bridge = UnityBridge();
       final manager = _CountingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      );
-      final container = _container(
-        bridge: bridge,
-        manager: manager,
-        arbitrator: arbitrator,
-      );
+      final container = _container(bridge: bridge, manager: manager);
 
       container.read(storyUnitySyncCoordinatorProvider);
       container.read(storyBridgeServiceProvider).onUnitySurfaceShown();
@@ -573,15 +658,7 @@ void main() {
       messenger.setMockMethodCallHandler(unityChannel, (_) async => null);
       final bridge = UnityBridge();
       final manager = _CountingBleConnectionManager(results: [false, true]);
-      final arbitrator = BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      );
-      final container = _container(
-        bridge: bridge,
-        manager: manager,
-        arbitrator: arbitrator,
-      );
+      final container = _container(bridge: bridge, manager: manager);
 
       container.read(sessionLifecycleProvider).beginSession('story-user');
       container.read(storyUnitySyncCoordinatorProvider);
@@ -614,15 +691,7 @@ void main() {
     });
     final bridge = UnityBridge();
     final manager = _CountingBleConnectionManager();
-    final arbitrator = BleSignalArbitrator.forTestTarget(
-      transport: manager,
-      profile: LegacyDualMotorBleDeviceProfile(),
-    );
-    final container = _container(
-      bridge: bridge,
-      manager: manager,
-      arbitrator: arbitrator,
-    );
+    final container = _container(bridge: bridge, manager: manager);
 
     container.read(sessionLifecycleProvider).beginSession('story-user');
     container.read(storyUnitySyncCoordinatorProvider);
@@ -660,15 +729,7 @@ void main() {
       });
       final bridge = UnityBridge();
       final manager = _CountingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      );
-      final container = _container(
-        bridge: bridge,
-        manager: manager,
-        arbitrator: arbitrator,
-      );
+      final container = _container(bridge: bridge, manager: manager);
 
       container.read(storyUnitySyncCoordinatorProvider);
       await _emitUnityMessage(
@@ -703,14 +764,9 @@ void main() {
       final repository = _FakeStoryRepository(syncBarrier: barrier);
       final bridge = UnityBridge();
       final manager = _CountingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      );
       final container = _container(
         bridge: bridge,
         manager: manager,
-        arbitrator: arbitrator,
         repository: repository,
       );
       final lifecycle = container.read(sessionLifecycleProvider);
@@ -751,14 +807,9 @@ void main() {
       final barrier = Completer<void>();
       final bridge = UnityBridge();
       final manager = _CountingBleConnectionManager();
-      final arbitrator = BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      );
       final container = _container(
         bridge: bridge,
         manager: manager,
-        arbitrator: arbitrator,
         repository: _FakeStoryRepository(syncBarrier: barrier),
       );
       final lifecycle = container.read(sessionLifecycleProvider);
@@ -873,14 +924,11 @@ void main() {
 ProviderContainer _container({
   required UnityBridge bridge,
   required _CountingBleConnectionManager manager,
-  required BleSignalArbitrator arbitrator,
   StoryRepository? repository,
 }) {
   final resources = TestResources();
-  // Preserve the previous disposal order: container → bridge → arbitrator →
-  // connection manager.
+  // Preserve the disposal order: container → bridge → connection manager.
   resources.own(manager, (manager) => manager.dispose());
-  resources.own(arbitrator, (arbitrator) => arbitrator.dispose());
   resources.own(bridge, (bridge) => bridge.dispose());
   final lifecycle = resources.own(
     SessionLifecycle(),
@@ -893,7 +941,6 @@ ProviderContainer _container({
       storyRepositoryProvider.overrideWithValue(
         repository ?? _FakeStoryRepository(),
       ),
-      bleSignalArbitratorProvider.overrideWithValue(arbitrator),
       sessionLifecycleProvider.overrideWithValue(lifecycle),
       // This harness supplies a fake repository directly, so it can exercise
       // the coordinator's business behavior without opening user storage.
@@ -975,25 +1022,82 @@ class _StoryRuntimeCatalog implements DeviceConnectionRuntimeCatalog {
 
 class _StoryRecordingActions implements DeviceControlActions {
   final acquisitions = <(DeviceSignalControlTarget, DeviceOutputOwner)>[];
+  final grants = <DeviceOutputGrant>[];
+  final _states = <String, StreamController<DeviceOutputControlState>>{};
+  Completer<DeviceOutputGrantResult>? pendingResult;
 
   @override
-  Future<DeviceOutputGrantResult> acquireOutput({
+  Stream<DeviceOutputControlState> watchOutputState({
+    required String logicalDeviceId,
+    required int connectionSessionId,
+  }) =>
+      _states
+          .putIfAbsent(
+            '$logicalDeviceId#$connectionSessionId',
+            () => StreamController<DeviceOutputControlState>.broadcast(),
+          )
+          .stream;
+
+  void emitState(DeviceOutputControlState state) =>
+      _states[state.target.key]?.add(state);
+
+  @override
+  DeviceOutputRequest requestOutput({
+    required String logicalDeviceId,
+    required int connectionSessionId,
+    required DeviceOutputOwner owner,
+    required String requestId,
+  }) => _TestOutputRequest(
+    _acquireOutput(
+      target: DeviceSignalControlTarget(
+        logicalDeviceId: logicalDeviceId,
+        connectionSessionId: connectionSessionId,
+      ),
+      owner: owner,
+    ),
+  );
+
+  Future<DeviceOutputGrantResult> _acquireOutput({
     required DeviceSignalControlTarget target,
     required DeviceOutputOwner owner,
   }) async {
     acquisitions.add((target, owner));
-    return DeviceOutputGranted(
-      DeviceOutputGrant.internal(
-        id: DeviceOutputGrantId(),
-        target: target,
-        owner: owner,
-        output: _StoryRecordingOutput(),
-      ),
+    final pending = pendingResult;
+    if (pending != null) return pending.future;
+    final grant = DeviceOutputGrant.internal(
+      id: DeviceOutputGrantId(),
+      target: target,
+      owner: owner,
+      output: _StoryRecordingOutput(),
     );
+    grants.add(grant);
+    return DeviceOutputGranted(grant);
+  }
+
+  void completePending(DeviceOutputGrantResult result) {
+    final pending = pendingResult;
+    if (pending == null || pending.isCompleted) return;
+    pending.complete(result);
+    pendingResult = null;
   }
 
   @override
   Future<void> releaseOutput(DeviceOutputGrant grant) async {}
+}
+
+final class _TestOutputRequest implements DeviceOutputRequest {
+  const _TestOutputRequest(this._result);
+
+  final Future<DeviceOutputGrantResult> _result;
+
+  @override
+  Future<DeviceOutputGrantResult> get result => _result;
+
+  @override
+  Future<DeviceOutputCancelResult> cancel() =>
+      Future<DeviceOutputCancelResult>.value(
+        DeviceOutputCancelResult.alreadyCompleted,
+      );
 }
 
 class _StoryRecordingOutput implements DeviceSignalOutput {
@@ -1064,17 +1168,6 @@ class _StorageTransitionHarness {
     final storage = await fixture.open('story-user');
     final notifier = _ControlledUserStorageNotifier(storage);
     final bridge = resources.own(UnityBridge(), (value) => value.dispose());
-    final manager = resources.own(
-      _CountingBleConnectionManager(),
-      (value) => value.dispose(),
-    );
-    final arbitrator = resources.own(
-      BleSignalArbitrator.forTestTarget(
-        transport: manager,
-        profile: LegacyDualMotorBleDeviceProfile(),
-      ),
-      (value) => value.dispose(),
-    );
     final lifecycle = resources.own(
       SessionLifecycle(),
       (value) => value.dispose(),
@@ -1084,7 +1177,6 @@ class _StorageTransitionHarness {
         userStorageNotifierProvider.overrideWith(() => notifier),
         unityBridgeProvider.overrideWithValue(bridge),
         storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
-        bleSignalArbitratorProvider.overrideWithValue(arbitrator),
         sessionLifecycleProvider.overrideWithValue(lifecycle),
         ...additionalOverrides,
       ],
