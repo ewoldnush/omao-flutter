@@ -410,6 +410,21 @@ class BleDiscoveryFailed extends BleDiscoveryEvent {
 /// It owns the shared discovery cache and routes lifecycle operations to one
 /// manager per logical device. It does not expose Profile/GATT/payload facts
 /// to features, and it never performs signal arbitration.
+///
+/// Values issued by this allocator are the Registry's public physical-session
+/// identity. They deliberately outlive individual Managers: a new Manager can
+/// restart its private transport session counter at one without colliding with
+/// a target, grant, telemetry lease, or stop record from an old Manager.
+class BleRegistryConnectionSessionAllocator {
+  final Map<String, int> _lastIssuedByLogicalDeviceId = <String, int>{};
+
+  int issue(String logicalDeviceId) {
+    final next = (_lastIssuedByLogicalDeviceId[logicalDeviceId] ?? 0) + 1;
+    _lastIssuedByLogicalDeviceId[logicalDeviceId] = next;
+    return next;
+  }
+}
+
 class BleConnectionRegistry {
   BleConnectionRegistry({
     required BleDeviceDiscovery discoveryService,
@@ -420,6 +435,7 @@ class BleConnectionRegistry {
     BleProfileConnectionPolicy? profileConnectionPolicy,
     String? Function(String profileId)? connectionGroupForProfile,
     BleDiscoveryDeadlineTimer? discoveryDeadlineTimer,
+    BleRegistryConnectionSessionAllocator? connectionSessionAllocator,
   }) : _discoveryService = discoveryService,
        _managerFactory = managerFactory,
        _identityResolver = identityResolver,
@@ -428,6 +444,9 @@ class BleConnectionRegistry {
        _ownsOutputRouter = outputRouter == null,
        _connectionGroupForProfile = connectionGroupForProfile,
        _discoveryDeadlineTimer = discoveryDeadlineTimer ?? Timer.new,
+       _connectionSessionAllocator =
+           connectionSessionAllocator ??
+           BleRegistryConnectionSessionAllocator(),
        _profileConnectionPolicy =
            profileConnectionPolicy ?? FixedBleProfileConnectionPolicy();
 
@@ -440,6 +459,7 @@ class BleConnectionRegistry {
   final BleProfileConnectionPolicy _profileConnectionPolicy;
   final String? Function(String profileId)? _connectionGroupForProfile;
   final BleDiscoveryDeadlineTimer _discoveryDeadlineTimer;
+  final BleRegistryConnectionSessionAllocator _connectionSessionAllocator;
 
   final Map<String, BleDiscoveredDevice> _discoveredDevices =
       <String, BleDiscoveredDevice>{};
@@ -741,9 +761,12 @@ class BleConnectionRegistry {
         );
       }
 
+      final connectionSessionId = _connectionSessionAllocator.issue(
+        identity.logicalDeviceId,
+      );
       final target = BleDeviceOutputTarget(
         logicalDeviceId: identity.logicalDeviceId,
-        connectionSessionId: operation.manager.connectionSessionId,
+        connectionSessionId: connectionSessionId,
       );
       try {
         await _outputRouter.registerReadySession(
@@ -766,6 +789,8 @@ class BleConnectionRegistry {
         manager: operation.manager,
         profileId: profile.id,
         target: target,
+        connectionSessionId: connectionSessionId,
+        managerConnectionSessionId: operation.manager.connectionSessionId,
         state: BleConnectionState.ready,
         telemetryScope: _currentTelemetryScope,
       );
@@ -781,12 +806,20 @@ class BleConnectionRegistry {
       _releaseTerminatedScopeIfUnused(operation.telemetryScope);
       _bindProfileSlot(profile.id, operation.id, identity.logicalDeviceId);
       _releaseProfileSlotForOperation(operation.id);
+      AppLogger().debug(
+        '[BleConnectionRegistry] output target ready '
+        'source=initialConnect '
+        'logicalDeviceId=${identity.logicalDeviceId} '
+        'manager=${identityHashCode(operation.manager)} '
+        'managerSession=${operation.manager.connectionSessionId} '
+        'target=${target.logicalDeviceId}#${target.connectionSessionId}',
+      );
       _publishOutputTargetLifecycle(BleOutputTargetReady(target));
       _publishConnections();
       return BleConnectionSucceeded(
         candidate: candidate,
         device: discovered.device,
-        sessionId: operation.manager.connectionSessionId,
+        sessionId: connectionSessionId,
         logicalDeviceId: identity.logicalDeviceId,
         platformDeviceId: identity.platformDeviceId,
         serialNumber: operation.manager.deviceSerialNumber,
@@ -890,7 +923,7 @@ class BleConnectionRegistry {
       return BleConnectionSucceeded(
         candidate: candidate,
         device: discovered.device,
-        sessionId: entry.manager.connectionSessionId,
+        sessionId: entry.connectionSessionId,
         logicalDeviceId: entry.logicalDeviceId,
         platformDeviceId: entry.identity.platformDeviceId,
         serialNumber: entry.manager.deviceSerialNumber,
@@ -967,8 +1000,10 @@ class BleConnectionRegistry {
         BleTelemetryActivationRejection.scopeMismatch,
       );
     }
+
     if (entry == null ||
-        entry.manager.connectionSessionId != connectionSessionId ||
+        entry.connectionSessionId != connectionSessionId ||
+        entry.manager.connectionSessionId != entry.managerConnectionSessionId ||
         entry.telemetrySessionId != connectionSessionId) {
       return const BleTelemetryActivationRejected(
         BleTelemetryActivationRejection.sessionUnavailable,
@@ -1089,7 +1124,8 @@ class BleConnectionRegistry {
       identical(entry.telemetryScope, scope) &&
       identical(entry.telemetryLease, lease) &&
       !entry.telemetryDeliveryRevoked &&
-      entry.manager.connectionSessionId == lease.connectionSessionId;
+      entry.manager.connectionSessionId == entry.managerConnectionSessionId &&
+      entry.connectionSessionId == lease.connectionSessionId;
 
   void _revokeTelemetryDelivery(_ManagedEntry entry) {
     entry.telemetryDeliveryRevoked = true;
@@ -1107,7 +1143,7 @@ class BleConnectionRegistry {
     final entry = _entries[logicalDeviceId];
     if (entry == null) return;
     if (expectedConnectionSessionId != null &&
-        entry.manager.connectionSessionId != expectedConnectionSessionId) {
+        entry.connectionSessionId != expectedConnectionSessionId) {
       return;
     }
     // Keep a terminal-transition snapshot visible until the Manager closes
@@ -1129,7 +1165,7 @@ class BleConnectionRegistry {
       _outputStopRegistry.finalizeTerminatedSession(
         BleDeviceOutputTarget(
           logicalDeviceId: logicalDeviceId,
-          connectionSessionId: entry.manager.connectionSessionId,
+          connectionSessionId: entry.connectionSessionId,
         ),
       );
       _publishTermination(entry, entry.requestedTerminationReason!);
@@ -1181,15 +1217,18 @@ class BleConnectionRegistry {
         _publishConnections();
         return;
       }
-      final sessionId = entry.manager.connectionSessionId;
-      if (entry.target?.connectionSessionId != sessionId) {
+      final managerSessionId = entry.manager.connectionSessionId;
+      if (entry.managerConnectionSessionId != managerSessionId) {
         await _invalidateEntryOutput(
           entry,
           reason: BleOutputTargetInvalidationReason.replaced,
         );
+        final connectionSessionId = _connectionSessionAllocator.issue(
+          entry.logicalDeviceId,
+        );
         final target = BleDeviceOutputTarget(
           logicalDeviceId: entry.logicalDeviceId,
-          connectionSessionId: sessionId,
+          connectionSessionId: connectionSessionId,
         );
         try {
           await _outputRouter.registerReadySession(
@@ -1198,6 +1237,16 @@ class BleConnectionRegistry {
             transport: entry.manager.outputTransport,
           );
           entry.target = target;
+          entry.connectionSessionId = connectionSessionId;
+          entry.managerConnectionSessionId = managerSessionId;
+          AppLogger().debug(
+            '[BleConnectionRegistry] output target ready '
+            'source=managerReady '
+            'logicalDeviceId=${entry.logicalDeviceId} '
+            'manager=${identityHashCode(entry.manager)} '
+            'managerSession=$managerSessionId '
+            'target=${target.logicalDeviceId}#${target.connectionSessionId}',
+          );
           _publishOutputTargetLifecycle(BleOutputTargetReady(target));
           entry.profileId = profile.id;
           _setProfileSlotState(
@@ -1213,11 +1262,12 @@ class BleConnectionRegistry {
       }
       if (entry.state == BleConnectionState.ready &&
           identical(_entries[entry.logicalDeviceId], entry) &&
-          entry.manager.connectionSessionId == sessionId &&
-          entry.telemetrySessionId != sessionId) {
+          entry.manager.connectionSessionId == managerSessionId &&
+          entry.managerConnectionSessionId == managerSessionId &&
+          entry.telemetrySessionId != entry.connectionSessionId) {
         _revokeTelemetryDelivery(entry);
         entry.telemetryDeliveryRevoked = false;
-        entry.telemetrySessionId = sessionId;
+        entry.telemetrySessionId = entry.connectionSessionId;
         entry.nextTelemetryRevision = 0;
         entry.deviceInfo = _immutableDeviceInfo(entry.manager.deviceInfoSnapshot);
         _journalTelemetry(entry);
@@ -1243,7 +1293,7 @@ class BleConnectionRegistry {
         _outputStopRegistry.finalizeTerminatedSession(
           BleDeviceOutputTarget(
             logicalDeviceId: entry.logicalDeviceId,
-            connectionSessionId: entry.manager.connectionSessionId,
+            connectionSessionId: entry.connectionSessionId,
           ),
         );
         _publishTermination(entry, _terminationReasonFor(entry, state));
@@ -1265,6 +1315,14 @@ class BleConnectionRegistry {
     final target = entry.target;
     entry.target = null;
     if (target == null) return;
+    AppLogger().warning(
+      '[BleConnectionRegistry] output target invalidated '
+      'logicalDeviceId=${entry.logicalDeviceId} '
+      'manager=${identityHashCode(entry.manager)} '
+      'managerSession=${entry.manager.connectionSessionId} '
+      'target=${target.logicalDeviceId}#${target.connectionSessionId} '
+      'reason=${reason.name}',
+    );
     _outputStopRegistry.markOutputInvalidated(target);
     await _outputRouter.invalidate(target);
     _publishOutputTargetLifecycle(BleOutputTargetInvalidated(target, reason));
@@ -1305,7 +1363,7 @@ class BleConnectionRegistry {
       _terminationController.add(
         BleConnectionTerminated(
           logicalDeviceId: entry.logicalDeviceId,
-          connectionSessionId: entry.manager.connectionSessionId,
+          connectionSessionId: entry.connectionSessionId,
           reason: reason,
         ),
       );
@@ -1320,7 +1378,8 @@ class BleConnectionRegistry {
     // The ready transition seeds those reads from the new session's snapshot.
     if (!identical(_entries[entry.logicalDeviceId], entry) ||
         entry.manager.connectionState != BleConnectionState.ready ||
-        entry.manager.connectionSessionId != entry.telemetrySessionId) {
+        entry.manager.connectionSessionId != entry.managerConnectionSessionId ||
+        entry.telemetrySessionId != entry.connectionSessionId) {
       return;
     }
     entry.deviceInfo = _immutableDeviceInfo(deviceInfo);
@@ -1742,9 +1801,11 @@ class _ManagedEntry {
     required this.manager,
     required this.profileId,
     required this.target,
+    required this.connectionSessionId,
+    required this.managerConnectionSessionId,
     required this.state,
     required this.telemetryScope,
-  }) : telemetrySessionId = manager.connectionSessionId,
+  }) : telemetrySessionId = connectionSessionId,
        deviceInfo = _immutableDeviceInfo(manager.deviceInfoSnapshot),
        connectedAt = DateTime.now();
 
@@ -1755,10 +1816,13 @@ class _ManagedEntry {
   final BleRegistryDeviceConnectionManager manager;
   String profileId;
   BleDeviceOutputTarget? target;
+  int connectionSessionId;
+  int managerConnectionSessionId;
   BleConnectionState state;
   BleConnectionFailureReason? lastFailureReason;
   BleConnectionTerminationReason? requestedTerminationReason;
   final Object? telemetryScope;
+  // Registry-issued session associated with the current telemetry journal.
   int telemetrySessionId;
   int nextTelemetryRevision = 0;
   bool telemetryDeliveryRevoked = false;
@@ -1776,7 +1840,7 @@ class _ManagedEntry {
     logicalDeviceId: logicalDeviceId,
     platformDeviceId: identity.platformDeviceId,
     identityType: identity.type,
-    connectionSessionId: manager.connectionSessionId,
+    connectionSessionId: connectionSessionId,
     state: state,
     displayName: candidate.device.name,
     isOutputAvailable: target != null && state == BleConnectionState.ready,
@@ -1784,7 +1848,7 @@ class _ManagedEntry {
     serialNumber: manager.deviceSerialNumber,
     connectionRecord: BleConnectionRecordContext(
       profileId: profileId,
-      connectionSessionId: manager.connectionSessionId,
+      connectionSessionId: connectionSessionId,
       connectedAt: connectedAt,
     ),
     lastFailureReason: lastFailureReason,

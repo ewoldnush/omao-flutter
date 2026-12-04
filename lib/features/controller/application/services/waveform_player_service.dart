@@ -21,13 +21,10 @@ class WaveformPlayerService {
     DeviceSignalControlTarget? outputTarget,
     WaveformPlaybackRegistry? playbackRegistry,
     WaveformPeriodicTimerFactory periodicTimerFactory = Timer.periodic,
-  }) : _sessionOutput =
-           output == null
-               ? null
-               : WaveformSessionOutputAdapter(
-                 output: output,
-                 onRejected: _logRejected,
-               ) {
+  }) {
+    if (output != null) {
+      _sessionOutput = _createSessionOutput(output);
+    }
     _scheduler = WaveformPlaybackScheduler(
       playbackRegistry: playbackRegistry,
       target: outputTarget,
@@ -39,8 +36,34 @@ class WaveformPlayerService {
   late final WaveformPlaybackScheduler _scheduler;
   WaveformSessionOutputAdapter? _sessionOutput;
 
-  static void _logRejected(DeviceOutputSubmissionResult result) {
-    AppLogger().debug('$_tag: session output rejected ${result.status.name}');
+  WaveformSessionOutputAdapter _createSessionOutput(DeviceSignalOutput output) {
+    late final WaveformSessionOutputAdapter adapter;
+    adapter = WaveformSessionOutputAdapter(
+      output: output,
+      onRejected: (result) => _handleRejected(adapter, result),
+    );
+    return adapter;
+  }
+
+  void _handleRejected(
+    WaveformSessionOutputAdapter source,
+    DeviceOutputSubmissionResult result,
+  ) {
+    if (!identical(_sessionOutput, source)) return;
+    AppLogger().warning(
+      '$_tag: session output rejected '
+      'status=${result.status.name} '
+      'reason=${result.reason} '
+      'target=${_scheduler.target?.key} '
+      'playerPlaying=${_scheduler.isPlaying} '
+      'outputBound=${_sessionOutput != null}',
+    );
+    // A rejected exact-session output cannot become valid by retrying the
+    // same grant on the next scheduler tick. The owning feature will observe
+    // the revoked/unavailable Device state and acquire a new grant if needed.
+    _scheduler.stop();
+    _sessionOutput = null;
+    _scheduler.target = null;
   }
 
   bool get isPlaying => _scheduler.isPlaying;
@@ -57,13 +80,7 @@ class WaveformPlayerService {
   }) {
     if (identical(_sessionOutput?.output, output)) return;
     unawaited(_submitIdle());
-    _sessionOutput =
-        output == null
-            ? null
-            : WaveformSessionOutputAdapter(
-              output: output,
-              onRejected: _logRejected,
-            );
+    _sessionOutput = output == null ? null : _createSessionOutput(output);
     _scheduler.target = target;
   }
 

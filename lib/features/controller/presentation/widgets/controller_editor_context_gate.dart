@@ -20,26 +20,22 @@ class ControllerEditorContextGate extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final logicalDeviceId = routeContext.logicalDeviceId;
     if (logicalDeviceId == null) return child;
-    return ref
-        .watch(deviceContextProvider(logicalDeviceId))
-        .when(
-          loading:
-              () => const Scaffold(
-                body: Center(child: CircularProgressIndicator()),
-              ),
-          error: (_, __) => const _EditorUnavailable(),
-          data:
-              (device) => switch (device) {
-                DeviceContextAvailable() =>
-                  device.configurationScope == routeContext.scope &&
-                          device.capability.supportsChannel(
-                            routeContext.channel,
-                          )
-                      ? child
-                      : const _EditorUnavailable(),
-                DeviceContextUnavailable() => const _EditorUnavailable(),
-              },
-        );
+    final contextState = ref.watch(deviceContextProvider(logicalDeviceId));
+    return contextState.when(
+      loading:
+          () =>
+              const Scaffold(body: Center(child: CircularProgressIndicator())),
+      error: (_, __) => const _EditorUnavailable(),
+      data:
+          (device) => switch (device) {
+            DeviceContextAvailable() =>
+              device.configurationScope == routeContext.scope &&
+                      device.capability.supportsChannel(routeContext.channel)
+                  ? child
+                  : const _EditorUnavailable(),
+            DeviceContextUnavailable() => const _EditorUnavailable(),
+          },
+    );
   }
 }
 

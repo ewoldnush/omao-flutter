@@ -489,7 +489,12 @@ void main() {
     test('reconnect.replays-current-telemetry', () async {
       final resources = TestResources();
       addTearDown(resources.dispose);
-      final fixture = resources.own(_Fixture(), (fixture) => fixture.dispose());
+      final allocator = BleRegistryConnectionSessionAllocator()
+        ..issue('logical-a');
+      final fixture = resources.own(
+        _Fixture(connectionSessionAllocator: allocator),
+        (fixture) => fixture.dispose(),
+      );
       final scope = Object();
       fixture.registry.bindTelemetryScope(scope);
       final candidate =
@@ -515,6 +520,7 @@ void main() {
           .listen(originalDeltas.add);
       resources.addCleanup(originalSubscription.cancel);
       final manager = fixture.managers.single;
+      expect(manager.connectionSessionId, isNot(connected.sessionId));
       manager.emitDeviceInfo({'batteryLevel': 82});
       await _flush();
 
@@ -522,7 +528,7 @@ void main() {
       manager.emitDeviceInfo({'batteryLevel': 67});
       await _flush();
       final nextSessionId = connected.sessionId + 1;
-      manager.recover(sessionId: nextSessionId);
+      manager.recover(sessionId: manager.connectionSessionId + 1);
       await _flush();
 
       expect(
@@ -546,7 +552,9 @@ void main() {
       await _flush();
 
       expect(originalDeltas, hasLength(1));
-      expect(originalDeltas.single.delta.deviceInfoDelta, {'batteryLevel': 82});
+      final originalDelta = originalDeltas.single.delta;
+      expect(originalDelta.connectionSessionId, connected.sessionId);
+      expect(originalDelta.deviceInfoDelta, {'batteryLevel': 82});
       expect(replacementDeltas, hasLength(1));
       final delta = replacementDeltas.single;
       expect(delta.delta.connectionSessionId, nextSessionId);
@@ -836,6 +844,109 @@ void main() {
       expect(fixture.managers, hasLength(2));
       expect(fixture.managers.first.disconnectCalls, 1);
     });
+
+    test(
+      'manual-reconnect-with-new-manager-issues-new-public-session',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.dispose);
+        final candidate =
+            (await fixture.discover(<String, String>{'device-a': 'A'})).single;
+
+        final first =
+            await fixture.registry.connectCandidate(
+                  candidate,
+                  const BleConnectionRequest(),
+                )
+                as BleConnectionSucceeded;
+        await fixture.registry.requestDisconnect(first.logicalDeviceId!);
+        final second =
+            await fixture.registry.connectCandidate(
+                  candidate,
+                  const BleConnectionRequest(),
+                )
+                as BleConnectionSucceeded;
+
+        // Each fake Manager starts its private transport session at one. The
+        // Registry's public session must nevertheless identify a new physical
+        // connection so stale target invalidation cannot block the replacement.
+        expect(fixture.managers, hasLength(2));
+        expect(fixture.managers[0].connectionSessionId, 1);
+        expect(fixture.managers[1].connectionSessionId, 1);
+        expect(second.sessionId, greaterThan(first.sessionId));
+        expect(
+          fixture.registry
+              .connectionOf(second.logicalDeviceId!)
+              ?.connectionSessionId,
+          second.sessionId,
+        );
+        expect(
+          fixture.router.availabilityOf(
+            BleDeviceOutputTarget(
+              logicalDeviceId: second.logicalDeviceId!,
+              connectionSessionId: second.sessionId,
+            ),
+          ),
+          DeviceOutputAvailability.ready,
+        );
+      },
+    );
+
+    test(
+      'registry-replacement-with-shared-allocator-does-not-reuse-public-session',
+      () async {
+        final allocator = BleRegistryConnectionSessionAllocator();
+        final router = BleDeviceOutputRouter();
+        final firstFixture = _Fixture(
+          outputRouter: router,
+          connectionSessionAllocator: allocator,
+        );
+        final secondFixture = _Fixture(
+          outputRouter: router,
+          connectionSessionAllocator: allocator,
+        );
+        addTearDown(() async {
+          await firstFixture.dispose();
+          await secondFixture.dispose();
+          await router.dispose();
+        });
+
+        final firstCandidate =
+            (await firstFixture.discover(<String, String>{
+              'device-a': 'A',
+            })).single;
+        final first =
+            await firstFixture.registry.connectCandidate(
+                  firstCandidate,
+                  const BleConnectionRequest(),
+                )
+                as BleConnectionSucceeded;
+
+        await firstFixture.dispose();
+
+        final secondCandidate =
+            (await secondFixture.discover(<String, String>{
+              'device-a': 'A',
+            })).single;
+        final second =
+            await secondFixture.registry.connectCandidate(
+                  secondCandidate,
+                  const BleConnectionRequest(),
+                )
+                as BleConnectionSucceeded;
+
+        expect(second.sessionId, greaterThan(first.sessionId));
+        expect(
+          router.availabilityOf(
+            BleDeviceOutputTarget(
+              logicalDeviceId: second.logicalDeviceId!,
+              connectionSessionId: second.sessionId,
+            ),
+          ),
+          DeviceOutputAvailability.ready,
+        );
+      },
+    );
 
     test('disconnect-publishes-exact-user-terminal-before-removal', () async {
       final fixture = _Fixture();
@@ -1908,11 +2019,13 @@ class _Fixture {
     List<BleDeviceProfile>? profiles,
     this.managerSerialNumber,
     this.discoveryDeadlineTimer,
+    BleDeviceOutputRouter? outputRouter,
+    this.connectionSessionAllocator,
   }) : _connectFailures = List<BleDeviceSessionFailureReason>.of(
          connectFailures,
        ),
        discovery = _Discovery(),
-       router = BleDeviceOutputRouter(),
+       router = outputRouter ?? BleDeviceOutputRouter(),
        profiles =
            profiles ??
            <BleDeviceProfile>[_profile('a', 'A'), _profile('b', 'B')] {
@@ -1933,6 +2046,7 @@ class _Fixture {
       profileConnectionPolicy: profileConnectionPolicy,
       connectionGroupForProfile: connectionGroupForProfile,
       discoveryDeadlineTimer: discoveryDeadlineTimer,
+      connectionSessionAllocator: connectionSessionAllocator,
     );
   }
 
@@ -1943,6 +2057,7 @@ class _Fixture {
   final String? Function(String)? connectionGroupForProfile;
   final String? managerSerialNumber;
   final BleDiscoveryDeadlineTimer? discoveryDeadlineTimer;
+  final BleRegistryConnectionSessionAllocator? connectionSessionAllocator;
   final BleDeviceOutputRouter router;
   final List<BleDeviceProfile> profiles;
   final List<_Manager> managers = <_Manager>[];

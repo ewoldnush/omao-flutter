@@ -95,6 +95,39 @@ void main() {
     expect(replacement.lastUnavailableByLogicalDeviceId, isEmpty);
   });
 
+  test('device.runtime.confirmed.requires-new-registry-session', () {
+    final disconnected = reduce(
+      reduce(DeviceRuntimeState.empty(), _confirmed(1)),
+      const RuntimeConnectionDisconnected(
+        logicalDeviceId: 'one',
+        connectionSessionId: 1,
+        reason: DeviceConnectionUnavailableReason.userDisconnected,
+      ),
+      const Duration(seconds: 1),
+    );
+
+    final duplicate = reduce(
+      disconnected,
+      _confirmed(1),
+      const Duration(seconds: 2),
+    );
+
+    expect(duplicate, same(disconnected));
+    expect(
+      duplicate.lastUnavailableByLogicalDeviceId['one']?.connectionSessionId,
+      1,
+    );
+
+    final reconnected = reduce(
+      disconnected,
+      _confirmed(2),
+      const Duration(seconds: 2),
+    );
+
+    expect(reconnected.devicesByLogicalDeviceId['one']?.connectionSessionId, 2);
+    expect(reconnected.lastUnavailableByLogicalDeviceId, isEmpty);
+  });
+
   test('device.runtime.disconnected.ignores-stale-session', () {
     final reconnecting = reduce(
       reduce(DeviceRuntimeState.empty(), _confirmed(4)),
@@ -223,6 +256,23 @@ void main() {
       updated.devicesByLogicalDeviceId['one']!.displayName,
       'Reconnecting One',
     );
+  });
+
+  test('device.runtime.updated.ignores-unchanged-connection-facts', () {
+    final current = reduce(DeviceRuntimeState.empty(), _confirmed(4));
+
+    final duplicate = reduce(
+      current,
+      const RuntimeConnectionStateUpdated(
+        logicalDeviceId: 'one',
+        connectionSessionId: 4,
+        connectionState: DeviceConnectionState.ready,
+        displayName: 'One',
+        isOutputAvailable: true,
+      ),
+    );
+
+    expect(duplicate, same(current));
   });
 
   test('device.runtime.entry-keeps-snapshot-and-frozen-facts-together', () {

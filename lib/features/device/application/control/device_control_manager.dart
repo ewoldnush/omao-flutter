@@ -572,7 +572,20 @@ class DeviceControlManager {
     final target = _toDeviceTarget(event.target);
     switch (event) {
       case BleOutputTargetReady():
+        AppLogger().debug(
+          '[Output-Arbitration] target ready received '
+          'target=${target.key} '
+          'invalidated=${_invalidatedSessions.contains(target.key)} '
+          'slotExists=${_slots.containsKey(target.key)} '
+          'invalidatedKeys=${_invalidatedSessions.join(',')}',
+        );
         if (_invalidatedSessions.contains(target.key)) {
+          AppLogger().warning(
+            '[Output-Arbitration] ready ignored: stale-invalidated-key '
+            'target=${target.key} '
+            'slotExists=${_slots.containsKey(target.key)} '
+            'invalidatedKeys=${_invalidatedSessions.join(',')}',
+          );
           _publishDomain(target.key);
           return;
         }
@@ -599,10 +612,16 @@ class DeviceControlManager {
       case BleOutputTargetInvalidated():
         AppLogger().warning(
           '[Output-Arbitration] target invalidated '
-          'target=${target.key} reason=${event.reason.name}',
+          'target=${target.key} reason=${event.reason.name} '
+          'slotExists=${_slots.containsKey(target.key)}',
         );
         _outputStopRegistry.markOutputInvalidated(event.target);
         _invalidatedSessions.add(target.key);
+        AppLogger().debug(
+          '[Output-Arbitration] invalidated target recorded '
+          'target=${target.key} '
+          'invalidatedKeys=${_invalidatedSessions.join(',')}',
+        );
         await _stopStatusSubscriptions.remove(target.key)?.cancel();
         final slot = _slots.remove(target.key);
         if (slot != null) {

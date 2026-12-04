@@ -1061,6 +1061,14 @@ final bleDeviceDiscoveryProvider = Provider<BleDeviceDiscovery>((ref) {
   );
 });
 
+/// Process-scoped Registry session allocator. It remains alive independently
+/// of a Registry instance so a rebuilt Registry cannot reuse an exact-session
+/// key still held by Device output, telemetry, or stop state.
+final bleRegistryConnectionSessionAllocatorProvider =
+    Provider<BleRegistryConnectionSessionAllocator>((ref) {
+      return BleRegistryConnectionSessionAllocator();
+    });
+
 /// Registry composition entry point for feature scanning and candidate
 /// connection. Each Entry receives a fresh manager from
 /// [bleRegistryManagerFactoryProvider].
@@ -1068,11 +1076,15 @@ final bleConnectionRegistryProvider = Provider<BleConnectionRegistry>((ref) {
   final discoveryService = ref.watch(bleDeviceDiscoveryProvider);
   final managerFactory = ref.watch(bleRegistryManagerFactoryProvider);
   final outputRouter = ref.watch(bleDeviceOutputRouterProvider);
+  final connectionSessionAllocator = ref.watch(
+    bleRegistryConnectionSessionAllocatorProvider,
+  );
   final registry = BleConnectionRegistry(
     discoveryService: discoveryService,
     managerFactory: managerFactory,
     identityResolver: const BleProfileConfirmedDeviceIdentityResolver(),
     outputRouter: outputRouter,
+    connectionSessionAllocator: connectionSessionAllocator,
     connectionGroupForProfile:
         (profileId) => productForBleProfile(profileId)?.storageCode,
   );

@@ -135,9 +135,28 @@ BleConnectionRegistry 的 target 生命周期事件
   连接与恢复。UI 目前只投影当前选中设备，完整的 target-keyed 多设备控制界面属于
   后续 UI 改造范围。
 
+<br>
+
+**Registry 对外会话身份**
+
+`connectionSessionId` 是 Registry 对 Feature、Router、Device 与  telemetry 发布的 **对外 exact-session 身份**。
+- 它由 Registry 在一次物理/GATT 连接完成 Profile 确认、且在登记 Router target 之前签发；同一 `logicalDeviceId` 的下一次确认物理连接必须取得严格更大的值。
+- 因而主动断开后重新连接、恢复成功后的替换连接、以及新建 Manager 后重新连接，都必须产生新的对外 `connectionSessionId`。同一 confirmed physical session 内重复发布的 ready 快照或事件则必须复用同一个值。
+
+- `BleConnectionManager` 可以保留自己的 transport session 计数，用来让该 Manager 内的 GATT 回调、队列与重连任务彼此隔离。
+  - 新建 Manager 时该**内部**计数可以从 `1` 开始。它不得直接作为 `BleManagedConnection`、`BleConnectionResult`、`BleDeviceOutputTarget`、 Router key、target lifecycle event 或任何 Device 输入中的 `connectionSessionId`。
+  - Registry 必须保留“对外 Registry session ↔ 当前 Entry/Manager 内部 session”的映射：对外 exact session 用于身份、授权和失效隔离；内部 session 只用于验证回调仍属于该 Entry。
+- 会话分配器的生命周期必须覆盖仍会保留 Device、Router 或输出停止状态的 Registry 交接。若
+  - Registry 被替换但仍移交物理连接，必须同时移交每个 `logicalDeviceId` 的已签发最大值和当前 exact session。
+  - 若无法完整移交，则先终止旧 physical session、撤销旧 target，再由新 Registry 签发新的 session。
+  - 不得让新 Registry 或新 Manager 对仍可被 Device 观察到的同一 `logicalDeviceId` 复用旧 session 值。
+
+<br>
+
 **事件竞态**
 
-- 相同数值 sessionId 的 A、B：两个 Manager 各自计数，A#1 和 B#1 必须是不同 Domain。
+- 两个 Manager 的内部 transport session 都可能为 `1`，但其 Registry 对外 target 必须
+  不同；例如 `A#41` 与 `B#57`。Device 不得接触或比较内部计数。
 - Invalidated(A#1) 晚于 Ready(A#2)：旧事件只能影响 A#1。
 - 收到 Invalidated(A#1) 是让 A#1 Domain 失效并保留为 unavailable 供 UI 读取。
 - Ready 重复：快照回补和实时事件可能同时到达，不能建两个同 target 的 Domain。
@@ -184,7 +203,7 @@ BleDeviceSession
   ├─ BleDeviceProfileResolver.confirmUnique(...)：只接受唯一确认的 Profile
   ▼
 confirmedProfile + ready BleGattSession
-  │ 该设备 Manager 保存 Session 与 Profile；Registry 依据已确认身份确定/恢复 logicalDeviceId，并产生新的 connectionSessionId；尚未对 Feature 发布 ready
+  │ 该设备 Manager 保存 Session 与 Profile；Registry 依据已确认身份确定/恢复 logicalDeviceId，并签发新的对外 connectionSessionId；尚未对 Feature 发布 ready
   ▼
 BleConnectionRegistry 登记 output target
   │ target = logicalDeviceId + connectionSessionId + Profile + session-scoped transport
@@ -199,7 +218,7 @@ BleConnectionState.ready
 - `BleDeviceCandidate` 是 Feature 可见的**待验证设备候选**，不是“可用设备”或“已确认型号”。Registry 在内部保留对应的 `BleDiscoveredDevice`，后者携带完整广告事实和 `candidateProfiles`，仅供 Core BLE 连接确认使用。Feature 只能根据名称、RSSI 等展示信息选择物理设备，不能选择 Profile，也不能在此阶段保存绑定、显示已连接或开放控制输出。
 - 每个 Registry Entry 拥有一个独立 `BleConnectionManager`；该 Manager 只持有本设备的一个活动 Session、Profile、GATT 队列、telemetry 和恢复状态，不能改绑到其他 Entry。
 - Profile 确认后，Registry 通过身份解析器确定稳定 `logicalDeviceId` 并将其作为 Entry key；平台 ID 或 `profileId:serialNumber` 是身份解析的输入，不会直接泄漏为业务控制 target。
-- 保持连接意图时，Entry 与 `logicalDeviceId` 保留，且仅该 Entry 的 Manager 使用共享 Discovery 查找候选并恢复链路；恢复成功必定产生新的 `connectionSessionId`。
+- 保持连接意图时，Entry 与 `logicalDeviceId` 保留，且仅该 Entry 的 Manager 使用共享 Discovery 查找候选并恢复链路；恢复成功必定产生新的**对外 Registry** `connectionSessionId`，不暴露 Manager 的内部计数。
 
 <br>
 

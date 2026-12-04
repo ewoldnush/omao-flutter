@@ -338,13 +338,13 @@ stateDiagram-v2
 
 #### 1.3.4 已准入连接的生命周期与可用性投影
 
-运行时目录只从 BLE 已确认连接进入，初始状态必须是 `ready`。意外断链后的自动恢复保留的是同一**逻辑连接意图**（相同 `logicalDeviceId` 和已确认产品事实），不是同一 exact session：恢复成功重新建立物理/GATT 连接后，必须得到新的 `connectionSessionId`，旧 target 与旧 grant 一律失效。
+运行时目录只从 BLE 已确认连接进入，初始状态必须是 `ready`。意外断链后的自动恢复保留的是同一**逻辑连接意图**（相同 `logicalDeviceId` 和已确认产品事实），不是同一 exact session：每次重新建立物理/GATT 连接，BLE Registry 都签发新的对外 `connectionSessionId`，旧 target 与旧 grant 一律失效。
 
-Registry 统一签发对外的 `connectionSessionId`。负责分配的 BLE 组件在同一 app 进程内由各 Registry 实例共享，为每个 `logicalDeviceId` 保留 `highestIssuedSessionId`。断开、移除目录项、销毁 Manager 或重建 Registry 都保留该值。每个新物理/GATT session（含自动恢复）在注册输出槽位和发布连接事实前，同步分配并记下严格大于前值的正整数。分配后的号码即使准入失败也不回收；同一物理会话的后续事件沿用已分配的号码。Manager 的本地计数仅供内部使用。无法取得严格更大的号码时，Registry 必须终止本次连接并记录诊断，禁止注册输出或发布 ready。
+Device 所见的 `connectionSessionId` 是 BLE Registry 签发的、同一 `logicalDeviceId` 下严格递增的对外 session 身份，不是 `BleConnectionManager` 的局部 transport 计数。即使手动断开后创建新 Manager，或 Registry 重建后移交/重新连接同一逻辑设备，新 Manager 内部计数从 `1` 重启也不得导致 Device 收到旧的 session 值。Registry 重建若仍保留 Device、Router 或输出停止状态，必须移交 session 分配进度；不能完整移交时，必须先终止旧 physical session，随后新连接签发更大的新 session。故 `(logicalDeviceId, connectionSessionId)` 在当前 Device runtime scope 内始终唯一地表示一次 exact physical session。
 
-target、grant 及其会话引用仅在进程内使用，不得持久化或从 binding 恢复。完整进程重启后这些引用均已消失，分配器可以重新计数。Device 不保存跨账号、跨进程或跨终态过期窗口的离线 watermark；但 Catalog 中尚保留的终态项必须作为该逻辑 ID 的 session fence。终态被 TTL 或容量淘汰后，Coordinator 只能在 Registry 当前 active exact session 与 `acceptedSessionKeys` 都匹配时发送新的 confirmed 事件，不能以历史 binding 或迟到回调重建目录。若底层将同一号码赋给两个物理会话，Catalog 清空后 Device 无法从相同的二元组识别复用，因此唯一性必须在 Registry 发布前保证。
+target、grant 及其会话引用仅在进程内使用，不得持久化或从 binding 恢复。完整进程重启后这些引用均已消失。Catalog 中尚保留的终态项仍是 reducer 的防乱序 fence：没有当前目录项时，`RuntimeConnectionConfirmed` 的 session 小于或等于终态 session 均视为陈旧；只有更大的 session 才能清除旧终态并进入目录。终态被 TTL 或容量淘汰后，Coordinator 同样只能在 Registry 当前 active exact session 与 `acceptedSessionKeys` 都匹配时发送新的 confirmed 事件，不能以历史 binding 或迟到回调重建目录。
 
-验收场景：保留旧 target 和 grant，断开并清空 Catalog，用新 Manager 重连同一设备；再覆盖同进程重建 Registry 后的重连。两种情况下新 session 都必须更大，旧 target 申请授权、旧 grant 提交帧或停止输出均须被拒绝，迟到的旧断开事件也不得移除新 session。
+验收场景：保留旧 target 和 grant，断开并清空 Catalog 后以新 Manager 重连同一设备；即使两个 Manager 的内部 transport session 都是 `1`，Registry 对外 session 也必须递增。新连接必须成功准入并创建新输出槽位；旧 target 申请授权、旧 grant 提交帧或停止输出仍须被拒绝，迟到的旧断开或 ready 事件也不得移除、锁住或复活新 session。另覆盖同一 Manager 的恢复替换：新对外 session 必须更大，并使旧 target/grant 失效。
 
 ```mermaid
 stateDiagram-v2
@@ -371,7 +371,7 @@ stateDiagram-v2
 - 若当前条目仍为 `ready` 却收到同一 ID 的更大 ready session，则视为 Registry 漏报“旧 session 已进入 reconnecting”的顺序冲突：保留旧 ready 条目，记录诊断，并以新 session 的 exact key 请求 Registry 断开；不得构造 `_RecoveryReplacementAdmission` 或替换 Catalog。
 - 若当前条目为 `disconnecting` 却收到同一 ID 的更大 ready session，则视为主动断连与恢复竞争：保留旧 disconnecting 条目，记录诊断，并以新 session 的 exact key 请求 Registry 断开；不得复活连接、重开输出、构造 `_RecoveryReplacementAdmission` 或发布新的操作完成状态。
 - Registry 明确报告当前 exact session 终止，或完整快照中已无该 session 且没有上述恢复替换时，Coordinator 按 4.1.4 发送带终止原因的 `RuntimeConnectionDisconnected`。Reducer 必须在同一次归约中删除目录项，并写入该 session 的有界终态投影；该终态在保留期内同时是拒绝旧 confirmed 的 session fence，旧 session 的终止不得删除或覆盖新 session。
-- 下一次相同逻辑设备成功 `RuntimeConnectionConfirmed` 时，只有新 session 严格大于仍保留的终态 session，Reducer 才原子写入新目录项并清除旧终态投影；小于或相等的迟到 confirmed 保留终态并忽略。这样 `deviceConnectionAvailabilityProvider(logicalDeviceId)` 会从旧 session 的 `Unavailable` 直接切换为新 session 的 `Available`，不会短暂把新连接解释成旧断链。
+- 下一次相同逻辑设备成功 `RuntimeConnectionConfirmed` 时，没有当前目录项的 Reducer 拒绝小于或等于仍保留终态 session 的 confirmed；Registry 签发的更大值才能原子写入目录并清除旧终态投影。仍有目录项时，替换规则保持不变：仅 `reconnecting` 中严格更大的 session 可以替换，等值 confirmed 仅是同一 exact session 的幂等重复。这样 `deviceConnectionAvailabilityProvider(logicalDeviceId)` 会从旧 session 的 `Unavailable` 直接切换为新连接的 `Available`，不会短暂把新连接解释成旧断链。
 
 `DeviceConnectionAvailability` 是对上述状态机的只读业务投影，不是第二套连接状态，也不保留离线 binding 或自动重连依据。
 
@@ -405,6 +405,7 @@ stateDiagram-v2
 - `DeviceControlManager` 在仲裁、释放、target invalidated、Coordinator 主动终止或 Coordinator 下达产品冲突互锁时，先同步关闭旧 grant 的提交闸门，再发布 `DeviceOutputControlState`。其中 target invalidated 会将该 exact target 锁为本 session 的不可逆 `unavailable`；产品冲突则以可解除的 `revoked(productConflict)` fence 保留槽位。同一 session 的迟到 ready 不得重建槽位或恢复授权。故状态通知与后续 `submit` 都不会允许已撤销 grant 继续输出。
 - `deviceControlActionsProvider.acquireOutput` 不信任先前一次 target 查询：在把请求交给 Manager 前，Device composition 重新核对 target 仍是 Catalog 当前的 ready、`isOutputAvailable == true` exact session；Manager 随后在自己的串行槽位中重新核对输出域仍 ready、提交闸门未关闭。连接或输出失效固定为 Manager 先关闸、Coordinator 后更新 Catalog，因此两次校验之间发生失效也不会签发可提交的 grant。
 - 持有 grant 的 Feature 必须订阅 `deviceOutputControlStateProvider(grant.target)`。该 Provider 的首个值是原子订阅得到的当前快照，不得先 `stateOf()` 再订阅；Feature 从首个快照开始检查 `state.isActive(grant)`，以后每个递增 revision 都重新检查。只有匹配才可启动或继续该 grant 的生产者；失配时停止该 grant 绑定的生产者并丢弃它。旧订阅的迟到清理只能作用于它捕获的 grant。
+- 周期性生产者（例如波形播放器）收到 `revoked`、`unavailable`，或一次 `submit` 返回 `grantRevoked` / `targetUnavailable` 时，必须立即停止定时任务、清除输出绑定和播放登记，并丢弃 held grant；不得继续按 tick 重试旧 grant。后续仍需输出时，只能重新读取 `deviceTargetProvider(logicalDeviceId)` 并申请新 grant。
 - `DeviceOutputControlState` 是 target 级投影，不自动把旧 grant 转给同一 owner 或新 session。Feature 若仍需输出，必须重新读取 `deviceTargetProvider(logicalDeviceId)`，取得新 target 后重新 `acquireOutput`。
 - `grant.output.submit()` 的类型化拒绝是最后一道竞态防线：即使 Feature 漏掉、晚于或尚未来得及处理订阅通知，也绝不能让旧 grant 写入 BLE。
 
@@ -442,7 +443,7 @@ Device 只传播业务可行动的稳定原因，不传播 `PlatformException`�
 - **终态优先且仅一次**：一个 discovery session 只能产生一个正常完成或失败终态；终态后关闭其流。timer、底层 `onDone` 和 `onError` 通过 BLE 的单一终态闸门竞争。
 - **先撤销输出，后更新可用性**：收到 `reconnecting`、`disconnecting`、终止或 target invalidated 时，DeviceControlManager 必须先关闭旧 target 的提交闸门、撤销 grant；target invalidated 还必须同步落下该 exact session 的不可逆输出失效闸门，再允许 RuntimeCatalog 将 `isOutputAvailable` 变为 false 或删除条目。
 - **不乐观删除**：主动断连或 stop 请求成功仅说明请求被接受；RuntimeCatalog 只能在 `watchConnections()` 确认 exact session 已终止后删除。
-- **新 session 胜出**：所有异步回调携带 discovery session 或 `logicalDeviceId + connectionSessionId`；当前目录项与保留终态项都参与 session 比对。较旧或已终止 session 的完成、错误、断开、timer、binding/history 写入都只能被忽略或做自身资源清理。
+- **exact session 围栏**：所有异步回调携带 discovery session 或 `logicalDeviceId + connectionSessionId`，并在 Registry 当前 entry、Coordinator 的 accepted key 与 Catalog 当前条目处逐层核对。当前目录项存在时，较小 session 不能覆盖它，恢复替换只接受 `reconnecting` 中严格更大的 session；只有终态而无当前条目时，小于或等于终态的 confirmed 都是陈旧。已终止或不匹配 session 的完成、错误、断开、timer、binding/history 写入都只能被忽略或做自身资源清理。
 - **持久化不参与状态提交**：binding、历史、诊断写入均在 Runtime 已发布后 best-effort 执行；失败不得回滚连接、终态或输出撤销。
 - **无全局当前设备**：业务始终以显式 `logicalDeviceId` 订阅 availability/runtime 和取得 target。页面选择态由 Feature 自己持有，不能由任一 BLE 状态回调改变。
 
@@ -728,6 +729,12 @@ final class DeviceContextUnavailable extends DeviceContext {
 ```
 
 `DeviceContextAvailable` 的 `product`、`capability` 与 `capabilitySource` 必须来自同一份 confirmed Profile 事实或同一条有效 binding；`configurationScope` 是从 `product` 派生的 getter，不能由构造器、Profile 或 binding 单独携带。它们永远同时存在。`DeviceContextUnavailable` 只携带 `logicalDeviceId + reason`，不得夹带产品、能力、Scope 或来源等半成品字段。Feature 必须先按 sealed 分支处理，再读取可用上下文。
+
+##### DeviceContextRuntimeSource 在线上下文最小投影（内部）
+
+`deviceContextRuntimeSourceProvider(logicalDeviceId)` 是 `deviceContextProvider` 的内部上游组件，不是 Feature API。它从 RuntimeCatalog 只选择解析该 ID 上下文所需的三个事实：目标 exact session 的 `connectionSessionId`、该 session 冻结的 `profileFacts`，以及该 facts 所属产品的已准入逻辑设备数。它不暴露可变连接展示状态、输出可用性、遥测，且不同产品的其他设备变化不会使其失效。
+
+该投影按语义相等比较。只有目标 session/Profile facts 改变，或同产品已准入设备数改变时，才重新计算 `deviceContextProvider`；Registry 因遥测重发同一连接快照、目标设备的名称/输出状态变化，均不得使 `FutureProvider` 重新进入 loading 或替换页面路由。产品数仍必须保留，因为它是 `conflictingDevices` 判定的输入。Feature 既不得订阅此内部组件，也不得从中取得 `profileFacts`；它只能消费 `DeviceContext`。
 
 <br>
 <br>
@@ -1384,7 +1391,7 @@ Feature 在播放/控制结束、页面销毁或自身业务停止时必须调�
 | 名称 | Dart 类型 | 语义与约束 |
 | --- | --- | --- |
 | `logicalDeviceId` | `String` | Device 生成/确认的稳定业务标识；不得以 `platformDeviceId`、序列号或展示名替代。 |
-| `connectionSessionId` | `int` | Registry 按 `logicalDeviceId` 单调分配的当前连接代次，必须大于 `0`；每次重新连接均变化。Registry 使用进程内共享的 `highestIssuedSessionId` 保证跨断开期、跨 Registry 实例的单调性（见 1.3.4）；Device 不保存离线 watermark，只拒绝非正值及与当前 exact session 不匹配的迟到事件。 |
+| `connectionSessionId` | `int` | BLE Registry 为同一 `logicalDeviceId` 签发的正整数对外连接代次；每次确认新的物理/GATT 连接严格递增（见 1.3.4）。它是 Device 的 exact-session key；Manager 内部 transport 计数不对外暴露。 |
 
 <br>
 <br>
@@ -1690,6 +1697,8 @@ final class _DeviceSignalControlTarget extends DeviceSignalControlTarget {
 `DeviceSignalControlTarget` 是唯一可传入控制接口的 target，是对外可持有、可传递但不可构造/实现的 opaque 值。Feature 只从 `DeviceTargetAvailable.target` 获得它，并传回 Device 的控制接口；不得 import 内部签发入口。
 
 target 按 `(logicalDeviceId, connectionSessionId)` 判等。同一设备、同一 session 重复签发的两个 target 相等，同一设备重连后签发的 target 与旧 target 不相等。`deviceOutputControlStateProvider(target)` 直接以公开 target 为 family 参数，同一会话重复查询命中同一份控制状态。Manager 按这两个字段查找 5.1 的内部 BLE 槽位。`hashCode` 仅用于散列查找，相等性由两个字段共同决定。
+
+这里的 `connectionSessionId` 必须是 BLE Registry 的对外 session 身份；公开 target、Catalog、telemetry key、输出槽位、grant、停止记录与断连 fence 使用同一值。`BleConnectionManager` 的局部 transport session 只能留在 BLE 内部验证其回调归属，不能参与 target 判等或作为 Device key。
 
 私有构造限定了 target 的签发来源。Feature 可以保留该对象，其 `(logicalDeviceId, connectionSessionId)` 始终指向签发时的连接会话。Device 在以下时点负责校验：
 
@@ -2242,9 +2251,9 @@ flowchart TD
   - 若已被替换或取消，则请求断开这个迟到建立的链路。
   - 仍有效时，Coordinator 调用 `DeviceProfileFactCatalog.resolveConfirmed(profileId)`：BLE 确认失败已在 Registry 返回失败结果；Catalog 返回 `null` 时发布 `unsupportedProfile` 并断开该新会话。
   - 只有获得 Device 支持的 `ConfirmedDeviceIdentity` 后，才继续。
-- Registry 必须只返回满足 `logicalDeviceId.trim().isNotEmpty`、`connectionSessionId > 0`，并由其 `highestIssuedSessionId` watermark 为同一 `logicalDeviceId` 分配严格单调的新 session。Coordinator 与 Reducer 不保存跨终态过期窗口的离线 watermark：
-  - 它们复核逻辑 ID 非空白、session 为正数、当前目录/保留终态中的 session fence，以及状态/断开事件是否精确匹配。若目录与终态均无该 ID，Coordinator 还必须复核 Registry 当前完整快照仍含该 exact session，才可在 4.1.3 的准入提交中登记 `acceptedSessionKeys` 并发送 confirmed。
-  - Coordinator 对非法、倒退或不匹配的输入记录内部诊断，按 3.4.4 清理本次未准入链路或忽略迟到事件；连接尝试未能准入时以 `DeviceConnectionFailed(connectionFailed)` 结束，且不得进入 Policy、Catalog、target 或输出 participant/grant 流程。
+- Registry 必须只返回满足 `logicalDeviceId.trim().isNotEmpty`、`connectionSessionId > 0` 的当前 Manager 连接事实。Coordinator 与 Reducer 不保存跨终态过期窗口的离线 watermark：
+  - 它们复核逻辑 ID 非空白、session 为正数、Registry 当前完整快照/entry、`acceptedSessionKeys` 与当前目录的 exact-session 是否匹配。无当前目录项时，保留终态仅拒绝数值更小的 confirmed；相等值还须通过当前 entry 与 accepted key 复核，不能仅凭数值拒绝。
+  - Coordinator 对非法或不匹配的输入记录内部诊断，按 3.4.4 清理本次未准入链路或忽略迟到事件；连接尝试未能准入时以 `DeviceConnectionFailed(connectionFailed)` 结束，且不得进入 Policy、Catalog、target 或输出 participant/grant 流程。
 - `RejectConnection` 时，Coordinator 对这次新建立的 Registry 会话请求断开，等待或忽略随后的旧会话事件，并发布携带该 failure 的 `DeviceConnectionFailed`。
 - `AcceptConnection` 不是立即在闸门外异步提交：Coordinator 必须先在 admission gate 内为 `(logicalDeviceId, connectionSessionId, product)` 同步登记 pending reservation。进入 gate 后、登记 reservation 前，以及在构造 `RuntimeConnectionConfirmed` 并写 Catalog 前，都必须验证捕获的 `DeviceRuntimeScopeToken` 仍与 composition 当前 token `identical`；任一失败即释放 reservation/accepted key 并精确清理 BLE，绝不写 Catalog 或激活遥测。从最后一次验证到 Catalog 同步赋值、`activateTelemetryDelivery` 返回之间处于同一 composition 串行边界，禁止 `await`、Provider 通知可重入或 scope 切换。验证通过后才加入 `acceptedSessionKeys`，将当次完整且不可变的 `DeviceProfileFacts` 与 request 原样携带的 `productIntent` 构造为 `RuntimeConnectionConfirmed` 交给 `DeviceRuntimeReducer`，并同步发布 reducer 结果到 `DeviceConnectionRuntimeCatalog`。Reducer 仅把该 intent 保存为内部 `admissionProductIntent`，不向 Feature 投影。
   - 发布成功后 reservation 原子转为 Catalog 中的 committed 占用；任何一步失败、当前操作作废或连接在提交前失效时必须同时释放 reservation 和 accepted key。
@@ -2591,9 +2600,9 @@ Coordinator 在 composition 初始化时建立连接订阅；每个成功激活�
   - BLE 使用自己的原因类型，Device 的枚举只出现在转换后的事件中。
   - 若只观察到会话消失且无对应终止事实，显式传 `unknown`。断开请求被接受或连接进入 `reconnecting` 时均不发送断开事件；后续确认恢复耗尽时才使用 `recoveryExhausted`。
 - 连接尚在准入中、已被 `RejectConnection` 拒绝，或属于已取消扫描 session 的 Registry 事实不得进入 Catalog；Coordinator 对迟到成功链路请求断开。
-  - 对于同一 `logicalDeviceId`，若 Registry 事件的 session 小于 Catalog 当前 session，或不大于仍保留的终态 session，Coordinator 必须忽略该事件；状态更新和断开事件必须精确匹配当前 session，即使事件漏过 Coordinator，Reducer 也必须再次忽略，保证旧 session 的断开不会移除新 session、迟到 confirmed 也不会复活已终止 session。
+  - 对于同一 `logicalDeviceId`，状态更新和断开事件必须精确匹配 Catalog 当前 session。无当前条目时，保留终态将小于或等于它的 confirmed 视为陈旧；只有更大 session 才可能是新物理连接。即使事件漏过 Coordinator，Reducer 也必须再次做相同的目录/终态防御，保证旧 session 的断开不会移除新 session。
   - Catalog 中不存在该 exact session 时，`watchConnections()` 不得创建 runtime 条目、补发 `RuntimeConnectionConfirmed` 或初始化 TelemetryStore；只有当前 Catalog 条目为 `reconnecting` 且该事实代表更大 session 的恢复，才可按 4.1.3 构造 `_RecoveryReplacementAdmission` 进入内部准入。
-  - Catalog 与终态均已无该逻辑设备时，Device 不以历史 session 推断新旧：只有 Registry 当前完整快照仍含的有效连接流程确认结果才可发起新的准入，其余迟到事件一律忽略或清理。跨终态保留窗口的单调性由 Registry watermark 和这一当前快照复核共同保证。
+  - Catalog 与终态均已无该逻辑设备时，Device 不以历史 session 推断新旧：只有 Registry 当前完整快照仍含的有效连接流程确认结果才可发起新的准入，其余迟到事件一律忽略或清理。跨终态保留窗口的安全性由 Registry 当前 entry、accepted key 与这一当前快照复核共同保证。
 
 <br>
 <br>
@@ -2653,12 +2662,12 @@ Catalog 的内部写入面只对 Coordinator 开放：Coordinator 将标准化�
 **持有的数据**
 
 - `devicesByLogicalDeviceId`：仅包含身份和 Profile 已确认、且仍处于当前运行时连接目录中的设备。每项是内部 `DeviceRuntimeEntry`：其中 `snapshot` 为对外轻量投影，`profileFacts` 是该 exact session 在准入时冻结的完整 Profile 事实；首次写入后不可改写。
-- `lastUnavailableByLogicalDeviceId`：有界终态投影。每个保留的逻辑 ID 只存最近一次确认终止的 session、原因及记录时刻；它除供 availability 展示外，在保留期内还是该 ID 的 session fence。只有严格更大的 confirmed session 才能重新准入并移除它；小于或相等的 confirmed 必须忽略。无记录时按 2.2 返回不带 session 的 `unknown`。
+- `lastUnavailableByLogicalDeviceId`：有界终态投影。每个保留的逻辑 ID 只存最近一次确认终止的 session、原因及记录时刻；它除供 availability 展示外，在保留期内还是该 ID 的防乱序 fence。没有当前目录项时，小于或等于该值的 confirmed 必须忽略；只有更大值可重新准入并移除终态。无记录时按 2.2 返回不带 session 的 `unknown`。
 - `summary()`：从当前 state 派生 `DeviceRuntimeSummary.activeLogicalDeviceIdsByProduct`。4.3 将其与待提交的准入占位合并后判断能否接入新设备；6.4 直接使用该摘要判断当前条目所属产品是否已超限。
 
 **终态保留期限与容量**
 
-- 每个当前账号的 Catalog 最多保留 **64 个逻辑设备**的终态，每条 **TTL 为 5 分钟**。两者仅约束终态表。Coordinator 在处理匹配的确认断开时采样 `now`，作为记录的 `terminatedAt`。有效区间为 `[terminatedAt, terminatedAt + 5 分钟)`；查询、订阅、重复或迟到的断开事件均不续期。保留期内只有严格更大的 confirmed session 准入时才清除同一 ID 的旧终态；小于或相等者不能清除终态或复活目录。
+- 每个当前账号的 Catalog 最多保留 **64 个逻辑设备**的终态，每条 **TTL 为 5 分钟**。两者仅约束终态表。Coordinator 在处理匹配的确认断开时采样 `now`，作为记录的 `terminatedAt`。有效区间为 `[terminatedAt, terminatedAt + 5 分钟)`；查询、订阅、重复或迟到的断开事件均不续期。保留期内，小于或等于终态 session 的 confirmed 不能清除终态或复活目录；只有更大 session 才能作为新连接清除终态。
 - Coordinator 和 Catalog 共享可注入的单调经过时间时钟，后台和休眠时间计入 TTL，系统日期或时区调整不影响截止时间。记录仅在本次账号运行时内有效，账号切换时销毁旧投影和计时器；同一作用域切换必须按 6.3 先以旧 token revoke 所有旧 telemetry lease/journal，再作废 scope token 并清空其 Facts 与字段 revision。
 - 写入终态时，Reducer 在同一次归约中先清除已到期项，再写入新项；若超过 64 项，按 `terminatedAt` 从早到晚淘汰。同一时刻按记录写入顺序淘汰先写入者，内部 Map 保持该顺序。读取不改变顺序。所有对外发布的 state 均满足容量上限。
 - Coordinator 只为最早截止项维护一个计时器，到期或恢复前台时用当前时钟触发 `RuntimeTerminalExpiryChecked`，一次清除所有到期项并更新订阅，再安排下一次截止。回调只检查当前 state，不能按旧计时器捕获的 ID 删除重连后的记录。同步查询 `availabilityOf(id)` 先查在线条目，再按同一时钟检查终态：即使定时回调延迟，到点也返回 `DeviceConnectionUnavailable(reason: unknown, connectionSessionId: null)`。容量淘汰同样触发该 ID 的订阅更新，查询本身无写入副作用。
@@ -2951,11 +2960,11 @@ class RuntimeConnectionDisconnected extends DeviceRuntimeEvent {
   1. 当前目录有同 ID 条目时，`connectionSessionId < current` 忽略；`== current` 时比较冻结事实：比较 `profileFacts` 的 profileId、产品、能力版本、有序通道列表内容，并用 `sameValueAs` 比较全部字段支持事实，`admissionProductIntent` 必须等于内部 entry 保存的值。全部相等才是严格幂等，直接返回 `current`，不得刷新 `displayName`、`connectionState`、`isOutputAvailable`、产品、字段支持或连接意图；任一不等同样返回 `current`，绝不改写内部 entry。Coordinator 必须在投递前检测这一冲突并按 4.1.2 精确清理该会话；Reducer 的此分支只是防御性兜底。
      `> current` 时才原子替换为新 session。
   2. 当前目录无条目、但终态表有同 ID 条目时，`connectionSessionId <= terminal.connectionSessionId` 忽略并保留终态；只有 `> terminal.connectionSessionId` 才加入新快照，并在同一次归约中清除旧终态。
-  3. 当前目录和终态表均无该 ID 时，Reducer 可加入新快照；该 confirmed 只能由 4.1.3 的准入提交发送，Coordinator 必须先复核 Registry 当前完整快照仍含该 exact session，并在同一准入提交内登记该 key 到 `acceptedSessionKeys`，同时提供要冻结的 `admissionProductIntent`。`watchConnections()` 不得发送这一事件。否则不得投递 confirmed，只记录迟到事件诊断或清理底层链路。
+  3. 当前目录不存在该 ID、且终态不存在或 confirmed session 严格大于终态 session 时，Reducer 可加入新快照；Coordinator 必须先复核 Registry 当前完整快照仍含该 exact session，并在同一准入提交内登记该 key 到 `acceptedSessionKeys`，同时提供要冻结的 `admissionProductIntent`。`watchConnections()` 不得发送这一事件。否则不得投递 confirmed，只记录迟到事件诊断或清理底层链路。
 
-  Reducer 仅在首次接受某 exact session 或以更大 session 替换时，以固定 `DeviceRuntimeConnectionState.ready` 创建 Catalog 条目并冻结完整的 `profileFacts` 与 `admissionProductIntent`；同 session 不存在“确认事实刷新”。对外仍只投影轻量 `DeviceRuntimeSnapshot`。
-- `RuntimeConnectionStateUpdated`：仅当 state 中存在相同 `logicalDeviceId + connectionSessionId` 时更新 `connectionState`、`displayName` 和 `isOutputAvailable`；其 `connectionState` 在类型上只能是 `ready`、`reconnecting` 或 `disconnecting`。未知或旧 session 的更新一律忽略，不能创建新设备条目。Coordinator 若收到 BLE `disconnected`、`offline` 或其他终态事实，必须发送 `RuntimeConnectionDisconnected`；若发生绕过类型边界的非法状态输入，Coordinator 记录诊断，Reducer 防御性返回 `current`。
-- `RuntimeConnectionDisconnected`：仅在当前目录条目匹配事件的完整 session 键时，在同一个 nextState 内移除该条目，并将 `(connectionSessionId: event.connectionSessionId, reason: event.reason, terminatedAt: now)` 按 4.2 的期限与容量规则写入终态表。重复事件或旧 session 迟到时返回原 state，保留已有原因。下一次严格更大的确认新连接时，才在写入新条目的同一次归约中清除旧终态。
+  Reducer 仅在首次接受某 exact session、终态后的已验证更大 session 重连，或以更大 session 替换时，以固定 `DeviceRuntimeConnectionState.ready` 创建 Catalog 条目并冻结完整的 `profileFacts` 与 `admissionProductIntent`；同一当前目录 session 不存在“确认事实刷新”。对外仍只投影轻量 `DeviceRuntimeSnapshot`。
+- `RuntimeConnectionStateUpdated`：仅当 state 中存在相同 `logicalDeviceId + connectionSessionId` 时更新 `connectionState`、`displayName` 和 `isOutputAvailable`；其 `connectionState` 在类型上只能是 `ready`、`reconnecting` 或 `disconnecting`。若三项可变事实与现有 snapshot 完全相同，Reducer 必须直接返回同一个 `current`，不发布 RuntimeStore 更新；Registry 可能因遥测重发连接快照，而遥测不是 runtime 连接事实。未知或旧 session 的更新一律忽略，不能创建新设备条目。Coordinator 若收到 BLE `disconnected`、`offline` 或其他终态事实，必须发送 `RuntimeConnectionDisconnected`；若发生绕过类型边界的非法状态输入，Coordinator 记录诊断，Reducer 防御性返回 `current`。
+- `RuntimeConnectionDisconnected`：仅在当前目录条目匹配事件的完整 session 键时，在同一个 nextState 内移除该条目，并将 `(connectionSessionId: event.connectionSessionId, reason: event.reason, terminatedAt: now)` 按 4.2 的期限与容量规则写入终态表。重复事件或旧 session 迟到时返回原 state，保留已有原因。下一次已验证且 session 更大的确认新连接写入条目时清除旧终态。
 
 - `RuntimeTerminalExpiryChecked`：仅移除在 `now` 已到期的终态项，在线目录保持原样；没有到期项时返回 `current`。
 
@@ -3052,11 +3061,11 @@ enum DeviceOutputDomainUnavailableReason {
 
 - `stateOf` / `watch`：提供单个 exact target 的只读 `DeviceOutputControlState`；`deviceOutputControlStateProvider(target)` 直接投影 `watch` 的首个快照和后续更新，不能以 `stateOf` 后接 stream 实现。`watch` 的注册、首个快照和后续 revision 与所有状态修改在同一串行队列中线性化，契约见 2.6。当前物理会话先按下文读取 Registry 的待确认或失败锁；其余未知、旧 session 或已销毁槽位返回/发布 `unavailable` 状态，而不是复用其他 target 的状态。
 - `outputDomainOf` / `watchOutputDomain`：仅向 2.2.6 的 composition resolver 提供 exact-session 槽位是否可授权的内部事实；不接受公开 target、不能签发 grant，也不暴露 owner、grant 或 BLE 细节。新订阅与状态改变在同一 Manager 串行队列中线性化，先给当前快照，后给不重复的变化；Provider 用它与 Catalog 的订阅重新计算 `DeviceTargetAvailability`。所有 `DeviceOutputDomainUnavailable` 在对外 target 层统一折叠为 `outputUnavailable`。
-- `handleTargetLifecycle`：消费仅限内部的 `BleOutputTargetLifecycleEvent`。ready 时只有该 exact session 尚未被标记为 output-invalidated，才以事件携带的 `BleDeviceOutputTarget` 建立私有槽位和逻辑输出适配；invalidated 时必须先按同类型键把 Registry 的该 session 记录锁为 `outputInvalidated`，再撤销、停止并丢弃该会话的槽位。该锁在同一 exact session 内不可逆：后续迟到 ready 只记录诊断，不创建槽位、不恢复 Provider 的可授权状态。此流程可以先于 Catalog 准入和 Feature 查询。该 BLE 类型不会穿过 2.6 的对外接口。
+- `handleTargetLifecycle`：消费仅限内部的 `BleOutputTargetLifecycleEvent`。ready 时只有该 exact session 尚未被标记为 output-invalidated，才以事件携带的 `BleDeviceOutputTarget` 建立私有槽位和逻辑输出适配；invalidated 时必须先按同类型键把 Registry 的该 session 记录锁为 `outputInvalidated`，再撤销、停止并丢弃该会话的槽位。该锁在同一 exact session 内不可逆：后续迟到 ready 只记录诊断，不创建槽位、不恢复 Provider 的可授权状态，**也不得因收到 Ready 清除失效 key**。新的物理连接只能凭 Registry 签发的更大 session 建立不同键的槽位。此流程可以先于 Catalog 准入和 Feature 查询。该 BLE 类型不会穿过 2.6 的对外接口。
 - `acquireOutput`：验证 target 仍对应 ready 槽位后，调用 5.3 的 `DeviceOutputArbitrationPolicy`；Manager 仅执行“拒绝”或“先安全停止/撤销旧 grant、再创建新 grant”的决策。
 - `releaseOutput` 与 `terminateExactSession`：先关闭提交闸门并撤销授权，再尽力停止该 grant/exact session 的逻辑输出；两者都经 5.2 的 stop operation 等待最终 outcome。`releaseOutput` 在 outcome 收敛后始终正常完成，停止结果通过控制状态投影；`terminateExactSession` 则将该 outcome 返回给 Coordinator，后者无需等待 Registry 的物理断开即可继续请求断连。
 
-`isOutputAvailable == false` 本身仍可表示同一 session 的临时能力降级，后续有效状态更新可以恢复为 `true`；只有 BLE 明确的 `target invalidated` 才写入不可逆闸门。BLE 若希望同一物理会话重新可输出，必须不要发送 invalidated，而应使用临时可用性变化；一旦发送 invalidated，Device 要求取得更大的 `connectionSessionId` 后才重新授权。
+`isOutputAvailable == false` 本身仍可表示同一 session 的临时能力降级，后续有效状态更新可以恢复为 `true`；只有 BLE 明确的 `target invalidated` 才写入不可逆闸门。BLE 若希望同一物理会话重新可输出，必须不要发送 invalidated，而应使用临时可用性变化；一旦发送 invalidated，Device 要求取得 Registry 签发的更大 `connectionSessionId` 后才重新授权。
 
 | Manager 方法 | 调用方 | 用途 |
 | --- | --- | --- |
@@ -3085,9 +3094,9 @@ enum DeviceOutputDomainUnavailableReason {
 
 - **登记和完成**：在需要确认的停止开始时（包括 Manager 销毁时对其活动输出的清理），在首次异步等待、移除槽位或让新 Manager 接管前，同步向 Registry 登记停止操作，取得绑定该 exact session 的操作凭据。Registry 持有完成回调及有限超时；即使发起方已销毁，也会处理结果。只接受匹配该凭据的完成通知。全部已登记的停止成功且在途写已排空才解除待确认；任一次失败、超时或无法确认排空即锁定。重复回调、迟到的成功或重试停止均不能清除失败锁。
 - **重建和授权**：Manager 接手 ready 会话、签发 grant 前均读取 Registry 的当前记录；最终核对与安装 grant 同步完成。待确认时新申请返回 `policyRejected`，停止失败锁定时返回 `safetyStopFailed`，`outputInvalidated` 时返回 `targetUnavailable`。新 Manager 没有继承旧 grant，`stateOf/watch` 据此将待确认的接管清理投影为 `transitioning`，将失败锁投影为 `revoked(safetyStopFailed)`，将 output-invalidated 投影为 `unavailable`，并订阅后续变化。原 Manager 内仍有效 grant 的普通 `submitIdle()` 等待期间沿用 3.6.5 的帧排队规则。重复 ready 只复用尚未 output-invalidated 的现有记录；查不到当前会话记录或记录已 output-invalidated 时保持不可用，不能按首次 ready 重建一条可授权槽位。
-- **清理**：只有 Registry 确认该物理会话已经终止才释放其记录及 `outputInvalidated` 标记。终止路径必须先按 5.2 调用 `finalizeTerminatedSession`，将该 session 的全部 pending stop 收敛为 `TargetUnavailable` 或保留已先完成的 outcome，再销毁 Adapter/槽位和活动记录；已完成 outcome 的 tombstone 继续保留到 `stopOutcomeRetention`。重建 Registry 若需销毁记录，必须先终止对应物理会话；若移交仍存活的连接，必须连同记录、输出失效闸门与未决停止一起移交。断开请求失败可重试断开；只有新的物理连接取得更大的 session ID，通过准入且输出就绪后才创建不带该标记的新记录并可重新申请授权。旧 session 的失败或 ready 通知只作用于旧记录。
+- **清理**：只有 Registry 确认该物理会话已经终止才释放其记录及 `outputInvalidated` 标记。终止路径必须先按 5.2 调用 `finalizeTerminatedSession`，将该 session 的全部 pending stop 收敛为 `TargetUnavailable` 或保留已先完成的 outcome，再销毁 Adapter/槽位和活动记录；已完成 outcome 的 tombstone 继续保留到 `stopOutcomeRetention`。重建 Registry 若需销毁记录，必须先终止对应物理会话；若移交仍存活的连接，必须连同记录、输出失效闸门与未决停止一起移交。断开请求失败可重试断开；新的物理连接在 Registry 当前 entry 与 Coordinator 准入均确认、且输出就绪后才创建不带该标记的新记录并可重新申请授权。旧 session 的失败或 ready 通知只作用于旧记录。
 
-验收覆盖两种重建顺序：先令停止失败再重建 Manager，以及挂起停止、重建 Manager、再让停止超时。两者都在同一连接上重放 ready，验证新 Manager 在待确认期间无法授权，失败后持续拒绝，迟到成功也不能解锁。另覆盖 ready → invalidated → 同 exact target 迟到 ready：不得重建槽位或恢复授权，Catalog 的 `isOutputAvailable` 持续为 false；确认断开并以更大 session 重连后，新 session 才可获授权，旧回调不能锁住或复活它。
+验收覆盖两种重建顺序：先令停止失败再重建 Manager，以及挂起停止、重建 Manager、再让停止超时。两者都在同一连接上重放 ready，验证新 Manager 在待确认期间无法授权，失败后持续拒绝，迟到成功也不能解锁。另覆盖 ready → invalidated → 同 exact target 迟到 ready：不得重建槽位或恢复授权，Catalog 的 `isOutputAvailable` 持续为 false；确认断开并由已验证的新物理连接重新准入后，新 session 才可获授权，旧回调不能锁住或复活它。
 
 **同一 exact session 上的在途写入与 owner 交接**
 
@@ -3692,9 +3701,9 @@ composition 根在同一 library 的 `part` 中调用 `_issueRuntimeScopeToken()
 
 ### 6.4 设备上下文解析器 `DeviceContextResolver`
 
-`deviceContextProvider(id)` 从 4.2 的同一份 RuntimeCatalog 内部状态读取 `entryOf(id)?.profileFacts` 和 `DeviceRuntimeSummary`，将两者与查询 ID、4.3 的产品上限配置传给纯函数 `DeviceContextResolver`。其中 `profileFacts` 是 Coordinator 在准入时按 BLE 已确认的 `profileId` 调用 6.1 的 `resolveConfirmed(profileId)` 得到、经 `RuntimeConnectionConfirmed` 冻结到该 session 的完整结果，包含 Profile ID、产品、带版本的能力和遥测支持集合。只有条目缺失时在线事实才为 `null`，Provider 才组装离线分支所需的 binding 和 `DeviceProfileFactCatalog`。
+`deviceContextProvider(id)` 通过 2.2.2 的内部 `deviceContextRuntimeSourceProvider(id)` 从 4.2 RuntimeCatalog 取得该 ID 的冻结 `profileFacts`、exact session 和同产品已准入数量，再将这些事实与查询 ID、4.3 的产品上限配置传给纯函数 `DeviceContextResolver`。其中 `profileFacts` 是 Coordinator 在准入时按 BLE 已确认的 `profileId` 调用 6.1 的 `resolveConfirmed(profileId)` 得到、经 `RuntimeConnectionConfirmed` 冻结到该 session 的完整结果，包含 Profile ID、产品、带版本的能力和遥测支持集合。只有条目缺失时在线事实才为 `null`，Provider 才组装离线分支所需的 binding 和 `DeviceProfileFactCatalog`。
 
-Provider 观察当前条目及其产品对应的已准入 ID 集合；同产品其他设备加入或离开时，即使查询条目未变也要重新求值。等待 binding 期间若出现在线条目，丢弃旧求值结果。
+Provider 只观察上述最小投影：同产品其他设备加入或离开时，即使查询条目未变也要重新求值；其他产品、连接展示字段、输出可用性和遥测变化不触发 Context 重算。等待 binding 期间若出现在线条目，丢弃旧求值结果。
 
 按以下顺序返回第一个匹配的结果：
 
@@ -3730,7 +3739,7 @@ Provider 观察当前条目及其产品对应的已准入 ID 集合；同产品�
 本次与解析层一并迁移，不能先新增未使用组件：
 
 - `DeviceConnectionCoordinator` 在确认连接、状态/遥测更新和确认断开时，同时驱动 `DeviceConnectionRuntimeCatalog` 与 `DeviceTelemetryStore`；确认连接以更大 session 替换旧条目时还必须清理该逻辑设备的旧 session 遥测。Profile、产品和能力只经 `DeviceProfileFactCatalog` 解析。
-- `deviceContextProvider` 改为组装在线确认 Profile 事实、binding、同一 RuntimeCatalog 快照的摘要及产品上限配置后调用 `DeviceContextResolver`；移除 Provider 内联的 Profile/能力/binding 分支。
+- `deviceContextProvider` 通过内部 `DeviceContextRuntimeSource` 组装在线确认 Profile 事实、同产品已准入数量、binding 与产品上限配置后调用 `DeviceContextResolver`；移除 Provider 对整个 RuntimeCatalog 快照的订阅及内联的 Profile/能力/binding 分支。
 - `deviceStatusProvider` 读取 RuntimeCatalog（含仅内部使用的 exact-session 遥测支持事实）与 TelemetryStore 后调用 `DeviceStatusResolver`；不读取原始 Map。
 - RuntimeCatalog、TelemetryStore 与 ContextResolver 是唯一连接、遥测和上下文事实源；Feature 不得从 BLE 连接对象或原始 Map 重新解析投影。
 
