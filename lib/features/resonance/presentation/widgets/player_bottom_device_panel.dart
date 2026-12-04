@@ -496,7 +496,12 @@ class _PlayerBottomDevicePanelState
                       control: control,
                       metrics: metrics,
                       playerTokens: playerTokens,
-                      enabled: grantedProducts.contains(control.motor.product),
+                      // A zero-strength synchronous panel has deliberately
+                      // released its grants. Keep the slider usable so this
+                      // first explicit user adjustment can request them.
+                      enabled:
+                          control.intensity == 0 ||
+                          grantedProducts.contains(control.motor.product),
                     ),
                     metrics,
                   ),
@@ -815,7 +820,7 @@ class _PlayerBottomDevicePanelState
       }
       AppLogger().info(
         '[Output-Handoff] synchronous resonance hand-off completed; '
-        'requesting resonance grants',
+        'opening zero-strength resonance panel',
       );
       ref.read(resonanceControlModeProvider.notifier).state =
           ResonanceControlMode.resonance;

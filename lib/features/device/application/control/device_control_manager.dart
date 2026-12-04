@@ -146,6 +146,9 @@ class DeviceControlManager {
       _ControlWatchSerialExecutor();
   final Map<String, DeviceOutputControlState> _lastPublishedStates = {};
   final Map<String, DeviceOutputDomainAvailability> _lastPublishedDomains = {};
+  final Map<String, _ManagedOutputRequest> _requests = {};
+  final Set<String> _requestPumps = <String>{};
+  var _nextRequestSequence = 0;
   var _disposed = false;
 
   Future<void> dispose() async {
@@ -173,12 +176,241 @@ class DeviceControlManager {
     _domains.clear();
     _lastPublishedStates.clear();
     _lastPublishedDomains.clear();
+    for (final request in _requests.values) {
+      request._complete(const DeviceOutputCancelled());
+    }
+    _requests.clear();
     _slots.clear();
   }
 
-  Future<DeviceOutputGrantResult> acquireOutput({
+  /// Creates (or returns) the one cancellable request identified by owner,
+  /// exact target and feature-owned request id. This intentionally wraps the
+  /// existing arbitration path: a request never owns a BLE output by itself.
+  DeviceOutputRequest requestOutput({
     required DeviceSignalControlTarget target,
     required DeviceOutputOwner owner,
+    required String requestId,
+  }) {
+    final key = '${target.key}|${owner.name}|$requestId';
+    final existing = _requests[key];
+    if (existing != null) return existing;
+    final request = _ManagedOutputRequest(
+      target: target,
+      owner: owner,
+      generation: _nextRequestSequence++,
+      onCancel: () => _cancelRequest(key),
+    );
+    // A source owns at most one still-pending intent for an exact target.
+    // A later intent replaces it before Device selects the next owner.
+    final replaced = _requests.entries
+        .where(
+          (entry) =>
+              entry.value.target == target &&
+              entry.value.owner == owner &&
+              !entry.value._completed,
+        )
+        .map((entry) => entry.key)
+        .toList(growable: false);
+    for (final replacedKey in replaced) {
+      _supersedeRequest(replacedKey);
+    }
+    _requests[key] = request;
+    _supersedeLosingRequests(target.key);
+    _scheduleRequestPump(target.key);
+    return request;
+  }
+
+  Future<DeviceOutputCancelResult> _cancelRequest(String key) async {
+    final request = _requests[key];
+    if (request == null) return DeviceOutputCancelResult.alreadyCompleted;
+    if (request._cancelled) return DeviceOutputCancelResult.alreadyCancelled;
+    if (request._completed) return DeviceOutputCancelResult.alreadyCompleted;
+    request._cancelled = true;
+    request._cancelSignal.complete();
+    request._complete(const DeviceOutputCancelled());
+    _requests.remove(key);
+    _scheduleRequestPump(request.target.key);
+    return DeviceOutputCancelResult.cancelled;
+  }
+
+  void _scheduleRequestPump(String targetKey) {
+    if (!_requestPumps.add(targetKey)) return;
+    unawaited(
+      Future<void>.microtask(() async {
+        try {
+          while (!_disposed) {
+            final candidate = _nextPendingRequest(targetKey);
+            if (candidate == null) return;
+            _supersedeLosingRequests(targetKey, winner: candidate);
+            candidate.request._driving = true;
+            await _driveRequest(
+              candidate.key,
+              candidate.request,
+              candidate.request.target,
+              candidate.request.owner,
+            );
+            candidate.request._driving = false;
+          }
+        } finally {
+          _requestPumps.remove(targetKey);
+          if (!_disposed && _nextPendingRequest(targetKey) != null) {
+            _scheduleRequestPump(targetKey);
+          }
+        }
+      }),
+    );
+  }
+
+  _PendingOutputRequest? _nextPendingRequest(String targetKey) {
+    final candidates = <_PendingOutputRequest>[];
+    for (final entry in _requests.entries) {
+      final request = entry.value;
+      if (request.target.key != targetKey ||
+          request._cancelled ||
+          request._completed ||
+          request._driving) {
+        continue;
+      }
+      candidates.add(_PendingOutputRequest(entry.key, request));
+    }
+    if (candidates.isEmpty) return null;
+    candidates.sort((left, right) {
+      final priority = _ownerPriority(
+        right.request.owner,
+      ).compareTo(_ownerPriority(left.request.owner));
+      if (priority != 0) return priority;
+      return right.request.generation.compareTo(left.request.generation);
+    });
+    return candidates.first;
+  }
+
+  void _supersedeLosingRequests(
+    String targetKey, {
+    _PendingOutputRequest? winner,
+  }) {
+    final effectiveWinner = winner ?? _currentRequestWinner(targetKey);
+    if (effectiveWinner == null) return;
+    final winnerPriority = _ownerPriority(effectiveWinner.request.owner);
+    final superseded = _requests.entries
+        .where((entry) {
+          final request = entry.value;
+          if (entry.key == effectiveWinner.key ||
+              request.target.key != targetKey ||
+              request._cancelled ||
+              request._completed) {
+            return false;
+          }
+          final priority = _ownerPriority(request.owner);
+          return winnerPriority > priority ||
+              (winnerPriority == priority &&
+                  effectiveWinner.request.generation > request.generation);
+        })
+        .map((entry) => entry.key)
+        .toList(growable: false);
+    for (final key in superseded) {
+      _supersedeRequest(key);
+    }
+  }
+
+  void _supersedeRequest(String key) {
+    final request = _requests.remove(key);
+    if (request == null || request._completed) return;
+    request._superseded = true;
+    if (!request._cancelSignal.isCompleted) request._cancelSignal.complete();
+    request._complete(
+      const DeviceOutputRejected(DeviceOutputRejectionReason.policyRejected),
+    );
+  }
+
+  _PendingOutputRequest? _currentRequestWinner(String targetKey) {
+    final candidates = <_PendingOutputRequest>[];
+    for (final entry in _requests.entries) {
+      final request = entry.value;
+      if (request.target.key != targetKey ||
+          request._cancelled ||
+          request._completed) {
+        continue;
+      }
+      candidates.add(_PendingOutputRequest(entry.key, request));
+    }
+    if (candidates.isEmpty) return null;
+    candidates.sort((left, right) {
+      final priority = _ownerPriority(
+        right.request.owner,
+      ).compareTo(_ownerPriority(left.request.owner));
+      if (priority != 0) return priority;
+      return right.request.generation.compareTo(left.request.generation);
+    });
+    return candidates.first;
+  }
+
+  bool _isRequestStillEligibleToReceiveGrant(
+    String key,
+    _ManagedOutputRequest request,
+  ) {
+    if (_disposed ||
+        request._cancelled ||
+        request._superseded ||
+        request._completed ||
+        !identical(_requests[key], request) ||
+        _invalidatedSessions.contains(request.target.key) ||
+        !_slots.containsKey(request.target.key)) {
+      return false;
+    }
+    final winner = _currentRequestWinner(request.target.key);
+    return winner != null &&
+        winner.key == key &&
+        identical(winner.request, request);
+  }
+
+  int _ownerPriority(DeviceOutputOwner owner) =>
+      owner == DeviceOutputOwner.story ? 1 : 0;
+
+  Future<void> _driveRequest(
+    String key,
+    _ManagedOutputRequest request,
+    DeviceSignalControlTarget target,
+    DeviceOutputOwner owner,
+  ) async {
+    while (!request._cancelled && !request._superseded && !_disposed) {
+      final result = await _acquireOutput(
+        target: target,
+        owner: owner,
+        canIssueGrant:
+            () => _isRequestStillEligibleToReceiveGrant(key, request),
+      );
+      if (request._cancelled || request._superseded || _disposed) {
+        if (result case DeviceOutputGranted(:final grant)) {
+          await releaseOutput(grant);
+        }
+        return;
+      }
+      if (result is! DeviceOutputRejected ||
+          result.reason != DeviceOutputRejectionReason.policyRejected ||
+          stateOf(target).status != DeviceOutputControlStatus.transitioning) {
+        request._complete(result);
+        // Keep a successful request for idempotent repeat calls until its
+        // grant is released or revoked; rejected requests have no live lease.
+        if (result is! DeviceOutputGranted) _requests.remove(key);
+        return;
+      }
+
+      await Future.any<void>([
+        watch(target)
+            .firstWhere(
+              (state) =>
+                  state.status != DeviceOutputControlStatus.transitioning,
+            )
+            .then<void>((_) {}),
+        request._cancelSignal.future,
+      ]);
+    }
+  }
+
+  Future<DeviceOutputGrantResult> _acquireOutput({
+    required DeviceSignalControlTarget target,
+    required DeviceOutputOwner owner,
+    bool Function()? canIssueGrant,
   }) async {
     if (_invalidatedSessions.contains(target.key)) {
       _logAcquireRejected(target, owner, 'invalidatedSession');
@@ -286,6 +518,15 @@ class DeviceControlManager {
       slot.transitioning = false;
       slot.gateOpen = true;
     }
+    // A request can spend time awaiting an owner-preemption safety stop.
+    // Check immediately before signing the grant so a later higher-priority
+    // (or same-priority newer) request cannot receive a transient old grant.
+    if (canIssueGrant != null && !canIssueGrant()) {
+      _publish(slot, DeviceOutputControlState.idle(slot.target));
+      return const DeviceOutputRejected(
+        DeviceOutputRejectionReason.policyRejected,
+      );
+    }
     final issued = _issueGrant(slot, owner);
     return DeviceOutputGranted(issued);
   }
@@ -302,6 +543,10 @@ class DeviceControlManager {
   }
 
   Future<void> releaseOutput(DeviceOutputGrant grant) async {
+    _requests.removeWhere(
+      (_, request) =>
+          request._grantedId != null && identical(request._grantedId, grant.id),
+    );
     final slot = _slots[grant.target.key];
     if (slot == null || !slot.isActive(grant)) return;
     slot.transitioning = true;
@@ -483,6 +728,23 @@ class DeviceControlManager {
       connectionSessionId: expectedConnectionSessionId,
     );
     return terminateTarget(target);
+  }
+
+  /// Internal session-shutdown entry point.  Each active exact session keeps
+  /// its own stop ordering; a failure on one device must not skip safety
+  /// cleanup for another device.
+  Future<void> terminateAllSessions() async {
+    final targets = _slots.values
+        .map((slot) => slot.target)
+        .toList(growable: false);
+    await Future.wait(
+      targets.map(
+        (target) => terminateExactSession(
+          logicalDeviceId: target.logicalDeviceId,
+          expectedConnectionSessionId: target.connectionSessionId,
+        ),
+      ),
+    );
   }
 
   void setProductConflictFence({
@@ -947,6 +1209,14 @@ class DeviceControlManager {
 
   void _invalidate(_TargetControlSlot slot) {
     slot.cancelFrame();
+    final grant = slot.grant;
+    if (grant != null) {
+      _requests.removeWhere(
+        (_, request) =>
+            request._grantedId != null &&
+            identical(request._grantedId, grant.id),
+      );
+    }
     slot.grant = null;
   }
 
@@ -1237,6 +1507,51 @@ class _ScheduledFrame {
     startTimer?.cancel();
     endTimer?.cancel();
   }
+}
+
+final class _ManagedOutputRequest implements DeviceOutputRequest {
+  _ManagedOutputRequest({
+    required this.target,
+    required this.owner,
+    required this.generation,
+    required Future<DeviceOutputCancelResult> Function() onCancel,
+  }) : _onCancel = onCancel;
+
+  final DeviceSignalControlTarget target;
+  final DeviceOutputOwner owner;
+
+  /// Monotonic request generation used as the last-arrival tie-breaker.
+  final int generation;
+  final Future<DeviceOutputCancelResult> Function() _onCancel;
+  final Completer<DeviceOutputGrantResult> _result = Completer();
+  final Completer<void> _cancelSignal = Completer();
+  DeviceOutputGrantId? _grantedId;
+  var _cancelled = false;
+  var _superseded = false;
+  var _completed = false;
+  var _driving = false;
+
+  @override
+  Future<DeviceOutputGrantResult> get result => _result.future;
+
+  @override
+  Future<DeviceOutputCancelResult> cancel() => _onCancel();
+
+  void _complete(DeviceOutputGrantResult value) {
+    if (_completed) return;
+    _completed = true;
+    if (value case DeviceOutputGranted(:final grant)) {
+      _grantedId = grant.id;
+    }
+    _result.complete(value);
+  }
+}
+
+final class _PendingOutputRequest {
+  const _PendingOutputRequest(this.key, this.request);
+
+  final String key;
+  final _ManagedOutputRequest request;
 }
 
 DeviceOutputSubmissionResult _targetUnavailable() =>

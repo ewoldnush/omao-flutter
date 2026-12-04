@@ -53,8 +53,8 @@ final backgroundDeviceControlProvider = NotifierProvider<
   BackgroundDeviceControlUiState
 >(BackgroundDeviceControlNotifier.new);
 
-/// Stops every Flutter BLE producer before the core BLE participant sends its
-/// safety packet and closes the physical connection.
+/// Stops every Flutter BLE producer before Device closes grants, performs the
+/// exact-session safety stops, and closes physical connections.
 final bleOutputSessionParticipantProvider = Provider<SessionParticipant>((ref) {
   return BleOutputSessionParticipant(
     stopBackgroundControl:
@@ -62,7 +62,7 @@ final bleOutputSessionParticipantProvider = Provider<SessionParticipant>((ref) {
             .read(backgroundDeviceControlProvider.notifier)
             .terminateSessionControl,
     stopCoreBle:
-        ref.read(deviceCoreBleSessionParticipantProvider).terminateSession,
+        ref.read(deviceOutputSessionParticipantProvider).terminateSession,
   );
 });
 

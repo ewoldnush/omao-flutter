@@ -357,6 +357,9 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.signal-analysis.generates-persists-and-starts-for-active-session` | 活跃 session 下缺少信号文件时，Resonance 必须调用分析服务、持久化生成路径、恢复 idle 分析状态并启动时间线同步。 | Provider + 内存 Drift + file fake + SessionLifecycle | ✅ | 同上 |
 | `resonance.signal-output.avoids-ble-dependencies` | 共鸣同步服务及其 Provider 不得直接导入 BLE registry、manager、arbitrator、lease 或 BLE 信号类型；所有输出必须经过 Device 共鸣输出端口。 | 静态依赖契约 | ✅ | `test/features/resonance/application/resonance_signal_output_dependency_test.dart` |
 | `resonance.signal-output.router-target-comes-from-grant` | 共鸣输出 router 只消费当前 grant 的 output，不能回读当前设备选择或 Device 内部控制状态。 | 静态依赖契约 | 无 | ✅ | `test/features/resonance/application/resonance_signal_output_dependency_test.dart` |
+| `resonance.signal-output.router-does-not-expose-authorization-state` | router 不得暴露 grant 查询或授权状态监听；UI 授权事实只能来自 Resonance 来源状态与 Device exact-state。 | 静态依赖契约 | 无 | ✅ | 同上 |
+| `resonance.source-state.hides-device-arbitration-facts` | Resonance 面向业务/UI 的来源状态只能公开本来源的授权结果；不得泄露 Device control state、active owner/grant 或内部请求代次。 | 静态投影契约 | 无 | ✅ | 同上 |
+| `resonance.output-coordinator.output-request.cancelled-on-mode-exit-before-grant` | 同步共鸣退出时，协调器必须取消尚未获批的申请；不得留下 route、释放不存在的 grant 或在迟到结果后恢复输出。 | Provider/Service + 可控 request fake | 无 | ✅ | `test/features/resonance/application/resonance_output_coordinator_test.dart` |
 | `resonance.control-mode.selects-synchronous` | 同步共鸣由 Resonance 全局模式状态表达，不得依赖某台选中设备的 output owner；进入同步模式时同步输出生命周期为 active。 | ProviderContainer | ✅ | `test/features/resonance/application/resonance_control_mode_test.dart` |
 | `resonance.control-mode.selects-preset` | 使用预设由同一全局模式状态表达；切到 preset 不得将同步时间线视为 active。 | 同上 | ✅ | 同上 |
 | `resonance.control-mode.controller-preset-takeover` | 同步共鸣期间 Controller 出现非零预设强度时，必须退出同步并切到 preset 模式。 | 同上 | ✅ | 同上 |
@@ -371,6 +374,7 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.player.synchronous-mode.waits-for-output-target-readiness` | Controller 交接完成后，只要任一 ready 输出目标仍处于 `outputStopping`，面板必须显示切换中、保持 preset 模式，并在目标恢复可用后才进入同步共鸣。 | 同上 | ✅ | 同上 |
 | `resonance.player.synchronous-mode.readiness-timeout-stays-preset` | 输出目标在交接等待期内未恢复可用时，面板必须保持 preset 模式并提示用户稍后重试，不得进入半成功的同步共鸣。 | 同上 | ✅ | 同上 |
 | `resonance.player.synchronous-strength-requires-output-grant` | 同步共鸣的单个产品尚未获得 Resonance 输出授权（包括目标不可用）时，其强度控件必须禁用，且不得修改本地同步强度。 | 同上 | ✅ | 同上 |
+| `resonance.player.synchronous-strength-enables-only-after-source-grant` | 页面只消费来源投影的已授权产品集合；该产品未获 grant 时强度控件禁用，来源投影到获批后才可启用，不得由本地强度或 router 缓存放行。 | Widget + source-state provider override | ✅ | 同上 |
 | `resonance.player.preset.picks-one-motor-independently` | 从一级面板切换 ONE-摇摆预设时，只展示该电机候选项；确认后必须写入同一份 ONE Controller 摇摆选中状态，不得改变 ONE-震动。 | 同上 | ✅ | 同上 |
 | `resonance.player.preset.picks-one-vibration-independently` | 从一级面板切换 ONE-震动预设时，只展示该电机候选项；确认后必须写入同一份 ONE Controller 震动选中状态。 | 同上 | ✅ | 同上 |
 | `resonance.player.preset.picks-mio-motor-independently` | 从一级面板切换 MIO-吮吸预设时，只展示 MIO 候选项；确认后必须写入同一份 MIO Controller 选中状态，不得改变 ONE。 | 同上 | ✅ | 同上 |
@@ -379,10 +383,15 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.active-motors.maps-one-only-runtime-to-one-motors` | 仅 ONE runtime ready 时，控制投影只显示 ONE-摇摆、ONE-震动。 | 同上 | ✅ | 同上 |
 | `resonance.active-motors.maps-mio-only-runtime-to-mio-motor` | 仅 MIO runtime ready 时，控制投影只显示 MIO-吮吸。 | 同上 | ✅ | 同上 |
 | `resonance.output-coordinator.fans-out-to-ready-runtimes-with-product-specific-frames` | 同步输出必须为每个 ready runtime 获取 Resonance grant 并 fan-out；ONE 接收双通道，MIO 只接收吮吸/震动通道。 | Service + fake DeviceControlActions | ✅ | `test/features/resonance/application/resonance_output_coordinator_test.dart` |
+| `resonance.output-coordinator.owns-a-fixed-device-owner` | 协调器上游只能表达“是否请求同步输出”，不能传入 owner；实际 Device 申请固定为 `resonance`，避免业务感知或影响仲裁来源。 | 静态依赖契约 | ✅ | `test/features/resonance/application/resonance_signal_output_dependency_test.dart` |
 | `resonance.output-coordinator.releases-removed-runtime-without-disturbing-other-grants` | runtime 移除时只 idle/release 对应 grant，不得中断仍 ready 的其他设备。 | 同上 | ✅ | 同上 |
 | `resonance.output-coordinator.leaving-synchronous-mode-releases-all-runtimes` | 离开同步共鸣时，Resonance 必须释放自己的全部 runtime 授权；预设授权随后只由 Controller 申请。 | 同上 | ✅ | 同上 |
 | `resonance.output-coordinator.routes-product-frame-only-to-its-matching-runtime` | 定向产品帧只能到达匹配产品的 grant，不得向另一产品泄漏。 | 同上 | ✅ | 同上 |
 | `resonance.output-coordinator.off-mode-idles-and-releases-every-runtime` | 切到 off 时必须 idle 并释放全部已授予的产品 runtime。 | 同上 | ✅ | 同上 |
+| `resonance.output-coordinator.same-owner-new-grant-removes-old-route` | Device 对同一 exact target 签发另一份 `resonance` grant 时，协调器必须按 grant ID 撤掉旧 router route；不得因 owner 相同继续向旧 output 写帧。 | 同上 | ✅ | 同上 |
+| `resonance.output-coordinator.output-state.grant-id-gates-product-ui` | 协调器必须以自身 grant 与 raw Device 状态核验后投影来源授权态；UI 只消费该来源状态，router 缓存或同 owner 的其他 grant 都不能使控件显示已开启。 | ProviderContainer + fake DeviceControlActions state stream | ✅ | 同上 |
+| `resonance.output-coordinator.sync-state.projects-partial-grant-and-target-unavailable` | 同步共鸣对每个 exact target 独立投影来源状态：ONE 获批时 MIO target 不可用必须仍显示为 `unavailable`，从而支持 UI 同时呈现部分成功与部分失败。 | Service + fake DeviceControlActions | ✅ | 同上 |
+| `resonance.output-coordinator.sync-state.projects-requesting-before-device-grants` | Device 仲裁尚未完成时，来源状态必须先为 `requesting`；获批后才转换为 `granted`，正强度意图不得提前当作实际输出。 | Service + controllable DeviceControlActions | ✅ | 同上 |
 | `resonance.output-coordinator.syncs-shared-timeline-to-all-ready-products` | 已同时 ready 的 ONE/MIO 经真实协调器 grant 后，共享时间线必须产生各自产品帧。 | Service 集成 + fake DeviceControlActions | ✅ | 同上 |
 | `resonance.output-coordinator.plays-independent-preset-frames-to-all-ready-products` | 已同时 ready 的 ONE/MIO 在预设模式下必须经各自产品输出独立发送预设帧。 | 同上 | ✅ | 同上 |
 | `resonance.sync-intensity.keeps-three-motors-independent` | ONE-摇摆、ONE-震动、MIO-吮吸的同步强度必须互不覆盖。 | ProviderContainer | ✅ | `test/features/resonance/application/resonance_control_mode_test.dart` |

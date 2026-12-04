@@ -9,7 +9,6 @@ import 'package:omao_app/features/device/application/connection/device_runtime_c
 import 'package:omao_app/features/device/application/connection/device_runtime_store.dart';
 import 'package:omao_app/features/device/application/control/device_control_actions.dart';
 import 'package:omao_app/features/device/application/control/device_control_target.dart';
-import 'package:omao_app/features/device/application/control/device_output_contract.dart';
 import 'package:omao_app/features/device/application/providers/device_product_history_providers.dart';
 import 'package:omao_app/features/device/data/device_product_history_repository_impl.dart';
 import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
@@ -84,7 +83,7 @@ void main() {
     final container = _factsContainer(
       resources,
       runtimes: [_runtime(OmaoProductId.omaoOne)],
-      outputState: _grantedOutputState(DeviceOutputOwner.preset),
+      presetState: _grantedPresetState(),
       usePositiveStrength: true,
     );
 
@@ -96,11 +95,11 @@ void main() {
     expect(facts.hasActiveStrengthOutput, isTrue);
   });
 
-  test('controller.product-entry-facts.non-preset-owner-is-not-active', () {
+  test('controller.product-entry-facts.non-granted-source-is-not-active', () {
     final container = _factsContainer(
       resources,
       runtimes: [_runtime(OmaoProductId.omaoOne)],
-      outputState: _grantedOutputState(DeviceOutputOwner.story),
+      presetState: _preemptedPresetState(),
       usePositiveStrength: true,
     );
 
@@ -116,7 +115,7 @@ void main() {
     final container = _factsContainer(
       resources,
       runtimes: [_runtime(OmaoProductId.omaoOne)],
-      outputState: _grantedOutputState(DeviceOutputOwner.preset),
+      presetState: _grantedPresetState(),
       usePositiveStrength: false,
     );
 
@@ -136,11 +135,8 @@ void main() {
             _runtime(OmaoProductId.omaoMio, logicalDeviceId: 'mio'),
           ]),
         ),
-        controllerProductOutputControlStateProvider.overrideWith(
-          (ref, product) => _grantedOutputState(
-            DeviceOutputOwner.preset,
-            logicalDeviceId: 'mio',
-          ),
+        controllerPresetControlStateProvider.overrideWith(
+          (ref, product) => _grantedPresetState(logicalDeviceId: 'mio'),
         ),
         mioControllerStateNotifierProvider.overrideWith(
           _PositiveMioControllerStateNotifier.new,
@@ -165,7 +161,7 @@ void main() {
           state: DeviceConnectionState.connecting,
         ),
       ],
-      outputState: _grantedOutputState(DeviceOutputOwner.preset),
+      presetState: _grantedPresetState(),
       usePositiveStrength: true,
     );
     final conflicted = _factsContainer(
@@ -174,7 +170,7 @@ void main() {
         _runtime(OmaoProductId.omaoOne, logicalDeviceId: 'one-a'),
         _runtime(OmaoProductId.omaoOne, logicalDeviceId: 'one-b'),
       ],
-      outputState: _grantedOutputState(DeviceOutputOwner.preset),
+      presetState: _grantedPresetState(),
       usePositiveStrength: true,
     );
 
@@ -328,15 +324,15 @@ DeviceProductHistory _history(OmaoProductId product) => DeviceProductHistory(
 ProviderContainer _factsContainer(
   TestResources resources, {
   required List<DeviceRuntimeSnapshot> runtimes,
-  required DeviceOutputControlState outputState,
+  required PresetControlState presetState,
   required bool usePositiveStrength,
 }) => resources.providerContainer(
   overrides: [
     deviceConnectionRuntimeCatalogProvider.overrideWithValue(
       _FakeRuntimeCatalog(runtimes),
     ),
-    controllerProductOutputControlStateProvider.overrideWith(
-      (ref, product) => outputState,
+    controllerPresetControlStateProvider.overrideWith(
+      (ref, product) => presetState,
     ),
     oneControllerStateNotifierProvider.overrideWith(
       usePositiveStrength
@@ -359,23 +355,24 @@ DeviceRuntimeSnapshot _runtime(
   product: product,
 );
 
-DeviceOutputControlState _grantedOutputState(
-  DeviceOutputOwner owner, {
-  String logicalDeviceId = 'one',
-}) {
-  final target = DeviceSignalControlTarget(
-    logicalDeviceId: logicalDeviceId,
-    connectionSessionId: 1,
-  );
-  return DeviceOutputControlState.granted(
-    DeviceOutputGrant.internal(
-      id: DeviceOutputGrantId(),
-      target: target,
-      owner: owner,
-      output: _NoopDeviceOutput(),
-    ),
-  );
-}
+PresetControlState _grantedPresetState({String logicalDeviceId = 'one'}) =>
+    PresetControlState(
+      target: DeviceSignalControlTarget(
+        logicalDeviceId: logicalDeviceId,
+        connectionSessionId: 1,
+      ),
+      status: PresetControlStatus.granted,
+      grantId: DeviceOutputGrantId(),
+    );
+
+PresetControlState _preemptedPresetState({String logicalDeviceId = 'one'}) =>
+    PresetControlState(
+      target: DeviceSignalControlTarget(
+        logicalDeviceId: logicalDeviceId,
+        connectionSessionId: 1,
+      ),
+      status: PresetControlStatus.preempted,
+    );
 
 class _PositiveOneControllerStateNotifier extends OneControllerStateNotifier {
   @override
@@ -391,16 +388,6 @@ class _ZeroOneControllerStateNotifier extends OneControllerStateNotifier {
 class _PositiveMioControllerStateNotifier extends MioControllerStateNotifier {
   @override
   MioControllerUiState build() => const MioControllerUiState(intensity: 66);
-}
-
-class _NoopDeviceOutput implements DeviceSignalOutput {
-  @override
-  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async =>
-      const DeviceOutputSubmissionResult.accepted();
-
-  @override
-  Future<DeviceOutputSubmissionResult> submitIdle() async =>
-      const DeviceOutputSubmissionResult.accepted();
 }
 
 class _FakeRuntimeCatalog implements DeviceConnectionRuntimeCatalog {

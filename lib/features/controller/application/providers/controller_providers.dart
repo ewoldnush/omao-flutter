@@ -833,22 +833,60 @@ WaveformPlayerService waveformPlayerService(Ref ref) {
 /// It binds the existing waveform scheduler only after Device authorizes the
 /// selected exact target; neither Controller nor the scheduler sees a BLE
 /// port or connection lease.
+enum PresetControlStatus {
+  idle,
+  requesting,
+  granted,
+  preempted,
+  rejected,
+  unavailable,
+}
+
+/// Read-only UI projection for one Controller product's preset source.
+/// Desired waveform strengths remain in the existing Controller UI state;
+/// this object answers only whether Device has authorized their output.
+class PresetControlState {
+  const PresetControlState({
+    this.target,
+    this.status = PresetControlStatus.idle,
+    this.grantId,
+    this.rejectionReason,
+  });
+
+  final DeviceSignalControlTarget? target;
+  final PresetControlStatus status;
+  final DeviceOutputGrantId? grantId;
+  final DeviceOutputRejectionReason? rejectionReason;
+
+  bool get isAuthorized =>
+      status == PresetControlStatus.granted && grantId != null;
+}
+
 class ControllerPresetOutputControl {
   ControllerPresetOutputControl({
     required DeviceControlActions actions,
     required DeviceTargetAvailability Function() targetAvailability,
     required WaveformPlayerService player,
+    void Function(PresetControlState)? onStateChanged,
   }) : _actions = actions,
        _targetAvailability = targetAvailability,
-       _player = player;
+       _player = player,
+       _onStateChanged = onStateChanged;
 
   final DeviceControlActions _actions;
   final DeviceTargetAvailability Function() _targetAvailability;
   final WaveformPlayerService _player;
+  final void Function(PresetControlState)? _onStateChanged;
   DeviceOutputGrant? _grant;
+  DeviceOutputRequest? _request;
+  DeviceSignalControlTarget? _requestTarget;
+  String? _requestId;
+  StreamSubscription<DeviceOutputControlState>? _stateSubscription;
   Future<bool>? _enabling;
   DeviceSignalControlTarget? _enablingTarget;
   var _outputGeneration = 0;
+
+  void _publishState(PresetControlState state) => _onStateChanged?.call(state);
 
   Future<bool> setEnabled(bool enabled) {
     if (!enabled) return _disable();
@@ -874,9 +912,16 @@ class ControllerPresetOutputControl {
 
   Future<bool> _disable() async {
     _outputGeneration++;
+    final request = _request;
+    _request = null;
+    _requestTarget = null;
+    _requestId = null;
+    await _stopObservingOutputState();
+    if (request != null) await request.cancel();
     final held = _grant;
     _grant = null;
     _player.detachOutputForManagedRelease();
+    _publishState(const PresetControlState());
     if (held != null) {
       AppLogger().debug(
         '[ControllerOutput] release held grant '
@@ -917,16 +962,49 @@ class ControllerPresetOutputControl {
       );
       await _actions.releaseOutput(previous);
     }
-    final result = await _actions.acquireOutput(
-      target: target,
-      owner: DeviceOutputOwner.preset,
+    if (_requestTarget != null && _requestTarget != target) {
+      final staleRequest = _request;
+      _request = null;
+      _requestTarget = null;
+      if (staleRequest != null) await staleRequest.cancel();
+    }
+    final request =
+        _requestTarget == target && _request != null
+            ? _request!
+            : _actions.requestOutput(
+              logicalDeviceId: target.logicalDeviceId,
+              connectionSessionId: target.connectionSessionId,
+              owner: DeviceOutputOwner.preset,
+              requestId: _requestId ??= 'preset-${identityHashCode(this)}',
+            );
+    _request = request;
+    _requestTarget = target;
+    _publishState(
+      PresetControlState(
+        target: target,
+        status: PresetControlStatus.requesting,
+      ),
     );
+    final result = await request.result;
     if (result is! DeviceOutputGranted) {
       final reason =
           result is DeviceOutputRejected ? result.reason.name : 'unknown';
       AppLogger().warning(
         '[ControllerOutput] acquire rejected '
         'target=${target.key} reason=$reason',
+      );
+      _publishState(
+        PresetControlState(
+          target: target,
+          status:
+              result is DeviceOutputRejected &&
+                      result.reason ==
+                          DeviceOutputRejectionReason.targetUnavailable
+                  ? PresetControlStatus.unavailable
+                  : PresetControlStatus.rejected,
+          rejectionReason:
+              result is DeviceOutputRejected ? result.reason : null,
+        ),
       );
       return false;
     }
@@ -941,7 +1019,48 @@ class ControllerPresetOutputControl {
       'grant=${identityHashCode(result.grant.id)}',
     );
     _player.bindOutput(result.grant.output, target: result.grant.target);
+    _observeOutputState(result.grant);
+    _publishState(
+      PresetControlState(
+        target: result.grant.target,
+        status: PresetControlStatus.granted,
+        grantId: result.grant.id,
+      ),
+    );
     return true;
+  }
+
+  void _observeOutputState(DeviceOutputGrant grant) {
+    unawaited(_stopObservingOutputState());
+    _stateSubscription = _actions
+        .watchOutputState(
+          logicalDeviceId: grant.target.logicalDeviceId,
+          connectionSessionId: grant.target.connectionSessionId,
+        )
+        .listen((state) {
+          // Cancellation is asynchronous. An event from a just-replaced
+          // exact-session subscription must never revoke the newer grant.
+          if (!identical(_grant?.id, grant.id)) return;
+          _publishState(
+            PresetControlState(
+              target: grant.target,
+              status:
+                  state.isActive(grant)
+                      ? PresetControlStatus.granted
+                      : state.status == DeviceOutputControlStatus.unavailable
+                      ? PresetControlStatus.unavailable
+                      : PresetControlStatus.preempted,
+              grantId: grant.id,
+            ),
+          );
+          handleOutputState(state);
+        });
+  }
+
+  Future<void> _stopObservingOutputState() async {
+    final subscription = _stateSubscription;
+    _stateSubscription = null;
+    if (subscription != null) await subscription.cancel();
   }
 
   /// Called from the Device control-state subscription owned by the Feature.
@@ -949,15 +1068,32 @@ class ControllerPresetOutputControl {
   /// to compare equal to a subsequently selected target.
   void handleOutputState(DeviceOutputControlState? state) {
     final held = _grant;
-    if (held == null || (state != null && state.isActive(held))) return;
+    // A temporary target-availability change is not itself a revocation for a
+    // held exact-session grant.  Only this coordinator's concrete Device
+    // snapshot can withdraw its grant during a hand-off.
+    if (held == null || state == null || state.isActive(held)) return;
     _outputGeneration++;
     _grant = null;
+    _request = null;
+    _requestTarget = null;
+    _requestId = null;
     AppLogger().warning(
       '[ControllerOutput] held grant revoked '
       'target=${held.target.key} grant=${identityHashCode(held.id)} '
-      'state=${state?.status.name ?? 'unavailable'}',
+      'state=${state.status.name}',
     );
     _player.detachOutputForManagedRelease();
+    _publishState(
+      PresetControlState(
+        target: held.target,
+        status:
+            state.status == DeviceOutputControlStatus.unavailable
+                ? PresetControlStatus.unavailable
+                : PresetControlStatus.preempted,
+        grantId: held.id,
+      ),
+    );
+    unawaited(_stopObservingOutputState());
   }
 
   void update({
@@ -1039,17 +1175,12 @@ final controllerProductDeviceContextProvider =
       );
     });
 
-/// Device-owned output fact for one Controller product page's exact target.
-final controllerProductOutputControlStateProvider =
-    Provider.family<DeviceOutputControlState?, OmaoProductId>((ref, product) {
-      final availability = ref.watch(
-        controllerProductDeviceContextProvider(product),
-      );
-      if (availability.target case DeviceTargetAvailable(:final target)) {
-        return ref.watch(deviceOutputControlStateProvider(target));
-      }
-      return null;
-    });
+/// Feature source state consumed by preset UI. It contains only this source's
+/// authorization result, never another source's raw Device ownership state.
+final controllerPresetControlStateProvider =
+    StateProvider.family<PresetControlState, OmaoProductId>(
+      (_, _) => const PresetControlState(),
+    );
 
 /// Each output target needs an isolated timing scheduler. Sharing a scheduler
 /// would make the latest Controller page silently rebind and stop another
@@ -1067,20 +1198,72 @@ final controllerPresetOutputControlForProductProvider = Provider.family<
   ControllerPresetOutputControl,
   OmaoProductId
 >((ref, product) {
+  var disposed = false;
   final control = ControllerPresetOutputControl(
     actions: ref.watch(deviceControlActionsProvider),
     targetAvailability:
         () => ref.read(controllerProductDeviceContextProvider(product)).target,
     player: ref.watch(waveformPlayerServiceForProductProvider(product)),
+    onStateChanged: (state) {
+      if (disposed) return;
+      ref.read(controllerPresetControlStateProvider(product).notifier).state =
+          state;
+    },
   );
-  ref.listen<DeviceOutputControlState?>(
-    controllerProductOutputControlStateProvider(product),
-    (_, next) => control.handleOutputState(next),
-    fireImmediately: true,
-  );
-  ref.onDispose(() => unawaited(control.setEnabled(false)));
+  ref.onDispose(() {
+    disposed = true;
+    unawaited(control.setEnabled(false));
+  });
   return control;
 });
+
+/// Keeps Controller's business-wide preset intent separate from either
+/// product notifier's Riverpod dependency graph.  It only fans that intent
+/// out to the existing per-product output components; Device still arbitrates
+/// each exact target independently.
+class ControllerPresetOutputScope {
+  ControllerPresetOutputScope(this._ref);
+
+  final Ref _ref;
+  OneControllerUiState _one = const OneControllerUiState();
+  MioControllerUiState _mio = const MioControllerUiState();
+
+  void synchronizeOne(OneControllerUiState state) {
+    _one = state;
+    _synchronize();
+  }
+
+  void synchronizeMio(MioControllerUiState state) {
+    _mio = state;
+    _synchronize();
+  }
+
+  void _synchronize() {
+    final enabled =
+        _one.swingIntensity > 0 ||
+        _one.vibrationIntensity > 0 ||
+        _mio.intensity > 0;
+
+    for (final product in OmaoProductId.values) {
+      final output = _ref.read(
+        controllerPresetOutputControlForProductProvider(product),
+      );
+      if (!enabled) {
+        unawaited(output.setEnabled(false));
+        continue;
+      }
+      final selected = _ref.read(
+        controllerProductDeviceContextProvider(product),
+      );
+      if (selected.isOutputAvailable) {
+        unawaited(output.setEnabled(true));
+      }
+    }
+  }
+}
+
+final controllerPresetOutputScopeProvider =
+    Provider<ControllerPresetOutputScope>(ControllerPresetOutputScope.new);
 
 /// Controller's control boundary is bound to the Controller-selected exact
 /// Device session. It must not fall back to Device's retired global target.
@@ -1155,8 +1338,8 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
       oneControllerPresetCandidatesProvider,
       (_, __) => _deferProviderReaction(_syncDefaultSelections),
     );
-    ref.listen<DeviceOutputControlState?>(
-      controllerProductOutputControlStateProvider(OmaoProductId.omaoOne),
+    ref.listen<PresetControlState>(
+      controllerPresetControlStateProvider(OmaoProductId.omaoOne),
       (previous, next) => _deferProviderReaction(
         () => _handleOutputStateChanged(previous, next),
       ),
@@ -1376,10 +1559,8 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
     // one channel down must not release that lease while the other channel is
     // still active, otherwise Device safety-stops both motors even though the
     // UI continues to show the untouched channel as enabled.
-    _requestPresetMode(
-      nextState.swingIntensity > 0 || nextState.vibrationIntensity > 0,
-    );
     state = nextState;
+    _requestPresetMode();
     _updatePlayer();
     return true;
   }
@@ -1401,10 +1582,8 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
     final nextState = state.copyWith(vibrationIntensity: value);
     // See [setSwingIntensity]: mode transitions are based on the combined
     // dual-motor state, never on the channel currently being edited.
-    _requestPresetMode(
-      nextState.swingIntensity > 0 || nextState.vibrationIntensity > 0,
-    );
     state = nextState;
+    _requestPresetMode();
     _updatePlayer();
     return true;
   }
@@ -1414,7 +1593,7 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
       return false;
     }
     state = state.copyWith(swingIntensity: 0, vibrationIntensity: 0);
-    _requestPresetMode(false);
+    _requestPresetMode();
     ref
         .read(
           controllerPresetOutputControlForProductProvider(
@@ -1508,49 +1687,35 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
     );
   }
 
-  /// Enters/leaves preset control through Device's typed control boundary.
-  /// The participant remains responsible for waiting for the resulting grant;
-  /// this notifier never acquires or stores a BLE lease.
-  void _requestPresetMode(bool enabled) {
+  /// Applies the shared Controller preset intent after this product's state
+  /// has changed. The existing product participants keep their own schedulers,
+  /// but acquire/release across the same ready-session scope.
+  void _requestPresetMode() {
     // Acquiring a grant synchronously publishes Device's ownership state.
     // This method is called by an input-driven notifier update, while
     // Riverpod can still be traversing that notifier's dependencies. Defer
     // the cross-feature state transition so the output-state listener cannot
     // rebuild the same dependency graph reentrantly.
     _deferProviderReaction(() {
-      final selected = ref.read(
-        controllerProductDeviceContextProvider(OmaoProductId.omaoOne),
-      );
-      if (selected.hasSelection && !selected.isOutputAvailable && enabled) {
-        return;
-      }
-      unawaited(
-        ref
-            .read(
-              controllerPresetOutputControlForProductProvider(
-                OmaoProductId.omaoOne,
-              ),
-            )
-            .setEnabled(enabled),
-      );
+      ref.read(controllerPresetOutputScopeProvider).synchronizeOne(state);
     });
   }
 
   void _handleOutputStateChanged(
-    DeviceOutputControlState? previous,
-    DeviceOutputControlState? next,
+    PresetControlState? previous,
+    PresetControlState next,
   ) {
     if (previous == null ||
-        next == null ||
         previous.target != next.target ||
-        previous.activeOwner != DeviceOutputOwner.preset ||
-        next.activeOwner == DeviceOutputOwner.preset ||
+        !previous.isAuthorized ||
+        next.isAuthorized ||
         (state.swingIntensity == 0 && state.vibrationIntensity == 0)) {
       return;
     }
     // A Device revocation is the authoritative hand-off boundary. Clear only
     // Controller intent; never infer a global mode or inspect another target.
     state = state.copyWith(swingIntensity: 0, vibrationIntensity: 0);
+    _requestPresetMode();
     ref
         .read(
           controllerPresetOutputControlForProductProvider(
@@ -1562,6 +1727,7 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
 
   void _onDisconnected() {
     state = state.copyWith(swingIntensity: 0, vibrationIntensity: 0);
+    _requestPresetMode();
     ref
         .read(
           controllerPresetOutputControlForProductProvider(
@@ -1756,8 +1922,8 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
         _deferProviderReaction(() => _syncCandidates(candidates));
       },
     );
-    ref.listen<DeviceOutputControlState?>(
-      controllerProductOutputControlStateProvider(OmaoProductId.omaoMio),
+    ref.listen<PresetControlState>(
+      controllerPresetControlStateProvider(OmaoProductId.omaoMio),
       (previous, next) => _deferProviderReaction(
         () => _handleOutputStateChanged(previous, next),
       ),
@@ -1804,7 +1970,7 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
       return false;
     }
     state = state.copyWith(intensity: intensity.clamp(0, 100));
-    _requestPresetMode(intensity > 0);
+    _requestPresetMode();
     _syncOutput();
     return true;
   }
@@ -1839,15 +2005,7 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
 
   void reset() {
     state = const MioControllerUiState();
-    unawaited(
-      ref
-          .read(
-            controllerPresetOutputControlForProductProvider(
-              OmaoProductId.omaoMio,
-            ),
-          )
-          .setEnabled(false),
-    );
+    _requestPresetMode();
     ref
         .read(
           controllerPresetOutputControlForProductProvider(
@@ -1878,6 +2036,7 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
               : MioControllerPresetCandidates.idFor(candidates.presets.first),
       intensity: 0,
     );
+    _requestPresetMode();
     _syncOutput();
   }
 
@@ -1988,43 +2147,28 @@ class MioControllerStateNotifier extends Notifier<MioControllerUiState> {
         );
   }
 
-  void _requestPresetMode(bool enabled) {
+  void _requestPresetMode() {
     // Match ONE's asynchronous control-boundary hand-off. A grant publishes
     // an output-state update, so it must not run inside this notifier's
     // current Riverpod dependency traversal.
     _deferProviderReaction(() {
-      final selected = ref.read(
-        controllerProductDeviceContextProvider(OmaoProductId.omaoMio),
-      );
-      if (!selected.isProduct(OmaoProductId.omaoMio) ||
-          (enabled && !selected.isOutputAvailable)) {
-        return;
-      }
-      unawaited(
-        ref
-            .read(
-              controllerPresetOutputControlForProductProvider(
-                OmaoProductId.omaoMio,
-              ),
-            )
-            .setEnabled(enabled),
-      );
+      ref.read(controllerPresetOutputScopeProvider).synchronizeMio(state);
     });
   }
 
   void _handleOutputStateChanged(
-    DeviceOutputControlState? previous,
-    DeviceOutputControlState? next,
+    PresetControlState? previous,
+    PresetControlState next,
   ) {
     if (previous == null ||
-        next == null ||
         previous.target != next.target ||
-        previous.activeOwner != DeviceOutputOwner.preset ||
-        next.activeOwner == DeviceOutputOwner.preset ||
+        !previous.isAuthorized ||
+        next.isAuthorized ||
         state.intensity == 0) {
       return;
     }
     state = state.copyWith(intensity: 0);
+    _requestPresetMode();
     ref
         .read(
           controllerPresetOutputControlForProductProvider(

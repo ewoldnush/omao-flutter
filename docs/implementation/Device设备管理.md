@@ -22,12 +22,10 @@
 
 以下类型只能存在于 BLE/Core 或 Device 的内部实现，业务 Feature 不要 import 或保存：
 
-- `BleSignalArbitrator`、`BleOutputLease`；
 - `BleConnectionManager`、`BleManagedConnection`、BLE Registry；
 - GATT 特征、Profile 实现、协议编码器和原始 payload；
 - 其他 target/session 的输出 handle 或任何可转交的底层授权对象。
 
-> 旧的连接、协调器、participant 与 lease 兼容入口均已删除。生产 Feature 仅通过 Device 的 target、grant 和逻辑输出契约接入。
 
 <br>
 
@@ -196,7 +194,7 @@ flowchart TD
     B["deviceTargetProvider(logicalDeviceId)"]
     C{"DeviceTargetAvailable？"}
     D["展示不可用原因；不发送输出"]
-    E["Feature：acquireOutput(target, owner)"]
+    E["Feature：requestOutput(target, owner, requestId)"]
     F["DeviceControlManager：校验 exact session 与输出槽位"]
     G["DeviceOutputArbitrationPolicy：决定授权 / 拒绝 / 交接"]
     H{"获得 grant？"}
@@ -217,13 +215,22 @@ flowchart TD
 **业务可见流程与预期**
 
 - Feature 通过 `deviceTargetProvider(logicalDeviceId)` 获取 `DeviceTargetAvailable.target`。找不到设备、session 已变化、连接异常或设备不可用等都会返回 `DeviceTargetUnavailable`。
-- Feature 调用 `deviceControlActionsProvider.acquireOutput(target: target, owner: ...)`。owner 是稳定的业务来源 `DeviceOutputOwner`。
-- Device 仅在 target 仍是当前 ready 会话、输出控制槽位已建立且仲裁允许时，返回 `DeviceOutputGranted(grant)`。否则返回 `DeviceOutputRejected(reason)`；Feature 应停止本地播放/发送意图并据原因提示、重试或等待连接恢复。
+- Feature 调用 `deviceControlActionsProvider.requestOutput(target: target, owner: ..., requestId: ...)`。owner 是稳定的业务来源 `DeviceOutputOwner`；返回的申请句柄可在交接等待期间取消。
+- Device 仅在 target 仍是当前 ready 会话、输出控制槽位已建立且仲裁允许时，返回 `DeviceOutputGranted(grant)`。同一次仍有效的请求遇到可恢复的停止交接时等待收敛，重新验证后获批或返回明确拒绝；断连、冲突和停止失败按具体原因处理。业务立即显示申请中，获批后才显示控制已开启。
 - 获得 grant 后，Feature 只能经 `grant.output.submit(DeviceSignalFrame)` 或 `submitIdle()` 提交逻辑控制帧。每次提交仍会校验授权代次、会话、能力和帧值域；一次授权不保证后续连接仍有效。
 - Feature 自己的控制结束、页面销毁或业务主动停止时必须调用 `releaseOutput(grant)`。释放输出不等于断开设备；是否调用 1.2.3 的 `disconnect(logicalDeviceId)` 仍由业务 Feature 单独决定。
-- owner 被仲裁接管、设备断开、输出能力降级或同一逻辑设备重连时，旧 grant 会被撤销。**撤销通过 `deviceOutputControlStateProvider(grant.target)` 的订阅传递给持有 grant 的 Feature**：Feature 必须观察该 exact target 的 `transitioning` / `revoked` / `unavailable`，或 `granted` 但当前 grant 标识与自己持有的不同；收到后立即停止本地生产者、丢弃旧 grant。旧 grant 不会自动转移到新 target；只有业务仍需要输出时，才重新读取 `deviceTargetProvider(logicalDeviceId)` 并重新申请输出。
+- owner 被仲裁接管、设备断开、输出能力降级或同一逻辑设备重连时，旧 grant 会被撤销。**持有 grant 的来源协调器**内部订阅该 exact target 的 raw 状态并核验自己的 grant；收到 `transitioning` / `revoked` / `unavailable` 或 grant 标识失配后，立即停止本地生产者、丢弃旧 grant，并将结果转换为本来源的 `preempted` / `unavailable` 状态。旧 grant 不会自动转移到新 target；只有业务仍需要输出时，才重新读取 `deviceTargetProvider(logicalDeviceId)` 并重新申请输出。
 
-`deviceOutputControlStateProvider(target)` 是撤销的业务通知通道，观察一个 exact target 的授权/撤销状态，不能用作设备选择器，也不表示设备已经输出成功。Feature 可用 `ref.watch` 驱动 UI，或用 `ref.listen` 停止非 UI 生产者；它不能只依赖 `deviceTargetProvider` 感知 owner 接管。`grant.output.submit(...)` 返回的类型化拒绝只是漏订阅、竞态或已撤销后的最后安全闸门，不是正常撤销通知机制。2.5 定义具体的 Provider、grant 与提交结果；5.1、5.2、5.3 分别定义 Manager 的安全清理、Profile 输出适配与 owner 仲裁实现。Device 不实现 Story 的进入条件、页面路由或“恢复之前模式”等 Feature 私有产品流程，只提供统一的目标、授权和撤销契约。
+`deviceOutputControlStateProvider(target)` 是 Device composition 与来源协调器内部的 raw 撤销通知通道，不能用作设备选择器，也不表示设备已经输出成功。页面、Controller notifier 和其他业务层不得 `ref.watch` / `ref.listen` 它；它们只消费自己的来源状态。`grant.output.submit(...)` 返回的类型化拒绝只是漏订阅、竞态或已撤销后的最后安全闸门，不是正常撤销通知机制。2.5 定义具体的 Provider、grant 与提交结果；5.1、5.2、5.3 分别定义 Manager 的安全清理、Profile 输出适配与 owner 仲裁实现。Device 不实现 Story 的进入条件、页面路由或“恢复之前模式”等 Feature 私有产品流程，只提供统一的目标、授权和撤销契约。
+
+**Manager 内部的等待申请选择**
+
+以下是 `DeviceControlManager` 的内部队列与仲裁实现，不属于 Feature 调用契约。业务不得根据队列顺序、来源优先级、同优先级的比较方式或预估获批时机编排操作；这些规则变更时，业务仍只消费自己申请的最终结果和 exact-session 状态流。
+
+- 每个 exact target 独立维护等待申请；同一输出来源只保留该 target 上最新仍有效的 request，后到 request 使同来源较早的等待 request 失效。
+- 来源优先级当前为 `story > preset = resonance`；相同优先级的不同来源按 request 到达 Device 的先后比较，后到 request 优先。
+- 一次停止或交接收敛后，Manager 只选择当前最高优先级且仍有效的一个 request，以当时最新 target 状态重新执行 Policy；该 request 获批、明确拒绝或再次进入必要交接后，才继续处理其余仍有效 request。
+- 已取消、已被同来源新 request 替代、session 不匹配或来源已销毁的 request 不参与选择，也不得获得迟到 grant。
 
 <br>
 <br>
@@ -380,13 +387,13 @@ stateDiagram-v2
 
 #### 1.3.5 输出控制状态机与撤销同步
 
-输出控制是连接生命周期之上的独立状态机。`DeviceConnectionRuntimeCatalog` 只回答当前 session 是否具备构造 target 的条件；它不记录 owner、grant 或仲裁交接。`DeviceControlManager` 是每个 exact target 输出控制状态的唯一写入者，Feature 只能订阅其只读投影并通过 `acquireOutput` / `releaseOutput` 请求变更。
+输出控制是连接生命周期之上的独立状态机。`DeviceConnectionRuntimeCatalog` 只回答当前 session 是否具备构造 target 的条件；它不记录 owner、grant 或仲裁交接。`DeviceControlManager` 是每个 exact target 输出控制状态的唯一写入者，Feature 只能订阅其只读投影并通过 `requestOutput` / `releaseOutput` 请求变更。
 
 ```mermaid
 stateDiagram-v2
     [*] --> Unavailable
     Unavailable --> Idle: target 成为当前 ready + outputAvailable
-    Idle --> Transitioning: acquireOutput(owner)
+    Idle --> Transitioning: requestOutput(owner, requestId)
     Transitioning --> Granted: 仲裁允许，创建 grant(generation)
     Transitioning --> Idle: 首次授权取消或主动释放停止成功
     Granted --> Transitioning: 允许接管或同一 owner 重新申请
@@ -401,12 +408,18 @@ stateDiagram-v2
 
 同步与责任边界：
 
-- Feature 先读取 `deviceTargetProvider(logicalDeviceId)`；只有 `DeviceTargetAvailable.target` 才可调用 `acquireOutput(target, owner)`。该 Provider 不授予 owner，也不替代控制状态订阅。
+**目标设计：控制事实回传。** `transitioning` 表示该 exact target 的交接正在进行，区别于断连、输出失效和安全停止失败。持有 grant 的业务即使暂时无法通过 target 可用性投影重新取得 target，也须继续订阅原 grant 的 exact target 状态；不得以投影暂时缺失推断 grant 已撤销或已获批。Device 发布递增 revision 和当前 grant 标识；业务依据匹配结果停止自身生产者并更新 UI，不向其他业务发停止或接管命令。`granted` 是授权事实，不证明外设已实际动作。
+
+**新旧 owner 的接管职责：**新 owner 发起申请后，由 Device Policy 决定是否允许接管。允许时，Device 先关闭旧 grant 提交闸门并发布交接状态，再负责安全停止；停止成功并重新核对申请、session 和 Policy 后，由 Device 签发新 grant。旧 owner 从 Device 状态流发现自己的 grant 进入交接、被撤销、不可用或标识不再匹配时，只停止本地计时器、帧生产和输出绑定并丢弃旧 grant；不得为了给新 owner 让位主动 `releaseOutput` 或再次向外设发送停止。提交拒绝是漏通知或竞态下的最后防线，同样要求停止旧生产者。
+
+这是接管场景的约束：旧 owner 因自身用户操作或业务结束而主动停止时，仍须释放自己有效的 grant，Device 负责释放所需的安全停止；当前有效 owner 暂停输出但保留授权时，可按契约提交 idle。idle 已在途时 Device 必须将其与接管停止排序，确保旧停止不能影响新 grant。业务可以请求释放或 idle，实际安全停止及新 grant 的签发均由 Device 统一负责。
+
+- Feature 先读取 `deviceTargetProvider(logicalDeviceId)`，只有可用 target 才能以该 exact session 调用 `requestOutput` 并订阅同一身份的状态；该身份不授予输出权限，也不替代 grant。
 - `DeviceControlManager` 在仲裁、释放、target invalidated、Coordinator 主动终止或 Coordinator 下达产品冲突互锁时，先同步关闭旧 grant 的提交闸门，再发布 `DeviceOutputControlState`。其中 target invalidated 会将该 exact target 锁为本 session 的不可逆 `unavailable`；产品冲突则以可解除的 `revoked(productConflict)` fence 保留槽位。同一 session 的迟到 ready 不得重建槽位或恢复授权。故状态通知与后续 `submit` 都不会允许已撤销 grant 继续输出。
-- `deviceControlActionsProvider.acquireOutput` 不信任先前一次 target 查询：在把请求交给 Manager 前，Device composition 重新核对 target 仍是 Catalog 当前的 ready、`isOutputAvailable == true` exact session；Manager 随后在自己的串行槽位中重新核对输出域仍 ready、提交闸门未关闭。连接或输出失效固定为 Manager 先关闸、Coordinator 后更新 Catalog，因此两次校验之间发生失效也不会签发可提交的 grant。
-- 持有 grant 的 Feature 必须订阅 `deviceOutputControlStateProvider(grant.target)`。该 Provider 的首个值是原子订阅得到的当前快照，不得先 `stateOf()` 再订阅；Feature 从首个快照开始检查 `state.isActive(grant)`，以后每个递增 revision 都重新检查。只有匹配才可启动或继续该 grant 的生产者；失配时停止该 grant 绑定的生产者并丢弃它。旧订阅的迟到清理只能作用于它捕获的 grant。
+- `deviceControlActionsProvider.requestOutput` 不信任先前一次 target 查询：在把请求交给 Manager 前，Device composition 重新核对 target 仍是 Catalog 当前的 ready、`isOutputAvailable == true` exact session；Manager 随后在自己的串行槽位中重新核对输出域仍 ready、提交闸门未关闭。连接或输出失效固定为 Manager 先关闸、Coordinator 后更新 Catalog，因此两次校验之间发生失效也不会签发可提交的 grant。
+- 持有 grant 的**来源协调器**必须通过内部 `watchOutputState(grant.target)` 订阅 raw 状态。首个值是原子订阅得到的当前快照，不得先 `stateOf()` 再订阅；协调器从首个快照开始检查 `state.isActive(grant)`，以后每个递增 revision 都重新检查。只有匹配才可启动或继续该 grant 的生产者；失配时停止该 grant 绑定的生产者、丢弃它，并向业务发布本来源的失权状态。旧订阅的迟到清理只能作用于它捕获的 grant。
 - 周期性生产者（例如波形播放器）收到 `revoked`、`unavailable`，或一次 `submit` 返回 `grantRevoked` / `targetUnavailable` 时，必须立即停止定时任务、清除输出绑定和播放登记，并丢弃 held grant；不得继续按 tick 重试旧 grant。后续仍需输出时，只能重新读取 `deviceTargetProvider(logicalDeviceId)` 并申请新 grant。
-- `DeviceOutputControlState` 是 target 级投影，不自动把旧 grant 转给同一 owner 或新 session。Feature 若仍需输出，必须重新读取 `deviceTargetProvider(logicalDeviceId)`，取得新 target 后重新 `acquireOutput`。
+- `DeviceOutputControlState` 是 target 级投影，不自动把旧 grant 转给同一 owner 或新 session。Feature 若仍需输出，必须重新读取 `deviceTargetProvider(logicalDeviceId)`，取得新 target 后重新 `requestOutput`。
 - `grant.output.submit()` 的类型化拒绝是最后一道竞态防线：即使 Feature 漏掉、晚于或尚未来得及处理订阅通知，也绝不能让旧 grant 写入 BLE。
 
 时序与链路：
@@ -730,12 +743,6 @@ final class DeviceContextUnavailable extends DeviceContext {
 
 `DeviceContextAvailable` 的 `product`、`capability` 与 `capabilitySource` 必须来自同一份 confirmed Profile 事实或同一条有效 binding；`configurationScope` 是从 `product` 派生的 getter，不能由构造器、Profile 或 binding 单独携带。它们永远同时存在。`DeviceContextUnavailable` 只携带 `logicalDeviceId + reason`，不得夹带产品、能力、Scope 或来源等半成品字段。Feature 必须先按 sealed 分支处理，再读取可用上下文。
 
-##### DeviceContextRuntimeSource 在线上下文最小投影（内部）
-
-`deviceContextRuntimeSourceProvider(logicalDeviceId)` 是 `deviceContextProvider` 的内部上游组件，不是 Feature API。它从 RuntimeCatalog 只选择解析该 ID 上下文所需的三个事实：目标 exact session 的 `connectionSessionId`、该 session 冻结的 `profileFacts`，以及该 facts 所属产品的已准入逻辑设备数。它不暴露可变连接展示状态、输出可用性、遥测，且不同产品的其他设备变化不会使其失效。
-
-该投影按语义相等比较。只有目标 session/Profile facts 改变，或同产品已准入设备数改变时，才重新计算 `deviceContextProvider`；Registry 因遥测重发同一连接快照、目标设备的名称/输出状态变化，均不得使 `FutureProvider` 重新进入 loading 或替换页面路由。产品数仍必须保留，因为它是 `conflictingDevices` 判定的输入。Feature 既不得订阅此内部组件，也不得从中取得 `profileFacts`；它只能消费 `DeviceContext`。
-
 <br>
 <br>
 
@@ -856,7 +863,12 @@ Provider 先按 3.4.1 的 Catalog 优先级判断；仅当 Catalog 给出当前 
 switch (availability) {
   case DeviceTargetAvailable(:final target):
     final actions = ref.read(deviceControlActionsProvider);
-    final result = await actions.acquireOutput(target: target, owner: owner);
+    final request = actions.requestOutput(
+      target: target,
+      owner: owner,
+      requestId: requestId,
+    );
+    final result = await request.result;
     switch (result) {
       case DeviceOutputGranted(:final grant):
         final submission = await grant.output.submit(frame);
@@ -1188,185 +1200,168 @@ Future<void> disconnect(String logicalDeviceId);
 
 ### 2.6 设备控制
 
-设备控制不通过“当前设备”或 `logicalDeviceId` 直接发送数据，业务必须先从 2.2 的 `deviceTargetProvider(logicalDeviceId)` 取得 `DeviceTargetAvailable.target`，再针对该精确连接会话申请一个业务来源的输出授权。Device 负责仲裁同一设备会话上的不同业务来源，并向 BLE 发送经过能力映射后的逻辑帧。
+业务以目录中的 exact session 身份提交申请和订阅状态；该身份不能直接用于发送数据。Device 独立完成仲裁并向 BLE 发送经过能力映射后的逻辑帧。业务只根据自身申请的最终结果与该 exact session 的状态流决定是否控制，不能依赖或推断内部等待队列、owner 优先级和获批时机。
 
-```dart
-final DeviceControlActions actions = ref.read(deviceControlActionsProvider);
-final DeviceOutputControlState state = ref.watch(
-  deviceOutputControlStateProvider(target),
-);
-```
 
 | 接口 | 返回内容 | 适用场景与约束 |
 | --- | --- | --- |
 | `deviceControlActionsProvider` | `DeviceControlActions` | 唯一的设备输出授权与释放入口。事件回调中使用 `ref.read`；不暴露 BLE lease、arbitrator、GATT 或输出 port。 |
-| `deviceOutputControlStateProvider(target)` | `DeviceOutputControlState` | 观察指定 `logicalDeviceId + connectionSessionId` 上的输出仲裁状态。仅传入 `deviceTargetProvider` 的可用结果；重连后旧 target 的状态必定不可用。 |
+| `deviceOutputControlStateProvider(target)` | `DeviceOutputControlState` | Device composition / 来源协调器内部观察指定 `logicalDeviceId + connectionSessionId` 上的 raw 输出仲裁状态。业务/UI 不得订阅；重连后旧 target 的状态必定不可用。 |
 
-`releaseOutput()` 的 `Future<void>` 在调用所属 grant 已同步失效且本次停止处理已收敛后正常完成；即使 target 消失、安全停止失败或超时，也不以底层异常完成。调用方必须继续观察 `deviceOutputControlStateProvider(grant.target)`：`Stopped` / `AlreadyInactive` 收敛为 `idle`，`TargetUnavailable` 收敛为 `unavailable`，`SafetyStopFailed` 收敛为 `revoked(safetyStopFailed)`；后两者都不得在当前 target 上重新授权，其中安全停止失败要求断开并在新 session 上重新申请授权。
+`releaseOutput()` 的 `Future<void>` 在调用所属 grant 已同步失效且本次停止处理已收敛后正常完成；即使 target 消失、安全停止失败或超时，也不以底层异常完成。来源协调器继续观察自己的 raw 状态，并将 `Stopped` / `AlreadyInactive` 收敛为来源 `idle`、`TargetUnavailable` 收敛为来源 `unavailable`、`SafetyStopFailed` 收敛为来源 `preempted`；后两者都不得在当前 target 上重新授权，其中安全停止失败要求断开并在新 session 上重新申请授权。
 
-返回：
+
+**共同控制约束**
+
+- 授权是 **target 会话级** 的：相同 `logicalDeviceId` 重连后产生新的 `connectionSessionId`，旧 target 和旧 grant 一律失效，必须重新查询 target 并申请授权。
+- 授权是 **业务来源级** 的：`preset`、`resonance`、`story` 等来源由 `DeviceOutputOwner` 明确标识。Device 按统一策略完成停止、清空和交接；Feature 不能自行抢占、静默复用其他来源的 grant。
+- `DeviceSignalOutput` 只接收 `DeviceSignalFrame` 这一逻辑模型。Device 校验通道能力、0..100 的值域与当前授权，再映射为 Profile 对应协议；不支持的通道或失效授权以类型化结果返回。
+- 多设备场景下，业务对作用域内每个 exact session 分别调用 `requestOutput`，不得把一个设备的 grant 用于另一个 target。底层授权粒度是 exact session，业务作用域由各来源的产品规则决定；例如 Story 的目标选择不必与多设备同步共鸣相同。
+- Device 不把多个 target 合成为一个全局 grant，也不提供批量仲裁或新的全局输出器。每个申请独立经过 `DeviceOutputArbitrationPolicy`；业务只清理受影响 target 的生产者和 grant。ready 集合变化不能凭旧意图自动恢复正强度，新 target 的申请须遵守各来源的明确用户操作规则。
+- 对全局 `preset`，用户在某产品/频道显式开启的强度只投影为该产品相应通道的正值；同一业务作用域内其余设备（或未开启通道）必须在获得自己的 grant 后显式保持全部支持通道为 `0`，不得因先前 owner、缓存帧或另一产品的强度而继续输出。ONE 与 MIO 的 Profile 编码可以不同，但不改变这一作用域和零值约束。
+- 授权撤销、释放、target 失效或提交被拒绝，是该 grant 所绑定生产者的终态事件：Feature 必须立刻解除该 target 的输出绑定、停止定时器/播放器登记并丢弃 grant，**不得**在页面返回、Provider 重建、模式对账、连接恢复或读取缓存强度时自动重新申请或重放正值。重新开始输出只能来自新的明确用户启动动作，并重新按当前业务作用域申请授权。
+
+<br>
+<br>
+
+#### 2.6.1 输出授权与释放 `deviceControlActionsProvider`
+
+`deviceControlActionsProvider` 返回 `DeviceControlActions`，是唯一的设备输出授权与释放入口。事件回调中使用 `ref.read`；它不暴露 BLE lease、arbitrator、GATT 或输出 port。
+
 
 ```dart
 abstract interface class DeviceControlActions {
-  Future<DeviceOutputGrantResult> acquireOutput({
-    required DeviceSignalControlTarget target,
+  DeviceOutputRequest requestOutput({
+    required String logicalDeviceId,
+    required int connectionSessionId,
     required DeviceOutputOwner owner,
+    required String requestId,
   });
-
   Future<void> releaseOutput(DeviceOutputGrant grant);
-}
-
-final class DeviceOutputControlState {
-  const DeviceOutputControlState.idle(
-    DeviceSignalControlTarget target, {
-    required int revision,
-  }) : this._(target, DeviceOutputControlStatus.idle, revision: revision);
-
-  const DeviceOutputControlState.transitioning(
-    DeviceSignalControlTarget target, {
-    required int revision,
-  }) : this._(target, DeviceOutputControlStatus.transitioning, revision: revision);
-
-  DeviceOutputControlState.granted(
-    DeviceOutputGrant grant, {
-    required int revision,
-  })
-      : this._(grant.target, DeviceOutputControlStatus.granted,
-            revision: revision,
-            activeOwner: grant.owner, activeGrantId: grant.id);
-
-  const DeviceOutputControlState.revoked(
-    DeviceSignalControlTarget target,
-    DeviceOutputRevocationReason reason, {
-    required int revision,
-  }) : this._(
-          target,
-          DeviceOutputControlStatus.revoked,
-          revision: revision,
-          revocationReason: reason,
-        );
-
-  const DeviceOutputControlState.unavailable(
-    DeviceSignalControlTarget target, {
-    required int revision,
-  }) : this._(
-          target,
-          DeviceOutputControlStatus.unavailable,
-          revision: revision,
-        );
-
-  const DeviceOutputControlState._(this.target, this.status, {
-    required this.revision,
-    this.activeOwner,
-    this.activeGrantId,
-    this.revocationReason,
-  });
-
-  final DeviceSignalControlTarget target;
-  final DeviceOutputControlStatus status;
-  final int revision;
-  final DeviceOutputOwner? activeOwner;
-  final DeviceOutputGrantId? activeGrantId;
-  final DeviceOutputRevocationReason? revocationReason;
-
-  bool isActive(DeviceOutputGrant grant) =>
-      status == DeviceOutputControlStatus.granted &&
-      target == grant.target &&
-      activeOwner == grant.owner &&
-      identical(activeGrantId, grant.id);
-}
-
-sealed class DeviceOutputGrantResult {
-  const DeviceOutputGrantResult();
-}
-
-class DeviceOutputGranted extends DeviceOutputGrantResult {
-  const DeviceOutputGranted(this.grant);
-  final DeviceOutputGrant grant;
-}
-
-class DeviceOutputRejected extends DeviceOutputGrantResult {
-  const DeviceOutputRejected(this.reason);
-  final DeviceOutputRejectionReason reason;
-}
-
-// 每次成功签发时创建一个新实例，按对象身份比较。
-final class DeviceOutputGrantId {
-  DeviceOutputGrantId._();
-}
-
-class DeviceOutputGrant {
-  const DeviceOutputGrant._({
-    required this.id,
-    required this.target,
-    required this.owner,
-    required this.output,
-  });
-
-  final DeviceSignalControlTarget target;
-  final DeviceOutputOwner owner;
-  final DeviceOutputGrantId id;
-  final DeviceSignalOutput output;
 }
 ```
 
-- `granted` 状态的 `activeGrantId` 与当前 grant 的 `id` 是同一个对象，其余状态的 `activeGrantId` 均为 `null`。相同 target、相同 owner 再次获批也必须分配新标识。状态相等判断和 Provider 通知须包含该标识，晚订阅者读取最新快照即可判定手里的 grant 是否有效。标识只供比对，提交与释放仍须通过 grant。
-- `revision` 是同一 exact target 控制状态的单调序号；每次可观察状态变更都必须递增。它不是 grant ID，也不跨 session 比较。Feature 仍应使用 `isActive(grant)` 判断自己持有的 grant 是否有效，不能只比较 revision。
-- `DeviceControlManager.watch(target)` 是**状态流**而非仅推送后续变化的事件流。
-  - 新订阅必须在与状态变更相同的串行队列中原子注册，并先收到一次当前完整快照 `revision = r`；此后只收到严格大于 `r` 的状态，按 revision 顺序且不重复。
-  - revoke、grant、unavailable 等变更若发生在订阅注册前，必须体现在首个快照；若发生在注册后，必须作为后续状态交付。因此 `deviceOutputControlStateProvider(target)` 只能直接投影 `watch(target)`，不得先调用 `stateOf()` 再附加 stream。
-- `stateOf(target)` 只保留为同步、瞬时的便利查询，可在返回后立即过时；它不能与后续 `watch()` 组合来建立控制安全性。持有 grant 的 Feature 必须以 Provider/watch 的**首个快照**开始检查 `state.isActive(grant)`，以后每个 revision 也重新检查；首个或任一后续快照失配时立即停止生产者。即使业务处理状态时发生竞态，`grant.output.submit()` 的 exact-session 与 grant 校验仍是最后防线。
-- `DeviceOutputOwner`、控制状态、拒绝/撤销原因、逻辑帧和 `DeviceSignalOutput` 的类型定义见第 3 节。`DeviceOutputGrant` 只能由 Device 创建，Feature 不得缓存它跨越页面生命周期或连接会话。
+`DeviceOutputRequest`、申请结果和取消结果的类型定义见 3.6.8。
 
----
+- `requestOutput` 同步返回唯一请求句柄，`result` 恰好完成一次；拒绝也通过该 Future 返回类型化原因。
+- 调用方从当前 RuntimeCatalog 捕获 exact session，即使 `deviceTargetProvider` 因 `outputStopping` 暂不可用仍可提交该身份；Device 必须自行重新核对 Catalog、session、输出资格和槽位，不信任调用方传入的 ID。
+- 缺失、失效或被替换的 session 返回拒绝，绝不回退或自动绑定新 session。`requestOutput` 不是输出许可，只有 `result` 返回的匹配 grant 可用于提交。
 
 <br>
 
 **调用示例**
 
 ```dart
-final targetAvailability = ref.watch(deviceTargetProvider(logicalDeviceId));
-
-switch (targetAvailability) {
-  case DeviceTargetAvailable(:final target):
-    final result = await ref
-        .read(deviceControlActionsProvider)
-        .acquireOutput(
-          target: target,
-          owner: DeviceOutputOwner.resonance,
-        );
-
-    switch (result) {
-      case DeviceOutputGranted(:final grant):
-        final submission = await grant.output.submit(
-          DeviceSignalFrame(levels: {
-            WaveformChannel.vibration: 60,
-          }),
-        );
-        // 每次提交都处理 submission；会话失效或授权撤销会被拒绝。
-        break;
-
-      case DeviceOutputRejected(:final reason):
-        return OutputUnavailableView(reason: reason);
-    }
-
-  case DeviceTargetUnavailable(:final reason):
-    return TargetUnavailableView(reason: reason);
-}
+// 由来源协调器持有句柄，并在意图终止时调用 request.cancel()。
+final request = actions.requestOutput(
+  logicalDeviceId: runtime.logicalDeviceId,
+  connectionSessionId: runtime.connectionSessionId,
+  owner: DeviceOutputOwner.resonance,
+  requestId: requestId,
+);
+final result = await request.result;
+// 协调器先核对请求代次及 session；过期获批须释放，不得启动输出。
+// 有效获批后结合最新状态确认 grant 仍有效，再绑定生产者。
 ```
 
-Feature 在播放/控制结束、页面销毁或自身业务停止时必须调用 `releaseOutput(grant)`。该调用先安全停止该 grant 的逻辑输出，再释放其仲裁资格；业务不应只停止本地计时器或动画。其 Future 正常完成不表示安全停止一定成功，最终结果只以 `deviceOutputControlStateProvider(grant.target)` 的 `idle`、`unavailable` 或 `revoked(safetyStopFailed)` 为准：
+来源在用户停止或业务生命周期结束时必须释放自己的有效 grant；页面销毁不等于共享来源结束。Device 先关闭 grant 闸门，再安全停止输出；业务不应只停止本地计时器或动画。其 Future 正常完成不表示安全停止一定成功，最终结果以对应 exact session 状态流为准：
 - `unavailable` 表示本次停止期间 target 已消失，`revoked(safetyStopFailed)` 表示停止未获确认。
 - 断开连接、会话替换、产品冲突或其他来源获得同一设备的输出权时，Feature 先经该 Provider 收到撤销/不可用状态并停止生产者；旧 `grant.output.submit(...)` 返回类型化拒绝仅作为竞态兜底，不能回退到其他设备或旧 session。
 
 <br>
 
-**控制范围与仲裁约束**
+**可取消的交接等待**
 
-- 授权是 **target 会话级** 的：相同 `logicalDeviceId` 重连后产生新的 `connectionSessionId`，旧 target 和旧 grant 一律失效，必须重新查询 target 并申请授权。
-- 授权是 **业务来源级** 的：`preset`、`resonance`、`story` 等来源由 `DeviceOutputOwner` 明确标识。Device 按统一策略完成停止、清空和交接；Feature 不能自行抢占、静默复用其他来源的 grant。
-- `DeviceSignalOutput` 只接收 `DeviceSignalFrame` 这一逻辑模型。Device 校验通道能力、0..100 的值域与当前授权，再映射为 Profile 对应协议；不支持的通道或失效授权以类型化结果返回。
-- 多设备场景下，业务必须对每个 `DeviceSignalControlTarget` 分别申请授权；不得把一个设备的 grant 用于另一个 target。是否同时控制多台设备仍由具体业务 Feature 的产品规则决定。
+同一次明确用户操作建立的申请在 `outputStopping` / `transitioning` 期间保持可取消，并在停止完成后重新检查 exact session、请求有效性和 Policy，再返回 grant 或明确拒绝。业务只使用 `requestOutput` 返回的申请句柄；不得把暂时不可用等同于永久失败。该机制不自动恢复已被抢占或断连的旧业务意图。
+
+`cancel()` 与 grant 签发在 Device 内按请求身份原子决议：取消先生效时返回 `cancelled`，`result` 完成 `DeviceOutputCancelled`，保证不会再签发该请求的 grant；重复取消返回 `alreadyCancelled`。
+
+- 签发或拒绝先完成时返回 `alreadyCompleted`，`result` 保持原结果；如果是 grant，调用方必须取回并释放它。
+- 调用方持有自己的意图代次，防止已获批但尚未被消费的结果启动生产者。
+- `cancel` 不等同于 `releaseOutput`：前者处理未完成申请，后者仅释放已签发的特定 grant。调用方不得丢弃尚未完成的 `result`，即使已发起取消也要消费最终结果。
+
+**同 owner、同 target 的重复请求**
+
+业务为一次持续的启动意图生成进程内唯一的非空 `requestId` 并保持稳定；该身份与 owner、exact session 一起标识同一请求。Device 按此身份去重，不能只按 owner 或 target 判断是否为同一请求。
+
+| 情况 | 契约 |
+| --- | --- |
+| 同一来源、同一有效请求身份、同一 exact target 再次调用 | 等待中返回指向同一申请及结果的句柄；已获批且 grant 仍有效时返回同一 grant，不重新仲裁、不停止或重签。多个句柄的取消作用于同一申请；grant 只有一份，释放后不能再通过旧请求身份复活。 |
+| 同一次启动中调整强度、波形或其他生产参数 | 仅更新业务侧参数并通过当前有效 grant 输出，不创建新请求或重新授权；等待期间更新后的参数只在该请求获批且仍有效后使用。 |
+| 用户明确结束旧意图并建立新的启动意图，或业务明确以新请求替代旧请求 | 分配新请求身份，取消旧等待并释放仍有效的旧 grant；新请求重新提交 Device，按当时 Policy 仲裁。不能借用旧 grant 绕过仲裁；旧清理须按 5.1 的交接屏障完成，不能影响新 grant。 |
+| 旧 grant 被撤销、释放或 session 替换后再次启动 | 旧请求身份及 grant 不可复用；新的明确用户操作使用新请求身份并以当前 exact session 重新申请。 |
+
+因此“新用户操作”不必然是“新请求”：滑动强度和切换波形通常属于当前意图的参数更新；停止后再次启动才是新意图。业务不得因页面切换、重建或重复监听生成替代请求。
+
+Device 按请求身份提供幂等取消，不推断页面所有权。
+
+**取消条件和结果**
+
+申请身份属于一次明确的业务启动意图，并对每个 exact target 分别跟踪。以下情况必须终止相应等待：
+
+| 触发条件 | 取消范围与处理 |
+| --- | --- |
+| 用户关闭该输出来源，或业务收到等价的明确停止操作 | 取消该来源本次启动意图尚在等待的全部 target 申请；已经获批的 grant 由该来源释放。 |
+| 同一来源的新用户操作替代了旧启动意图 | 使被替代的旧请求代次失效并取消其尚在等待的 target；新操作按自身意图重新申请。仅修改仍属于同一启动意图的参数时可更新参数，不必无条件取消重申。 |
+| 用户移除目标或业务明确缩小目标集合 | 仅取消被移除 target 的等待；其他 target 的请求和 grant 不受影响。 |
+| exact session 断开、被替换或失去输出资格 | Device 终止该 session 的等待并返回对应不可用原因；旧请求不自动转移到重连后的新 session。 |
+| 业务生命周期结束、账号会话终止或来源被销毁 | 来源撤销其尚在等待的请求并释放已获批 grant；页面切换或普通页面重建不等于共享来源生命周期结束。 |
+
+- 取消须幂等，且只影响指定请求及 target：取消成功后 Device 不得签发该请求的 grant，不得撤销其他请求或新 owner。
+- 若取消与获批并发，按上述原子决议处理；若 grant 已先签发，业务以请求代次识别过期结果，立即释放该 grant 且不得绑定或启动生产者。
+- 取消等待不撤销已经开始的必要安全停止；停止仍须收敛，失败继续按安全停止失败处理。
+- 仅收到其他 owner 的申请、临时 `transitioning`、UI 重建或等待时间经过，不自动视为用户取消；并发请求由 Device Policy 在交接完成后重新裁决。超时或不可恢复故障以明确失败结果结束，而不是伪装成用户取消。
+
+<br>
+<br>
+
+#### 2.6.2 精确会话状态订阅 `deviceOutputSessionStateProvider`
+
+`deviceOutputSessionStateProvider(logicalDeviceId, connectionSessionId)` 返回 `DeviceOutputControlState`。它按与 `requestOutput` 相同的 exact session 身份观察同一状态流，包括尚未获得 target 或 grant 的交接等待。
+
+`deviceOutputSessionStateProvider`，以申请时相同的 `logicalDeviceId` 和 `connectionSessionId` 订阅该 exact session，无需先取得 `DeviceTargetAvailable.target`：
+
+```dart
+final state = ref.watch(deviceOutputSessionStateProvider(
+  logicalDeviceId: logicalDeviceId,
+  connectionSessionId: connectionSessionId,
+));
+```
+
+该 Provider 是现有 Manager 状态流的只读投影，不产生第二个状态源，也不创建授权。它对当前 session 的停止交接发布 `transitioning`，对未知、已失效或被替换 session 返回 `unavailable`；绝不自动切换到新 session。
+
+- 调用方先用同一目录快照捕获两个 ID，再用它们申请和订阅；获批后以 `grant.target` 的身份与订阅身份核对，并以 grant ID 检查当前状态。
+- 若读取目录和订阅之间发生重连，旧 session 收到 unavailable 或申请拒绝，业务须由新的明确操作决定是否针对新 session 请求。
+- 首个快照和后续 revision 的原子订阅要求与现有状态 Provider 相同。
+
+<br>
+<br>
+
+#### 2.6.3 内部 Target 输出状态订阅 `deviceOutputControlStateProvider`
+
+`deviceOutputControlStateProvider(target)` 返回 `DeviceOutputControlState`，供 Device composition 与来源协调器内部持续观察已持有的 `grant.target`；即使 target 可用性投影暂时变为 unavailable，仍可观察其停止、撤销或不可用的最终事实。重连后旧 target 状态不可用。业务/UI 不得直接订阅该 Provider。
+
+**输出状态与申请结果的关联**
+
+`DeviceOutputGrantResult` 只表示一次 `requestOutput` 的最终结果；`deviceOutputControlStateProvider(exactTarget)` 则持续发布该 target 的 raw 控制事实。来源协调器以两者关联确认自己的申请是否仍可控制，再投影为来源状态；业务/UI 不直接消费 raw 流，也不新增重复的来源变化模型。
+
+- 状态快照的 `status`、`activeOwner`、`activeGrantId`、`revision` 和 `revocationReason` 按 3.6.2.1 / 3.6.4 表达已知事实；`transitioning` 不预告最终 owner。
+  - 若日后有明确消费需求，可扩展该状态的原因字段，但不能把强度、波形或页面模式放入 Device。
+- 状态流的 `granted` 可能先于申请 Future 完成。
+  - 来源协调器以自己的 requestId 和意图代次关联该 Future，再用返回的 grant 的 exact target、owner、grant ID 与最新状态快照匹配；仅 owner 相同不足以确认自己的申请成功。
+  - 关联后持续观察 revision 和 `isActive(grant)`，失配即停止旧生产者；UI 只消费协调器投影的来源状态和非仲裁 Device 事实。
+
+<br>
+
+**持续订阅保证**
+
+`DeviceOutputControlState` 的数据模型、字段组合与 `revision` 语义见 3.6.2.1；申请句柄、结果和 grant 类型见 3.6.8。以下只定义状态流的订阅保证。
+
+- `DeviceControlManager.watch(target)` 是**状态流**而非仅推送后续变化的事件流。
+  - 新订阅必须在与状态变更相同的串行队列中原子注册，并先收到一次当前完整快照 `revision = r`；此后只收到严格大于 `r` 的状态，按 revision 顺序且不重复。
+  - revoke、grant、unavailable 等变更若发生在订阅注册前，必须体现在首个快照；若发生在注册后，必须作为后续状态交付。因此 `deviceOutputControlStateProvider(target)` 只能直接投影 `watch(target)`，不得先调用 `stateOf()` 再附加 stream。
+- `stateOf(target)` 只保留为同步、瞬时的便利查询，可在返回后立即过时；它不能与后续 `watch()` 组合来建立控制安全性。持有 grant 的来源协调器必须以 Provider/watch 的**首个快照**开始检查 `state.isActive(grant)`，以后每个 revision 也重新检查；首个或任一后续快照失配时立即停止生产者并更新本来源状态。即使协调器处理状态时发生竞态，`grant.output.submit()` 的 exact-session 与 grant 校验仍是最后防线。
+- `DeviceOutputOwner`、控制状态、拒绝/撤销原因、逻辑帧和 `DeviceSignalOutput` 的类型定义见第 3 节。
 
 <br>
 <br>
@@ -1702,7 +1697,7 @@ target 按 `(logicalDeviceId, connectionSessionId)` 判等。同一设备、同�
 
 私有构造限定了 target 的签发来源。Feature 可以保留该对象，其 `(logicalDeviceId, connectionSessionId)` 始终指向签发时的连接会话。Device 在以下时点负责校验：
 
-- `acquireOutput` 签发 grant 前，必须确认 target 匹配当前 exact session，且该会话仍为 ready 并具备输出资格。若 owner 交接期间异步等待旧输出停止，等待结束后必须重新确认这些条件，再签发新 grant。
+- `requestOutput` 驱动的私有签发逻辑在签发 grant 前，必须确认 target 匹配当前 exact session，且该会话仍为 ready 并具备输出资格。若 owner 交接期间异步等待旧输出停止，等待结束后必须重新确认这些条件，再签发新 grant。
 - 每次执行 `grant.output.submit(frame)` 或 `grant.output.submitIdle()` 时，必须核对同一组会话与输出条件，并确认 grant 的 owner 和授权代次仍匹配当前槽位。校验失败时返回类型化拒绝，禁止向 BLE 提交帧或停止命令。
 - 会话断开、被替换或失去输出资格时，Manager 必须先同步关闭该会话的提交闸门并撤销旧 grant，再通知 Feature、执行异步停止。即使 Feature 仍持有旧引用或尚未收到通知，后续提交也必须被拒绝。对关闸前已通过校验的 `submit` 和 `submitIdle`，按 5.1 的交接顺序处理；旧 grant 的写入必须在交接的安全停止之前结束或取消。
 
@@ -1880,7 +1875,75 @@ enum DeviceOutputControlStatus {
 }
 ```
 
-2.6 的五个公开构造函数固定以下字段组合，Manager 和状态投影都经对应构造函数创建快照。私有构造函数只供这些入口转调。
+`granted` 表示当前 grant 持有该 target 的输出授权，不代表其他来源也可写入；`idle` 也不表示设备离线。完整状态快照模型见下节。
+
+<br>
+
+#### 3.6.2.1 输出控制状态快照 `DeviceOutputControlState`
+
+```dart
+final class DeviceOutputControlState {
+  const DeviceOutputControlState.idle(
+    DeviceSignalControlTarget target, {
+    required int revision,
+  }) : this._(target, DeviceOutputControlStatus.idle, revision: revision);
+
+  const DeviceOutputControlState.transitioning(
+    DeviceSignalControlTarget target, {
+    required int revision,
+  }) : this._(target, DeviceOutputControlStatus.transitioning, revision: revision);
+
+  DeviceOutputControlState.granted(
+    DeviceOutputGrant grant, {
+    required int revision,
+  })
+      : this._(grant.target, DeviceOutputControlStatus.granted,
+            revision: revision,
+            activeOwner: grant.owner, activeGrantId: grant.id);
+
+  const DeviceOutputControlState.revoked(
+    DeviceSignalControlTarget target,
+    DeviceOutputRevocationReason reason, {
+    required int revision,
+  }) : this._(
+          target,
+          DeviceOutputControlStatus.revoked,
+          revision: revision,
+          revocationReason: reason,
+        );
+
+  const DeviceOutputControlState.unavailable(
+    DeviceSignalControlTarget target, {
+    required int revision,
+  }) : this._(
+          target,
+          DeviceOutputControlStatus.unavailable,
+          revision: revision,
+        );
+
+  const DeviceOutputControlState._(this.target, this.status, {
+    required this.revision,
+    this.activeOwner,
+    this.activeGrantId,
+    this.revocationReason,
+  });
+
+  final DeviceSignalControlTarget target;
+  final DeviceOutputControlStatus status;
+  final int revision;
+  final DeviceOutputOwner? activeOwner;
+  final DeviceOutputGrantId? activeGrantId;
+  final DeviceOutputRevocationReason? revocationReason;
+
+  bool isActive(DeviceOutputGrant grant) =>
+      status == DeviceOutputControlStatus.granted &&
+      target == grant.target &&
+      activeOwner == grant.owner &&
+      identical(activeGrantId, grant.id);
+}
+```
+
+Manager 和状态投影都经对应公开构造函数创建快照；私有构造函数只供这些入口转调。
 
 | 状态 | activeOwner / activeGrantId | revocationReason |
 | --- | --- | --- |
@@ -1888,7 +1951,8 @@ enum DeviceOutputControlStatus {
 | `granted` | 从同一份已签发 grant 取得，两者均有值 | `null` |
 | `revoked` | 均为 `null` | 必填的撤销原因 |
 
-`granted` 表示 `activeOwner` 当前持有 `activeGrantId` 对应的 grant，不代表其他来源也可写入；`idle` 也不表示设备离线。
+- `granted` 状态的 `activeGrantId` 与当前 grant 的 `id` 是同一个对象，其余状态的 `activeGrantId` 均为 `null`。新请求重新获批时分配新标识；同一有效请求的重复调用复用原 grant。状态相等判断和 Provider 通知须包含该标识，晚订阅者读取最新快照即可判定手里的 grant 是否有效。标识只供比对，提交与释放仍须通过 grant。
+- `revision` 是同一 exact target 控制状态的单调序号；每次可观察状态变更都必须递增。它不是 grant ID，也不跨 session 比较。Feature 仍应使用 `isActive(grant)` 判断自己持有的 grant 是否有效，不能只比较 revision。
 
 <br>
 
@@ -2036,6 +2100,61 @@ Manager 对同一次 `submit` 按下表顺序判定，首个命中即返回。�
 
 `reason` 仅用于可展示或诊断的补充信息，不能包含 BLE payload、平台 ID 或可用于重新建立授权的内部 token。`accepted` 表示 Device 接受本次逻辑帧，不承诺外设已经完成物理动作。
 
+<br>
+
+#### 3.6.8 输出申请句柄与结果 `DeviceOutputRequest`
+
+```dart
+abstract interface class DeviceOutputRequest {
+  Future<DeviceOutputGrantResult> get result;
+  Future<DeviceOutputCancelResult> cancel();
+}
+
+enum DeviceOutputCancelResult { cancelled, alreadyCancelled, alreadyCompleted }
+```
+
+```dart
+sealed class DeviceOutputGrantResult {
+  const DeviceOutputGrantResult();
+}
+
+class DeviceOutputGranted extends DeviceOutputGrantResult {
+  const DeviceOutputGranted(this.grant);
+  final DeviceOutputGrant grant;
+}
+
+class DeviceOutputRejected extends DeviceOutputGrantResult {
+  const DeviceOutputRejected(this.reason);
+  final DeviceOutputRejectionReason reason;
+}
+
+final class DeviceOutputCancelled extends DeviceOutputGrantResult {
+  const DeviceOutputCancelled();
+}
+
+// 每次成功签发时创建一个新实例，按对象身份比较。
+final class DeviceOutputGrantId {
+  DeviceOutputGrantId._();
+}
+
+class DeviceOutputGrant {
+  const DeviceOutputGrant._({
+    required this.id,
+    required this.target,
+    required this.owner,
+    required this.output,
+  });
+
+  final DeviceSignalControlTarget target;
+  final DeviceOutputOwner owner;
+  final DeviceOutputGrantId id;
+  final DeviceSignalOutput output;
+}
+```
+
+`DeviceOutputRequest` 只代表一个 exact session 的一次申请，不能提交输出。`DeviceOutputGrantResult` 只表示该申请的唯一终态，不能代替持续状态订阅；`DeviceOutputGrant` 只能由 Device 创建，业务协调器可跨页面生命周期持有有效 grant，但不得跨连接会话使用。结果、取消与 grant 签发的竞争语义及调用方义务见 2.6.1；申请结果与状态流的关联、以及状态流订阅保证见 2.6.3。
+
+<br>
 <br>
 
 ### 3.7 连接可用性与展示
@@ -2975,9 +3094,29 @@ class RuntimeConnectionDisconnected extends DeviceRuntimeEvent {
 <br>
 <br>
 
+
+### 4.5 在线上下文最小投影 `DeviceContextRuntimeSource`
+
+`deviceContextRuntimeSourceProvider(logicalDeviceId)` 是 `deviceContextProvider` 的内部 Catalog 投影，不是 Feature API。它从 RuntimeCatalog 只选择解析该 ID 上下文所需的三个事实：目标 exact session 的 `connectionSessionId`、该 session 冻结的 `profileFacts`，以及该 facts 所属产品的已准入逻辑设备数。它不暴露可变连接展示状态、输出可用性、遥测，且不同产品的其他设备变化不会使其失效。
+
+该投影按语义相等比较。只有目标 session/Profile facts 改变，或同产品已准入设备数改变时，才重新计算 `deviceContextProvider`；Registry 因遥测重发同一连接快照、目标设备的名称/输出状态变化，均不得使 `FutureProvider` 重新进入 loading 或替换页面路由。产品数仍必须保留，因为它是 `conflictingDevices` 判定的输入。Feature 既不得订阅此内部组件，也不得从中取得 `profileFacts`；它只能消费 `DeviceContext`。
+
+
+<br>
+<br>
+
 ## 5 设备控制
 
 ### 5.1 设备控制管理器 `DeviceControlManager`
+
+**契约：每个 exact session 的交接屏障。** Manager 在现有槽位、stop registry 和传输队列上落实以下保证，不将所有普通帧或不同设备放入全局串行队列：
+
+- 关闭旧 grant 的提交闸门并取消尚可取消的旧帧后，等待可能影响同一 target 的在途停止及旧写收敛；成功后才可签发新 grant。普通输出帧不能无限阻塞安全停止；断连和失效必须立即关闸并取消等待请求。
+- 停止和交接绑定 exact session、grant 身份及操作代次。异步完成前后均校验当前槽位及操作归属，旧 release、stop 回调或订阅清理不得撤销、停止或覆盖新 grant。仅忽略迟到回调不足以阻止旧停止命令影响新输出，实际停止写也必须在新输出之前收敛。
+- 临时停止期间保持当前有效申请的可取消等待；停止完成后重新核对连接、槽位、请求和 5.3 Policy。取消、替代、session 失效或失败时结束等待；多个并发请求须重新仲裁并仅产生一个有效 grant，不得依次执行已过期请求。
+- 安全停止失败或超时继续锁住该 session，不为改善响应而跳过停止；不同 target 独立推进。旧 session 的迟到完成及传输写不能影响重连后的新 session。
+
+验收应以可控异步测试覆盖旧 stop 挂起时的新申请、用户取消、连续请求、stop 失败及迟到完成、多 target 部分失败和重连；断言旧写或停止完成后才出现新 grant 的首次输出，并验证 UI 只消费 Device 的状态结果。
 
 `DeviceControlManager` 是 2.6 设备控制域的唯一有状态内部实现。它按精确的 `logicalDeviceId + connectionSessionId` 管理输出控制槽位，统一完成输出授权、来源仲裁、逻辑帧提交和会话失效后的安全撤销。`deviceControlActionsProvider` 的 Device composition adapter 才实现对外的 `DeviceControlActions`：它在委托 Manager 前完成 Catalog 的 current/ready/output-available 复核；Feature 只通过该动作、状态和 grant 契约交互，不能取得 Manager。
 
@@ -2991,7 +3130,14 @@ Manager 通过 BLE 层获得真实设备数据状态，不依赖 RuntimeCatalog 
 
 ```dart
 class DeviceControlManager {
-  Future<DeviceOutputGrantResult> acquireOutput({
+  DeviceOutputRequest requestOutput({
+    required DeviceSignalControlTarget target,
+    required DeviceOutputOwner owner,
+    required String requestId,
+  });
+
+  // Manager implementation detail, never exported to Feature.
+  Future<DeviceOutputGrantResult> _acquireOutput({
     required DeviceSignalControlTarget target,
     required DeviceOutputOwner owner,
   });
@@ -3062,14 +3208,14 @@ enum DeviceOutputDomainUnavailableReason {
 - `stateOf` / `watch`：提供单个 exact target 的只读 `DeviceOutputControlState`；`deviceOutputControlStateProvider(target)` 直接投影 `watch` 的首个快照和后续更新，不能以 `stateOf` 后接 stream 实现。`watch` 的注册、首个快照和后续 revision 与所有状态修改在同一串行队列中线性化，契约见 2.6。当前物理会话先按下文读取 Registry 的待确认或失败锁；其余未知、旧 session 或已销毁槽位返回/发布 `unavailable` 状态，而不是复用其他 target 的状态。
 - `outputDomainOf` / `watchOutputDomain`：仅向 2.2.6 的 composition resolver 提供 exact-session 槽位是否可授权的内部事实；不接受公开 target、不能签发 grant，也不暴露 owner、grant 或 BLE 细节。新订阅与状态改变在同一 Manager 串行队列中线性化，先给当前快照，后给不重复的变化；Provider 用它与 Catalog 的订阅重新计算 `DeviceTargetAvailability`。所有 `DeviceOutputDomainUnavailable` 在对外 target 层统一折叠为 `outputUnavailable`。
 - `handleTargetLifecycle`：消费仅限内部的 `BleOutputTargetLifecycleEvent`。ready 时只有该 exact session 尚未被标记为 output-invalidated，才以事件携带的 `BleDeviceOutputTarget` 建立私有槽位和逻辑输出适配；invalidated 时必须先按同类型键把 Registry 的该 session 记录锁为 `outputInvalidated`，再撤销、停止并丢弃该会话的槽位。该锁在同一 exact session 内不可逆：后续迟到 ready 只记录诊断，不创建槽位、不恢复 Provider 的可授权状态，**也不得因收到 Ready 清除失效 key**。新的物理连接只能凭 Registry 签发的更大 session 建立不同键的槽位。此流程可以先于 Catalog 准入和 Feature 查询。该 BLE 类型不会穿过 2.6 的对外接口。
-- `acquireOutput`：验证 target 仍对应 ready 槽位后，调用 5.3 的 `DeviceOutputArbitrationPolicy`；Manager 仅执行“拒绝”或“先安全停止/撤销旧 grant、再创建新 grant”的决策。
+- `requestOutput`：为 Feature 创建可取消的申请句柄；驱动该申请的私有 `_acquireOutput` 在验证 target 仍对应 ready 槽位后调用 5.3 的 `DeviceOutputArbitrationPolicy`，仅执行“拒绝”或“先安全停止/撤销旧 grant、再创建新 grant”的决策。
 - `releaseOutput` 与 `terminateExactSession`：先关闭提交闸门并撤销授权，再尽力停止该 grant/exact session 的逻辑输出；两者都经 5.2 的 stop operation 等待最终 outcome。`releaseOutput` 在 outcome 收敛后始终正常完成，停止结果通过控制状态投影；`terminateExactSession` 则将该 outcome 返回给 Coordinator，后者无需等待 Registry 的物理断开即可继续请求断连。
 
 `isOutputAvailable == false` 本身仍可表示同一 session 的临时能力降级，后续有效状态更新可以恢复为 `true`；只有 BLE 明确的 `target invalidated` 才写入不可逆闸门。BLE 若希望同一物理会话重新可输出，必须不要发送 invalidated，而应使用临时可用性变化；一旦发送 invalidated，Device 要求取得 Registry 签发的更大 `connectionSessionId` 后才重新授权。
 
 | Manager 方法 | 调用方 | 用途 |
 | --- | --- | --- |
-| `acquireOutput` / `releaseOutput` | `deviceControlActionsProvider` 的 composition adapter | adapter 先复核 Catalog，再委托 Manager 完成 2.6 对外的授权和释放动作。 |
+| `requestOutput` / `releaseOutput` | `deviceControlActionsProvider` 的 composition adapter | adapter 先复核 Catalog，再委托 Manager 完成 2.6 对外的可取消申请和释放动作。 |
 | `stateOf` / `watch` | `deviceOutputControlStateProvider(target)` 适配层 | 对外控制状态查询。 |
 | `outputDomainOf` / `watchOutputDomain` | `deviceTargetProvider` 的 Device composition resolver | 仅合成 target 可用性；不对 Feature 导出，不能替代 2.6 的控制状态订阅。 |
 | `terminateExactSession` | `DeviceConnectionCoordinator` | 主动断连前撤销并尽力停止 exact session；接收 `logicalDeviceId + expectedConnectionSessionId`，返回内部终止结果，但不会因 stop 失败阻止请求断连。 |
@@ -3080,10 +3226,10 @@ enum DeviceOutputDomainUnavailableReason {
 
 **Manager 内部完成的控制职责**
 
-`DeviceControlManager` 以 `Map<BleDeviceOutputTarget, _TargetControlSlot>` 维护私有槽位。ready 事件直接提供键；`acquireOutput`、`stateOf` 和 `watch` 从公开 target 取出 `logicalDeviceId` 与 `connectionSessionId` 构造同类型的 BLE 键，再查找槽位。主动终止同样使用捕获的 exact session 两字段查找。两类 target 各自在本类型内按这两个字段判等。
+`DeviceControlManager` 以 `Map<BleDeviceOutputTarget, _TargetControlSlot>` 维护私有槽位。ready 事件直接提供键；`requestOutput` 驱动的私有授权、`stateOf` 和 `watch` 从公开 target 取出 `logicalDeviceId` 与 `connectionSessionId` 构造同类型的 BLE 键，再查找槽位。主动终止同样使用捕获的 exact session 两字段查找。两类 target 各自在本类型内按这两个字段判等。
 
 - **槽位与状态**：每个 ready 的 BLE target 最多一个槽位，持有控制状态字段、当前 owner、授权代次和内部逻辑输出适配。建槽时无需公开 target，也不产生 grant。`stateOf/watch` 使用调用方传入的公开 target 和槽位状态字段构造 `DeviceOutputControlState`；会话仍有失败锁时优先投影 `revoked(safetyStopFailed)`，正在交接清理时投影 `transitioning`；其余槽位缺失时投影 `unavailable`。
-- **授权与仲裁**：`acquireOutput` 检查 target/session/槽位就绪性，依据 owner 仲裁规则决定拒绝或交接。交接时按下述顺序撤销旧 grant 并完成安全停止，再同步安装新 grant 与标识、发布匹配的 `granted` 快照，最后向申请方返回该 grant；不会同时给同一 target 发出两个有效 grant。
+- **授权与仲裁**：`requestOutput` 驱动私有授权检查 target/session/槽位就绪性，依据 owner 仲裁规则决定拒绝或交接。交接时按下述顺序撤销旧 grant 并完成安全停止，再同步安装新 grant 与标识、发布匹配的 `granted` 快照，最后向申请方返回该 grant；不会同时给同一 target 发出两个有效 grant。
 - **grant 有效性**：每个 grant 绑定 target、owner 与内部授权代次。`releaseOutput`、`submit` 和 `submitIdle` 都校验该代次仍是当前授权；旧 session、被替换、已释放或已失效的 grant 只能得到类型化拒绝，不能影响新 owner。
 - **逻辑帧提交**：grant 暴露的 `DeviceSignalOutput` 回调 Manager。Manager 校验 `DeviceSignalFrame` 的值域、当前产品支持的通道、授权和 target 就绪性后，才通过槽位内的内部输出适配提交到已确认 Profile；BLE payload、GATT、Router、lease 和端口始终不离开 Manager。
 - **安全停止与撤销**：释放、owner 切换、主动断连、意外失效都会先关闭该槽位的提交闸门、使 grant 失效，再停止已输出的逻辑帧。关闭闸门必须先于任何异步停止，避免停止尚未完成时继续提交。当前 grant 主动 `releaseOutput` 时，`Stopped` / `AlreadyInactive` 直接发布 `idle`，不发布 `revoked` 中间快照；`TargetUnavailable` 直接发布 `unavailable`；`SafetyStopFailed` 保持 `revoked(safetyStopFailed)`，绝不恢复 `granted`。owner 切换、连接失效或普通写失败时，按对应原因保持/发布 `revoked`。连接确认断开后，该 target 的读取状态转为 `unavailable`。
@@ -3093,17 +3239,26 @@ enum DeviceOutputDomainUnavailableReason {
 物理连接由 BLE Registry 持有，停止结果与输出失效闸门也由 Registry 在该物理会话的内部记录中保存，以完整的 `(logicalDeviceId, connectionSessionId)` 为键。新物理会话创建时初始化一次。记录分别维护“无待确认停止 / 停止待确认 / 停止失败已锁定”以及不可逆的 `outputInvalidated` 标记。Device composition 向 Manager 和 Adapter 注入对同一记录的读写入口。Manager 继续负责 grant、仲裁和公开控制状态；槽位及 Provider 的销毁不释放 Registry 的会话记录。
 
 - **登记和完成**：在需要确认的停止开始时（包括 Manager 销毁时对其活动输出的清理），在首次异步等待、移除槽位或让新 Manager 接管前，同步向 Registry 登记停止操作，取得绑定该 exact session 的操作凭据。Registry 持有完成回调及有限超时；即使发起方已销毁，也会处理结果。只接受匹配该凭据的完成通知。全部已登记的停止成功且在途写已排空才解除待确认；任一次失败、超时或无法确认排空即锁定。重复回调、迟到的成功或重试停止均不能清除失败锁。
-- **重建和授权**：Manager 接手 ready 会话、签发 grant 前均读取 Registry 的当前记录；最终核对与安装 grant 同步完成。待确认时新申请返回 `policyRejected`，停止失败锁定时返回 `safetyStopFailed`，`outputInvalidated` 时返回 `targetUnavailable`。新 Manager 没有继承旧 grant，`stateOf/watch` 据此将待确认的接管清理投影为 `transitioning`，将失败锁投影为 `revoked(safetyStopFailed)`，将 output-invalidated 投影为 `unavailable`，并订阅后续变化。原 Manager 内仍有效 grant 的普通 `submitIdle()` 等待期间沿用 3.6.5 的帧排队规则。重复 ready 只复用尚未 output-invalidated 的现有记录；查不到当前会话记录或记录已 output-invalidated 时保持不可用，不能按首次 ready 重建一条可授权槽位。
+- **重建和授权**：Manager 接手 ready 会话、签发 grant 前均读取 Registry 的当前记录；最终核对与安装 grant 同步完成。停止待确认时，Manager 保持仍有效申请的可取消等待；停止 outcome 收敛后重新核对 exact session、请求有效性和 Policy，再签发 grant 或返回明确拒绝。停止失败锁定时返回 `safetyStopFailed`，`outputInvalidated` 时返回 `targetUnavailable`。新 Manager 没有继承旧 grant，`stateOf/watch` 据此将待确认的接管清理投影为 `transitioning`，将失败锁投影为 `revoked(safetyStopFailed)`，将 output-invalidated 投影为 `unavailable`，并订阅后续变化。原 Manager 内仍有效 grant 的普通 `submitIdle()` 等待期间沿用 3.6.5 的帧排队规则。重复 ready 只复用尚未 output-invalidated 的现有记录；查不到当前会话记录或记录已 output-invalidated 时保持不可用，不能按首次 ready 重建一条可授权槽位。
 - **清理**：只有 Registry 确认该物理会话已经终止才释放其记录及 `outputInvalidated` 标记。终止路径必须先按 5.2 调用 `finalizeTerminatedSession`，将该 session 的全部 pending stop 收敛为 `TargetUnavailable` 或保留已先完成的 outcome，再销毁 Adapter/槽位和活动记录；已完成 outcome 的 tombstone 继续保留到 `stopOutcomeRetention`。重建 Registry 若需销毁记录，必须先终止对应物理会话；若移交仍存活的连接，必须连同记录、输出失效闸门与未决停止一起移交。断开请求失败可重试断开；新的物理连接在 Registry 当前 entry 与 Coordinator 准入均确认、且输出就绪后才创建不带该标记的新记录并可重新申请授权。旧 session 的失败或 ready 通知只作用于旧记录。
 
 验收覆盖两种重建顺序：先令停止失败再重建 Manager，以及挂起停止、重建 Manager、再让停止超时。两者都在同一连接上重放 ready，验证新 Manager 在待确认期间无法授权，失败后持续拒绝，迟到成功也不能解锁。另覆盖 ready → invalidated → 同 exact target 迟到 ready：不得重建槽位或恢复授权，Catalog 的 `isOutputAvailable` 持续为 false；确认断开并由已验证的新物理连接重新准入后，新 session 才可获授权，旧回调不能锁住或复活它。
 
 **同一 exact session 上的在途写入与 owner 交接**
 
-1. 每次 `submit` 或 `submitIdle` 在首次异步等待前，同步校验并登记到该槽位的当前授权代次。普通帧按 3.6.5 同步入队并确定提交结果；每个槽位的 BLE 副作用串行执行。出队时复核 exact session、闸门、grant 和帧代次。已替换的帧直接跳过；当前帧在 start 前登记唤醒并让出队列，在 end 及以后跳过输出并按需停止仍在运行的旧输出，在窗口内只派发剩余时长。显式 idle 按 3.6.5 的登记顺序阻止后续帧越过停止写；派发 idle 时检查会话与 grant，不用新帧代次将它丢弃。不同槽位可以独立推进。
-2. 撤销时同步关闸、使旧代次失效，取消尚未派发的普通帧和 idle。普通帧已确定的入队结果保持有效；尚未派发且正在等待结果的 idle 调用按 3.6.7 判定：exact target 已不可用返回 `targetUnavailable`，target 仍可用而 grant 失效返回 `grantRevoked`。已经交给 Adapter 的操作由槽位跟踪，交接须等待它们结束或确认已取消。等待期间，同一槽位的其他授权请求也必须受此次交接约束。
-3. 交接的安全停止是 Manager 发起的独立操作。Adapter 的 `stop` 必须清除旧输出的延时、定时重发和仍可取消的底层待写命令，并等待已开始且不可取消的写按该 session 的传输顺序完成，再写入安全停止。该顺序同样覆盖旧 `submitIdle` 的停止写。只有能保证旧操作及其回调均不能再写入或改变 Sender 状态、且安全停止写成功，才可返回停止成功。`Router.submit` 接受请求、Adapter 返回 `accepted` 或停止命令获得 GATT 队列优先级，都不足以证明旧写已结束。
-4. 停止成功后，Manager 重新确认槽位、会话、输出资格及本次交接仍有效，再签发新 grant。等待超时、无法确认旧写结束或安全停止失败时，保持关闸，以 `safetyStopFailed` 拒绝交接；超时后的迟到完成不得重新打开槽位。主动断连仍按 4.1.3 继续请求断开。
+- 每次 `submit` 或 `submitIdle` 在首次异步等待前，同步校验并登记到该槽位的当前授权代次。普通帧按 3.6.5 同步入队并确定提交结果；每个槽位的 BLE 副作用串行执行。出队时复核 exact session、闸门、grant 和帧代次：
+  - 已替换的帧直接跳过；当前帧在 start 前登记唤醒并让出队列，在 end 及以后跳过输出并按需停止仍在运行的旧输出，在窗口内只派发剩余时长。
+  - 显式 idle 按 3.6.5 的登记顺序阻止后续帧越过停止写；派发 idle 时检查会话与 grant，不用新帧代次将它丢弃。
+  - 不同槽位可以独立推进。
+- 撤销时同步关闸、使旧代次失效，取消尚未派发的普通帧和 idle。
+  - 普通帧已确定的入队结果保持有效。
+  - 尚未派发且正在等待结果的 idle 调用按 3.6.7 判定：exact target 已不可用返回 `targetUnavailable`，target 仍可用而 grant 失效返回 `grantRevoked`。
+  - 已经交给 Adapter 的操作由槽位跟踪，交接须等待它们结束或确认已取消。
+  - 等待期间，同一槽位的其他授权请求也必须受此次交接约束。
+- 交接的安全停止是 Manager 发起的独立操作。
+  - Adapter 的 `stop` 必须清除旧输出的延时、定时重发和仍可取消的底层待写命令，并等待已开始且不可取消的写按该 session 的传输顺序完成，再写入安全停止。该顺序同样覆盖旧 `submitIdle` 的停止写。
+  - 只有能保证旧操作及其回调均不能再写入或改变 Sender 状态、且安全停止写成功，才可返回停止成功。`Router.submit` 接受请求、Adapter 返回 `accepted` 或停止命令获得 GATT 队列优先级，都不足以证明旧写已结束。
+- 停止成功后，Manager 重新确认槽位、会话、输出资格及本次交接仍有效，再签发新 grant。等待超时、无法确认旧写结束或安全停止失败时，保持关闸，以 `safetyStopFailed` 拒绝交接；超时后的迟到完成不得重新打开槽位。主动断连仍按 4.1.3 继续请求断开。
 
 验收时用可控的 Adapter 和 transport 分别挂起旧 `submit`、旧 `submitIdle`，覆盖等候派发、Router 已接受但尚未写入、BLE 写已开始三种时点。在各时点切换 owner，再恢复旧操作，断言实际写入顺序为“旧写完成或取消 → 安全停止成功 → 新 owner 首次写入”。另覆盖超时后旧操作才完成，确认未签发新 grant。
 
@@ -3114,7 +3269,7 @@ Profile 输出映射由 5.2 的内部适配器承担，owner 仲裁规则由 5.3
 **边界**
 
 - 不发起扫描、连接或断开；`DeviceConnectionCoordinator` 在主动断连前调用 `terminateExactSession(logicalDeviceId, expectedConnectionSessionId)`，随后才请求 BLE Registry 断开。
-- 不维护 `DeviceConnectionRuntimeCatalog`、页面/业务的设备选择状态或产品连接规则；Catalog 决定 current/ready/output-available 的业务连接事实，Manager 只按 exact session 回答自己的输出域是否 ready。`deviceTargetProvider` 在 Device composition 中取两者交集，`deviceControlActionsProvider.acquireOutput` 再次复核 Catalog 后才调用 Manager；Manager 绝不反向读取或缓存 Catalog。
+- 不维护 `DeviceConnectionRuntimeCatalog`、页面/业务的设备选择状态或产品连接规则；Catalog 决定 current/ready/output-available 的业务连接事实，Manager 只按 exact session 回答自己的输出域是否 ready。`deviceTargetProvider` 在 Device composition 中取两者交集，`deviceControlActionsProvider.requestOutput` 再次复核 Catalog 后才调用 Manager；Manager 绝不反向读取或缓存 Catalog。
 - 可以订阅 BLE 输出 target 生命周期，原因是安全撤销必须紧贴底层会话失效；这不是第二份业务运行时状态，也不向 Feature 暴露 BLE 事件。
 
 ```text
@@ -3403,13 +3558,13 @@ class RejectOutput extends DeviceOutputArbitrationDecision {
 
 **当前规则**
 
-Manager 先核对 exact session：旧会话或已断开返回 `targetUnavailable`；对当前会话读取 5.1 的 Registry 记录，已锁定优先返回 `safetyStopFailed`，停止待确认返回 `policyRejected`；未 ready 或无输出资格返回 `targetUnavailable`；具备输出资格但尚未建槽返回 `outputDomainUnavailable`。有槽位时用同一时刻的状态快照和清理标记执行下表，从上往下取首个匹配项。
+Manager 先核对 exact session：旧会话或已断开返回 `targetUnavailable`；对当前会话读取 5.1 的 Registry 记录，已锁定优先返回 `safetyStopFailed`；停止待确认时由 Manager 保持仍有效申请的可取消等待，待收敛后以最新状态重新执行 Policy；未 ready 或无输出资格返回 `targetUnavailable`；具备输出资格但尚未建槽返回 `outputDomainUnavailable`。有槽位时用同一时刻的状态快照和清理标记执行下表，从上往下取首个匹配项。
 
 | 当前状态 / 条件 | 请求 owner | 决策 |
 | --- | --- | --- |
 | `revoked(safetyStopFailed)` | 任意 | 拒绝 `safetyStopFailed`，按 5.1 等待新 session。 |
 | `unavailable` | 任意 | 拒绝 `targetUnavailable`。 |
-| `transitioning`，或仍有撤销清理 / 授权交接在途（`cleanupPending`） | 任意 | 立即拒绝 `policyRejected`，不排队、不启动第二次交接。调用方可在交接结束后显式重新申请。 |
+| `transitioning`，或仍有撤销清理 / 授权交接在途（`cleanupPending`） | 任意 | Manager 保持当前有效申请可取消等待，不启动第二次交接；清理收敛后以最新状态重新执行 Policy。该中间状态不直接向 Feature 返回 `policyRejected`。 |
 | `idle`，或 `revoked(replaced / outputWriteFailed)` 且清理已成功完成 | 任意 | `GrantOutput(revokeActiveOwner: false)`，重新签发 grant。 |
 | `revoked(connectionLost / sessionReplaced / targetUnavailable)` | 任意 | 拒绝 `targetUnavailable`。等生命周期重新建立可授权槽位后，再按其新状态判定。 |
 | `granted`，当前为 `preset` 或 `resonance` | 任意 | `GrantOutput(revokeActiveOwner: true)`，含同来源重新申请。 |
@@ -3417,6 +3572,8 @@ Manager 先核对 exact session：旧会话或已断开返回 `targetUnavailable
 | `granted`，当前为 `story` | `story` | `GrantOutput(revokeActiveOwner: true)`，撤销旧 grant 后签发新 grant。 |
 
 Manager 在首次异步等待前同步登记已获准的交接，并在整个排空、停止和签发期间保持交接标记。即使订阅者暂时看到 `revoked`，后到的申请也不能插队。Policy 的拒绝只返回给申请者，既有操作和状态继续按原顺序推进。单独的同 grant 显式 idle 属于写入队列；申请交接若获准，按 5.1 排空该队列。
+
+当交接期间存在多个有效等待申请时，Manager 按 2.6 的选择规则在调用本 Policy 前先选定唯一 request：同一 owner 仅保留最新 request，`story` 高于 `preset` 与 `resonance`，`preset` 和 `resonance` 同优先级时以后到 request 优先。Policy 保持纯函数，不承担队列、取消或排序职责。
 
 验收覆盖同一 target 上 `story → story` 连续获批两次：让旧持有者只观察第二次的最终 `granted` 快照，断言 `state.isActive(oldGrant)` 为假、`state.isActive(newGrant)` 为真。旧生产者须停止，旧 grant 的提交、idle 或迟到释放均不能干扰新 grant。若仲裁拒绝申请，原有 grant 标识与提交资格保持有效。
 
@@ -3701,7 +3858,7 @@ composition 根在同一 library 的 `part` 中调用 `_issueRuntimeScopeToken()
 
 ### 6.4 设备上下文解析器 `DeviceContextResolver`
 
-`deviceContextProvider(id)` 通过 2.2.2 的内部 `deviceContextRuntimeSourceProvider(id)` 从 4.2 RuntimeCatalog 取得该 ID 的冻结 `profileFacts`、exact session 和同产品已准入数量，再将这些事实与查询 ID、4.3 的产品上限配置传给纯函数 `DeviceContextResolver`。其中 `profileFacts` 是 Coordinator 在准入时按 BLE 已确认的 `profileId` 调用 6.1 的 `resolveConfirmed(profileId)` 得到、经 `RuntimeConnectionConfirmed` 冻结到该 session 的完整结果，包含 Profile ID、产品、带版本的能力和遥测支持集合。只有条目缺失时在线事实才为 `null`，Provider 才组装离线分支所需的 binding 和 `DeviceProfileFactCatalog`。
+`deviceContextProvider(id)` 通过 4.5 的内部 `deviceContextRuntimeSourceProvider(id)` 从 RuntimeCatalog 取得该 ID 的冻结 `profileFacts`、exact session 和同产品已准入数量，再将这些事实与查询 ID、4.3 的产品上限配置传给纯函数 `DeviceContextResolver`。其中 `profileFacts` 是 Coordinator 在准入时按 BLE 已确认的 `profileId` 调用 6.1 的 `resolveConfirmed(profileId)` 得到、经 `RuntimeConnectionConfirmed` 冻结到该 session 的完整结果，包含 Profile ID、产品、带版本的能力和遥测支持集合。只有条目缺失时在线事实才为 `null`，Provider 才组装离线分支所需的 binding 和 `DeviceProfileFactCatalog`。
 
 Provider 只观察上述最小投影：同产品其他设备加入或离开时，即使查询条目未变也要重新求值；其他产品、连接展示字段、输出可用性和遥测变化不触发 Context 重算。等待 binding 期间若出现在线条目，丢弃旧求值结果。
 

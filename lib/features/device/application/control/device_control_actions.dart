@@ -1,6 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/logging/app_logger.dart';
 import 'device_control_manager.dart';
 import 'device_control_target.dart';
 import 'device_output_contract.dart';
@@ -145,6 +144,20 @@ class DeviceOutputRejected extends DeviceOutputGrantResult {
   final DeviceOutputRejectionReason reason;
 }
 
+/// A request was cancelled before Device signed a grant for it.
+class DeviceOutputCancelled extends DeviceOutputGrantResult {
+  const DeviceOutputCancelled();
+}
+
+enum DeviceOutputCancelResult { cancelled, alreadyCancelled, alreadyCompleted }
+
+/// One cancellable request for one exact target session.
+abstract interface class DeviceOutputRequest {
+  Future<DeviceOutputGrantResult> get result;
+
+  Future<DeviceOutputCancelResult> cancel();
+}
+
 abstract interface class DeviceSignalOutput {
   Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame);
   Future<DeviceOutputSubmissionResult> submitIdle();
@@ -165,9 +178,22 @@ class DeviceOutputGrant {
 }
 
 abstract interface class DeviceControlActions {
-  Future<DeviceOutputGrantResult> acquireOutput({
-    required DeviceSignalControlTarget target,
+  /// Observes Device's authoritative state for exactly one logical-device
+  /// connection session. Feature code must use this to react to revocation;
+  /// a locally cached grant is never an output-authority fact.
+  Stream<DeviceOutputControlState> watchOutputState({
+    required String logicalDeviceId,
+    required int connectionSessionId,
+  });
+
+  /// Target API for new output sources. The session identity is deliberately
+  /// supplied separately so a request can survive an output-stopping
+  /// projection without falling back to another session.
+  DeviceOutputRequest requestOutput({
+    required String logicalDeviceId,
+    required int connectionSessionId,
     required DeviceOutputOwner owner,
+    required String requestId,
   });
 
   Future<void> releaseOutput(DeviceOutputGrant grant);
@@ -183,6 +209,22 @@ final deviceOutputControlStateProvider = Provider.autoDispose
       return ref.watch(_deviceOutputControlStreamProvider(target)).value ??
           DeviceOutputControlState.unavailable(target);
     });
+
+/// Same state stream as [deviceOutputControlStateProvider], addressed by the
+/// exact session identity captured when a request was created.
+final deviceOutputSessionStateProvider = Provider.autoDispose.family<
+  DeviceOutputControlState,
+  ({String logicalDeviceId, int connectionSessionId})
+>((ref, session) {
+  return ref.watch(
+    deviceOutputControlStateProvider(
+      DeviceSignalControlTarget(
+        logicalDeviceId: session.logicalDeviceId,
+        connectionSessionId: session.connectionSessionId,
+      ),
+    ),
+  );
+});
 
 final deviceControlActionsProvider = Provider<DeviceControlActions>((ref) {
   final manager = ref.watch(deviceControlManagerProvider);
@@ -214,33 +256,62 @@ final class _CatalogCheckedDeviceControlActions
   _currentTargetOf;
 
   @override
-  Future<DeviceOutputGrantResult> acquireOutput({
-    required DeviceSignalControlTarget target,
+  Stream<DeviceOutputControlState> watchOutputState({
+    required String logicalDeviceId,
+    required int connectionSessionId,
+  }) => _manager.watch(
+    DeviceSignalControlTarget(
+      logicalDeviceId: logicalDeviceId,
+      connectionSessionId: connectionSessionId,
+    ),
+  );
+
+  @override
+  DeviceOutputRequest requestOutput({
+    required String logicalDeviceId,
+    required int connectionSessionId,
     required DeviceOutputOwner owner,
+    required String requestId,
   }) {
-    final current = _currentTargetOf(target.logicalDeviceId);
-    if (current is! DeviceTargetAvailable || current.target != target) {
-      AppLogger().warning(
-        '[Output-Arbitration] reject before manager '
-        'owner=${owner.name} requested=${target.key} '
-        'current=${_describeAvailability(current)}',
-      );
-      return Future<DeviceOutputGrantResult>.value(
-        const DeviceOutputRejected(
-          DeviceOutputRejectionReason.targetUnavailable,
-        ),
+    final target = DeviceSignalControlTarget(
+      logicalDeviceId: logicalDeviceId,
+      connectionSessionId: connectionSessionId,
+    );
+    final current = _currentTargetOf(logicalDeviceId);
+    // A stopping projection is intentionally allowed through: the Manager
+    // retains the exact slot and waits for its stop fence to settle. Any other
+    // unavailable projection is an immediate exact-session rejection.
+    if (current is DeviceTargetAvailable && current.target != target) {
+      return const CompletedDeviceOutputRequest(
+        DeviceOutputRejected(DeviceOutputRejectionReason.targetUnavailable),
       );
     }
-    return _manager.acquireOutput(target: target, owner: owner);
+    if (current is DeviceTargetUnavailable &&
+        current.reason != DeviceTargetUnavailableReason.outputStopping) {
+      return const CompletedDeviceOutputRequest(
+        DeviceOutputRejected(DeviceOutputRejectionReason.targetUnavailable),
+      );
+    }
+    return _manager.requestOutput(
+      target: target,
+      owner: owner,
+      requestId: requestId,
+    );
   }
-
-  String _describeAvailability(DeviceTargetAvailability availability) =>
-      switch (availability) {
-        DeviceTargetAvailable(:final target) => 'available:${target.key}',
-        DeviceTargetUnavailable(:final reason) => 'unavailable:${reason.name}',
-      };
 
   @override
   Future<void> releaseOutput(DeviceOutputGrant grant) =>
       _manager.releaseOutput(grant);
+}
+
+final class CompletedDeviceOutputRequest implements DeviceOutputRequest {
+  const CompletedDeviceOutputRequest(this._result);
+  final DeviceOutputGrantResult _result;
+
+  @override
+  Future<DeviceOutputGrantResult> get result => Future.value(_result);
+
+  @override
+  Future<DeviceOutputCancelResult> cancel() =>
+      Future.value(DeviceOutputCancelResult.alreadyCompleted);
 }

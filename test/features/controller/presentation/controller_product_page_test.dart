@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,19 @@ import 'package:omao_app/features/controller/presentation/screens/controller_pro
 import 'package:omao_app/features/controller/presentation/widgets/mio_motor_preset_card.dart';
 
 void main() {
+  test('controller.product-page.preset-does-not-precheck-story-owner', () async {
+    final source =
+        await File(
+          'lib/features/controller/presentation/screens/controller_product_page.dart',
+        ).readAsString();
+
+    expect(source, isNot(contains('DeviceOutputOwner.story')));
+    expect(
+      source,
+      isNot(contains('controllerProductOutputControlStateProvider(')),
+    );
+  });
+
   test('controller.product-page.fixture.uses-product-runtime-target', () {
     final container = ProviderContainer();
     addTearDown(container.dispose);

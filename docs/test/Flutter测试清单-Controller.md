@@ -986,6 +986,7 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.waveform-playback.disposed-registry-rejects-new-work` | 服务销毁后拒绝播放登记和 lease 请求，不抛出或复活旧会话状态。 | Application service | ✅ | 同上 |
 | `controller.waveform-player.registers-and-clears-actual-preset-output` | 预设播放器更新双频道强度时必须登记各自 waveform identity；频道归零仅清除该频道，停止时清除全部预设来源活动。 | Application service + Registry + fake BLE | ✅ | `test/features/controller/application/custom_waveform_output_test.dart` |
 | `controller.waveform-player.requires-output-lease-for-device-output` | 未绑定 output lease 的控制器播放器可以维护本地播放状态，但绝不能向 BLE 写出波形包；所有真实输出必须由仲裁器授权的 lease 触发。 | Application service + fake BLE | ✅ | 同上 |
+| `controller.preset-control-state.hides-device-arbitration-facts` | preset 面向业务/UI 的来源状态只能公开自身授权标识和可展示结果；不得泄露 Device control state、active owner/grant 或内部请求代次。 | 静态投影契约 | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
 
 <br>
 
@@ -1115,7 +1116,8 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.product-page.reads-connected-products-in-display-order` | 当前账号的产品历史映射为展示产品并去重，且无论数据库返回顺序如何均固定为 ONE 在前、MIO 在后。 | Provider + Device Repository fake | ✅ | `test/features/controller/application/controller_product_providers_test.dart` |
 | `controller.product-page.presentation-order.uses-catalog-order` | 产品展示顺序 Provider 必须以产品目录顺序投影当前可展示集合，入口与产品容器不再自行按枚举或历史顺序重排。 | Provider + Device Repository fake | ✅ | 同上 |
 | `controller.product-entry-facts.ready-preset-output-is-active` | ONE 只有在唯一 ready runtime、Controller preset 获授权且至少一个电机强度大于 0 时，才发布有效强度输出。 | ProviderContainer + fake runtime / output grant | ✅ | 同上 |
-| `controller.product-entry-facts.non-preset-owner-is-not-active` | ready 设备即使存在强度值，若当前输出 owner 为剧情或其他非 preset owner，不能被误判为 Controller 强度开启。 | 同上 | ✅ | 同上 |
+| `controller.product-entry-facts.non-granted-source-is-not-active` | ready 设备即使存在强度值，若 preset 来源状态未获授权，不能被误判为 Controller 强度开启；页面不读取其他 owner。 | 同上 | ✅ | 同上 |
+| `feature.source-coordinators-are-the-only-raw-output-state-listeners` | Controller、Resonance、Story 的页面、notifier 与其他业务组件不得订阅 raw Device 输出状态或其 Provider；仅各来源协调器可内部核验自身 grant，并将结果投影为来源状态。 | 静态架构契约 | ✅ | `test/features/controller/application/controller_connection_flow_state_test.dart` |
 | `controller.product-entry-facts.zero-strength-is-not-active` | preset grant 已获授权但所有 ONE 电机强度为 0 时，必须视为无有效强度输出。 | 同上 | ✅ | 同上 |
 | `controller.product-entry-facts.mio-preset-output-is-active` | MIO 单电机以其独立强度状态参与相同的 preset grant 判定，不能依赖 ONE 双电机状态。 | 同上 | ✅ | 同上 |
 | `controller.product-entry-facts.requires-one-ready-runtime` | connecting runtime 或同产品多 runtime 冲突时，均不得发布已连接事实或有效强度输出。 | 同上 | ✅ | 同上 |
@@ -1186,12 +1188,16 @@ Repository 的常用槽、custom 波形及远程快照事务合同登记在 [2.4
 | `controller.config.mio-sync.rejects-unscoped-or-cross-scope-response` | 缺失 scope 的历史响应按 ONE 解释；MIO 不得将其写入 pending/本地配置。 | Application + fake API | ✅ | 同上 |
 | `controller.config.mio-sync.uploads-scoped-payload` | MIO 上传 body 必须带 `scope=omao_mio`，且只写 vibration endpoint。 | Application + fake API | ✅ | 同上 |
 | `controller.product-page.mio-controls-update-mio-state` | 当前 MIO 目标下，产品页卡片选择 preset 和调整强度后，分别更新独立的 MIO 状态，不触碰 ONE 状态。 | 同上 | ✅ | 同上 |
-| `controller.output-grant.preset-acquires-exact-target` | Controller 开启预设输出时只能经 `DeviceControlActions` 为当前 exact target 取得 `preset` grant，并将 player 绑定到该授权输出；关闭时归还同一 grant。 | Service + typed Device control fake | ✅ | `test/features/controller/application/controller_preset_output_control_test.dart` |
+| `controller.output-grant.preset-acquires-exact-target` | Controller 开启预设输出时只能经 `DeviceControlActions` 为当前 exact target 提交 `preset` 申请；业务不预检其他 owner 或仲裁顺序。只有返回 grant 后才绑定 player，关闭时归还同一 grant。 | Service + typed Device control fake | ✅ | `test/features/controller/application/controller_preset_output_control_test.dart` |
+| `controller.product-page.preset-does-not-precheck-story-owner` | Controller 页面不得读取 Story owner 或 Device 原始输出状态来禁用预设强度操作；只以连接可用性决定控件是否可操作，已连接时由后续 preset 申请结果决定是否实际输出。 | Widget 页面边界 | ✅ | `test/features/controller/presentation/controller_product_page_test.dart` |
 | `controller.output-grant.deduplicates-inflight-same-target` | 同一产品/target 的并发强度操作只允许发起一次 `preset` grant 请求；两个调用共同等待同一结果，不能将同 owner 的新 grant 误当抢占目标并安全停止。 | Service + delayed Device actions fake | ✅ | 同上 |
 | `controller.output-grant.mio-player-emits-vibration-with-zero-swing-placeholder` | MIO 播放器周期帧必须包含 `swing: 0` 占位和按强度计算的 vibration 值；该帧与 Device 的单马达零值占位放行合同共同覆盖，确保不会再被误判为 unsupportedChannel。 | Service + fake clock/output | ✅ | 同上 |
 | `controller.output-grant.unavailable-target-does-not-acquire` | 当前 target 不可用时，Controller 不申请 grant、不绑定 player，也不回退到其他 ready 设备。 | 同上 | ✅ | 同上 |
 | `controller.output-grant.release-uses-device-safety-stop-as-the-only-idle-path` | Controller 归还预设 grant 时必须仅由 Device 执行带确认的安全停止；播放器解绑不得并发提交旧 output 的 idle 帧。 | 同上 | ✅ | 同上 |
 | `controller.output-grant.revocation-detaches-and-reacquires` | 当前 grant 变为 revoked/unavailable 后，Controller 必须解绑播放器并丢弃 held grant；再次启用时只能重新申请 grant，不能复用已撤销对象。 | 同上 | ✅ | 同上 |
+| `controller.output-grant.same-owner-new-grant-detaches-old-output` | 即使 Device 仍报告 `preset` owner，若 exact target 的 active grant ID 已变为另一份 grant，Controller 也必须解绑旧播放器；不得只按 owner 相同继续发送。 | 同上 | ✅ | 同上 |
+| `controller.preset-state.separates-granted-from-preempted-intent` | 预设 UI 的“已授权”必须同时匹配来源持有 grant 与 Device exact-state；同 owner 的新 grant 或撤销后，保留的强度意图不得继续显示为已开启。 | Service + controllable Device state stream | ✅ | 同上 |
+| `controller.preset-state.projects-requesting-and-rejected` | 用户启动时先投影 `requesting`；Device 拒绝且目标不可用时必须投影 `unavailable` 与拒绝原因，不能将 slider 意图误显示为输出已开启。 | Service + typed Device control fake | ✅ | 同上 |
 | `controller.player.stops-after-current-session-output-is-rejected` | 当前 exact session 的输出返回 `grantRevoked` 后，播放器必须停止周期任务、清除输出与 target；后续 tick 不得继续提交旧 grant。 | Service + fake clock/output | ✅ | 同上 |
 | `controller.mode-entry.notifier-keeps-intent-without-control-domain` | 控制域尚未 attach 时，Controller Notifier 的强度意图仍保持在本地状态，但不抛出异常、不取得其他 target 的授权，也不产生输出。 | Provider + unavailable Device control domain | ✅ | `test/features/controller/application/controller_state_test.dart` |
 | `controller.notifier.capability-rejects-unsupported-channel` | SelectedDeviceContext 已提供能力事实时，ONE Notifier 拒绝未声明的通道选择、强度和双通道提交；不产生播放意图。 | Provider + SelectedDeviceContext | ✅ | `test/features/controller/application/controller_state_test.dart` |

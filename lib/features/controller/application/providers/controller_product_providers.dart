@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/storage/user_storage_service.dart';
 import '../../../device/application/connection/device_runtime_catalog.dart';
-import '../../../device/application/control/device_control_actions.dart';
 import '../../../device/domain/models/device_connection_state.dart';
 import '../../../device/application/providers/device_product_history_providers.dart';
 import '../services/controller_entry_focus_policy.dart';
@@ -77,12 +76,10 @@ final controllerProductEntryFactsProvider = Provider.family<
       .toList(growable: false);
   final runtime = runtimeMatches.length == 1 ? runtimeMatches.single : null;
   final isConnected = runtime?.connectionState == DeviceConnectionState.ready;
-  final outputState = ref.watch(
-    controllerProductOutputControlStateProvider(product.productId),
+  final presetState = ref.watch(
+    controllerPresetControlStateProvider(product.productId),
   );
-  final hasPresetGrant =
-      outputState?.status == DeviceOutputControlStatus.granted &&
-      outputState?.activeOwner == DeviceOutputOwner.preset;
+  final hasPresetGrant = presetState.isAuthorized;
   final hasPositiveStrength =
       isConnected && hasPresetGrant
           ? switch (product) {

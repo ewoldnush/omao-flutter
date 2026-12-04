@@ -16,6 +16,7 @@ import '../../../../core/platform/unity_surface_visibility.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../resonance/application/providers/player_providers.dart';
 import '../../../device/application/control/device_control_actions.dart';
+import '../../../device/application/control/device_control_target.dart';
 import '../../../device/application/control/device_target_provider.dart';
 import '../../../device/application/connection/device_runtime_catalog.dart';
 import '../services/story_bridge_service.dart';
@@ -31,6 +32,38 @@ final storyDeviceSignalOutputProvider = Provider<StoryDeviceSignalOutput>((
   ref.onDispose(() => unawaited(output.deactivate()));
   return output;
 });
+
+/// Read-only Story projection of its user intent plus Device's exact output
+/// fact. Unity/UI can display it, but only the lease coordinator may request.
+enum StoryControlStatus {
+  idle,
+  requesting,
+  granted,
+  preempted,
+  rejected,
+  unavailable,
+}
+
+class StoryControlState {
+  const StoryControlState({
+    this.target,
+    this.grantId,
+    this.status = StoryControlStatus.idle,
+    this.rejectionReason,
+  });
+
+  final DeviceSignalControlTarget? target;
+  final DeviceOutputGrantId? grantId;
+  final StoryControlStatus status;
+  final DeviceOutputRejectionReason? rejectionReason;
+
+  bool get isAuthorized =>
+      status == StoryControlStatus.granted && grantId != null;
+}
+
+final storyControlStateProvider = StateProvider<StoryControlState>(
+  (_) => const StoryControlState(),
+);
 
 /// Story's current target policy.
 ///
@@ -59,32 +92,120 @@ final storyControlLeaseCoordinatorProvider =
     Provider<StoryControlLeaseCoordinator>((ref) {
       final actions = ref.read(deviceControlActionsProvider);
       final output = ref.read(storyDeviceSignalOutputProvider);
+      final stateNotifier = ref.read(storyControlStateProvider.notifier);
       DeviceOutputGrant? grant;
+      DeviceOutputRequest? request;
+      StreamSubscription<DeviceOutputControlState>? stateSubscription;
+      var requestGeneration = 0;
+
+      Future<void> stopObserving() async {
+        final subscription = stateSubscription;
+        stateSubscription = null;
+        if (subscription != null) await subscription.cancel();
+      }
+
+      void observe(DeviceOutputGrant issued) {
+        unawaited(stopObserving());
+        stateNotifier.state = StoryControlState(
+          target: issued.target,
+          grantId: issued.id,
+          status: StoryControlStatus.granted,
+        );
+        stateSubscription = actions
+            .watchOutputState(
+              logicalDeviceId: issued.target.logicalDeviceId,
+              connectionSessionId: issued.target.connectionSessionId,
+            )
+            .listen((deviceState) {
+              // An old subscription can deliver while cancellation is being
+              // drained. Its state is relevant only to the grant it began
+              // observing, never to a later Story visit/grant.
+              if (!identical(grant?.id, issued.id)) return;
+              stateNotifier.state = StoryControlState(
+                target: issued.target,
+                grantId: issued.id,
+                status:
+                    deviceState.isActive(issued)
+                        ? StoryControlStatus.granted
+                        : deviceState.status ==
+                            DeviceOutputControlStatus.unavailable
+                        ? StoryControlStatus.unavailable
+                        : StoryControlStatus.preempted,
+              );
+              final held = grant;
+              if (held == null || deviceState.isActive(held)) return;
+              grant = null;
+              AppLogger().warning(
+                '[StoryOutput] Device revoked grant '
+                'target=${held.target.key} state=${deviceState.status.name}',
+              );
+              unawaited(output.deactivate());
+            });
+      }
+
       final coordinator = StoryControlLeaseCoordinator(
         sessionLifecycle: ref.read(sessionLifecycleProvider),
         enterStoryControl: () async {
           final availability = ref.read(storyOutputTargetProvider);
           if (availability is! DeviceTargetAvailable) return;
-          final result = await actions.acquireOutput(
-            target: availability.target,
-            owner: DeviceOutputOwner.story,
+          final generation = ++requestGeneration;
+          final previousRequest = request;
+          if (previousRequest != null) await previousRequest.cancel();
+          final target = availability.target;
+          stateNotifier.state = StoryControlState(
+            target: target,
+            status: StoryControlStatus.requesting,
           );
+          final nextRequest = actions.requestOutput(
+            logicalDeviceId: target.logicalDeviceId,
+            connectionSessionId: target.connectionSessionId,
+            owner: DeviceOutputOwner.story,
+            requestId: 'story-${identityHashCode(output)}-$generation',
+          );
+          request = nextRequest;
+          final result = await nextRequest.result;
+          if (generation != requestGeneration) {
+            if (result case DeviceOutputGranted(grant: final issued)) {
+              await actions.releaseOutput(issued);
+            }
+            return;
+          }
           if (result case DeviceOutputGranted(grant: final issued)) {
             // Do not leave a superseded grant reachable by Unity callbacks.
             final previous = grant;
             grant = issued;
             output.activate(issued);
+            observe(issued);
             if (previous != null) await actions.releaseOutput(previous);
+          } else {
+            stateNotifier.state = StoryControlState(
+              target: target,
+              status:
+                  result is DeviceOutputRejected &&
+                          result.reason ==
+                              DeviceOutputRejectionReason.targetUnavailable
+                      ? StoryControlStatus.unavailable
+                      : StoryControlStatus.rejected,
+              rejectionReason:
+                  result is DeviceOutputRejected ? result.reason : null,
+            );
           }
         },
         exitStoryControl: () async {
+          requestGeneration++;
+          final pending = request;
+          request = null;
+          if (pending != null) await pending.cancel();
+          await stopObserving();
           final held = grant;
           grant = null;
+          stateNotifier.state = const StoryControlState();
           await output.deactivate();
           if (held != null) await actions.releaseOutput(held);
         },
       );
       ref.onDispose(() {
+        unawaited(stopObserving());
         unawaited(coordinator.dispose());
       });
       return coordinator;
