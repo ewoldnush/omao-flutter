@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
@@ -56,6 +55,359 @@ void main() {
         WaveformChannel.vibration: 73,
       });
     });
+
+    test('paused-strength-keeps-grant-idle-until-playback-resumes', () async {
+      final actions = _RecordingActions();
+      final coordinator = ResonanceOutputCoordinator(
+        actions: actions,
+        router: ResonanceSignalOutputRouter(),
+      );
+      final one = _target('one', 1);
+      final service = SignalSyncService(
+        output: coordinator,
+        getPosition: () => Duration.zero,
+      );
+      addTearDown(() async {
+        service.dispose();
+        await coordinator.dispose();
+      });
+      await coordinator.synchronize(
+        outputRequested: true,
+        targets: [
+          ResonanceOutputTarget(product: OmaoProductId.omaoOne, target: one),
+        ],
+      );
+
+      service.setIntensity(
+        swingPercent: 100,
+        vibrationPercent: 100,
+        mioSuctionPercent: 100,
+      );
+      service.start(
+        const SignalTimeline(
+          keyframes: [
+            SignalKeyframe(timestampMs: 0, swing: 100, vibration: 100),
+          ],
+        ),
+        isPlaybackActive: false,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final output = actions.outputFor(one);
+      expect(output.frames, hasLength(1));
+      expect(output.frames.single.isIdle, isTrue);
+
+      service.resume();
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      expect(output.frames, hasLength(2));
+      expect(output.frames.last.levelOf(WaveformChannel.swing), 100);
+      expect(output.frames.last.levelOf(WaveformChannel.vibration), 100);
+    });
+
+    test('coalesces-repeated-idle-while-the-same-idle-is-in-flight', () async {
+      final router = _PendingIdleRouter();
+      final coordinator = ResonanceOutputCoordinator(
+        actions: _RecordingActions(),
+        router: router,
+      );
+      addTearDown(coordinator.dispose);
+      final one = _target('one', 1);
+      await coordinator.synchronize(
+        outputRequested: true,
+        targets: [
+          ResonanceOutputTarget(product: OmaoProductId.omaoOne, target: one),
+        ],
+      );
+
+      final first = coordinator.requestIdle(contentGeneration: 1);
+      final second = coordinator.requestIdle(contentGeneration: 1);
+
+      await Future<void>.delayed(Duration.zero);
+      expect(router.idleSubmissionCount, 1);
+      router.completeIdle();
+      await Future.wait([first, second]);
+    });
+
+    test('idle-fence-drops-new-frames-until-idle-is-accepted', () async {
+      final router = _GateRouter();
+      final coordinator = ResonanceOutputCoordinator(
+        actions: _RecordingActions(),
+        router: router,
+      );
+      addTearDown(coordinator.dispose);
+      final one = _target('one', 1);
+      await coordinator.synchronize(
+        outputRequested: true,
+        targets: [
+          ResonanceOutputTarget(product: OmaoProductId.omaoOne, target: one),
+        ],
+      );
+
+      await coordinator.submitFrame(
+        contentGeneration: 1,
+        frame: const ResonancePlaybackFrame(
+          swing: 50,
+          vibration: 50,
+          mioSuction: 0,
+        ),
+      );
+      expect(router.positiveFrames, 1);
+
+      final idle = coordinator.requestIdle(contentGeneration: 2);
+      await Future<void>.delayed(Duration.zero);
+      await coordinator.submitFrame(
+        contentGeneration: 3,
+        frame: const ResonancePlaybackFrame(
+          swing: 60,
+          vibration: 60,
+          mioSuction: 0,
+        ),
+      );
+      expect(router.positiveFrames, 1);
+
+      router.completeIdle();
+      await idle;
+      await coordinator.submitFrame(
+        contentGeneration: 3,
+        frame: const ResonancePlaybackFrame(
+          swing: 60,
+          vibration: 60,
+          mioSuction: 0,
+        ),
+      );
+      expect(router.positiveFrames, 2);
+    });
+
+    test('idle-discards-old-frame-that-has-not-started-yet', () async {
+      final router = _PendingFrameRouter();
+      final coordinator = ResonanceOutputCoordinator(
+        actions: _RecordingActions(),
+        router: router,
+      );
+      addTearDown(coordinator.dispose);
+      final one = _target('one', 1);
+      await coordinator.synchronize(
+        outputRequested: true,
+        targets: [
+          ResonanceOutputTarget(product: OmaoProductId.omaoOne, target: one),
+        ],
+      );
+
+      final started = coordinator.submitFrame(
+        contentGeneration: 1,
+        frame: const ResonancePlaybackFrame(
+          swing: 10,
+          vibration: 10,
+          mioSuction: 0,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(router.positiveFrames, 1);
+      final queued = coordinator.submitFrame(
+        contentGeneration: 1,
+        frame: const ResonancePlaybackFrame(
+          swing: 20,
+          vibration: 20,
+          mioSuction: 0,
+        ),
+      );
+      final idle = coordinator.requestIdle(contentGeneration: 2);
+
+      router.completeFirstFrame();
+      await Future.wait([started, queued, idle]);
+      expect(router.positiveFrames, 1);
+      expect(router.idleSubmissionCount, 1);
+    });
+
+    test('new-service-lifecycle-is-not-blocked-by-old-generation', () async {
+      final router = _GateRouter();
+      final coordinator = ResonanceOutputCoordinator(
+        actions: _RecordingActions(),
+        router: router,
+      );
+      addTearDown(coordinator.dispose);
+      final one = _target('one', 1);
+      await coordinator.synchronize(
+        outputRequested: true,
+        targets: [
+          ResonanceOutputTarget(product: OmaoProductId.omaoOne, target: one),
+        ],
+      );
+
+      final oldIdle = coordinator.requestIdle(
+        lifecycleId: 1,
+        contentGeneration: 5,
+      );
+      await Future<void>.delayed(Duration.zero);
+      await coordinator.submitFrame(
+        lifecycleId: 2,
+        contentGeneration: 1,
+        frame: const ResonancePlaybackFrame(
+          swing: 60,
+          vibration: 60,
+          mioSuction: 0,
+        ),
+      );
+      expect(router.positiveFrames, 0);
+
+      router.completeIdle();
+      await oldIdle;
+      await coordinator.submitFrame(
+        lifecycleId: 2,
+        contentGeneration: 1,
+        frame: const ResonancePlaybackFrame(
+          swing: 60,
+          vibration: 60,
+          mioSuction: 0,
+        ),
+      );
+      expect(router.positiveFrames, 1);
+    });
+
+    test('one-target-idle-failure-does-not-block-another-target', () async {
+      final router = _PerTargetGateRouter();
+      final coordinator = ResonanceOutputCoordinator(
+        actions: _RecordingActions(),
+        router: router,
+      );
+      addTearDown(coordinator.dispose);
+      final one = _target('one', 1);
+      final mio = _target('mio', 2);
+      await coordinator.synchronize(
+        outputRequested: true,
+        targets: [
+          ResonanceOutputTarget(product: OmaoProductId.omaoOne, target: one),
+          ResonanceOutputTarget(product: OmaoProductId.omaoMio, target: mio),
+        ],
+      );
+
+      final stopping = coordinator.requestIdle(contentGeneration: 1);
+      await Future<void>.delayed(Duration.zero);
+      await coordinator.submitFrame(
+        contentGeneration: 2,
+        frame: const ResonancePlaybackFrame(
+          swing: 60,
+          vibration: 60,
+          mioSuction: 60,
+        ),
+      );
+      expect(router.positiveFramesFor(one), 1);
+      expect(router.positiveFramesFor(mio), 0);
+
+      router.completeIdle(
+        mio,
+        DeviceOutputSubmissionResult.rejected(
+          DeviceOutputSubmissionStatus.safetyStopFailed,
+        ),
+      );
+      await stopping;
+
+      expect(
+        coordinator.state.targetsByProduct[OmaoProductId.omaoOne]?.status,
+        ResonanceTargetSyncStatus.granted,
+      );
+      expect(
+        coordinator.state.targetsByProduct[OmaoProductId.omaoMio]?.status,
+        ResonanceTargetSyncStatus.rejected,
+      );
+    });
+
+    test(
+      'idle-failure-closes-route-and-projects-safety-stop-failure',
+      () async {
+        final coordinator = ResonanceOutputCoordinator(
+          actions: _RecordingActions(),
+          router: _ThrowingIdleRouter(),
+        );
+        addTearDown(coordinator.dispose);
+        final one = _target('one', 1);
+        await coordinator.synchronize(
+          outputRequested: true,
+          targets: [
+            ResonanceOutputTarget(product: OmaoProductId.omaoOne, target: one),
+          ],
+        );
+
+        await coordinator.requestIdle(contentGeneration: 1);
+
+        final target =
+            coordinator.state.targetsByProduct[OmaoProductId.omaoOne];
+        expect(target?.status, ResonanceTargetSyncStatus.rejected);
+        expect(
+          target?.rejectionReason,
+          DeviceOutputRejectionReason.safetyStopFailed,
+        );
+      },
+    );
+
+    test(
+      'idle-timeout-keeps-route-closed-and-projects-safety-stop-failure',
+      () async {
+        final coordinator = ResonanceOutputCoordinator(
+          actions: _RecordingActions(),
+          router: _PendingIdleRouter(),
+          idleTimeout: Duration.zero,
+        );
+        addTearDown(coordinator.dispose);
+        final one = _target('one', 1);
+        await coordinator.synchronize(
+          outputRequested: true,
+          targets: [
+            ResonanceOutputTarget(product: OmaoProductId.omaoOne, target: one),
+          ],
+        );
+
+        await coordinator.requestIdle(contentGeneration: 1);
+
+        final target =
+            coordinator.state.targetsByProduct[OmaoProductId.omaoOne];
+        expect(target?.status, ResonanceTargetSyncStatus.rejected);
+        expect(
+          target?.rejectionReason,
+          DeviceOutputRejectionReason.safetyStopFailed,
+        );
+      },
+    );
+
+    test(
+      'late-idle-result-from-released-grant-cannot-affect-new-grant',
+      () async {
+        final actions = _RecordingActions();
+        final router = _PendingIdleRouter();
+        final coordinator = ResonanceOutputCoordinator(
+          actions: actions,
+          router: router,
+        );
+        addTearDown(coordinator.dispose);
+        final one = _target('one', 1);
+        final targets = [
+          ResonanceOutputTarget(product: OmaoProductId.omaoOne, target: one),
+        ];
+        await coordinator.synchronize(outputRequested: true, targets: targets);
+
+        final oldIdle = coordinator.requestIdle(contentGeneration: 1);
+        await Future<void>.delayed(Duration.zero);
+        await coordinator.synchronize(
+          outputRequested: false,
+          targets: const <ResonanceOutputTarget>[],
+        );
+        await coordinator.synchronize(outputRequested: true, targets: targets);
+        expect(actions.acquisitions, hasLength(2));
+
+        router.completeIdle(
+          DeviceOutputSubmissionResult.rejected(
+            DeviceOutputSubmissionStatus.grantRevoked,
+          ),
+        );
+        await oldIdle;
+
+        expect(
+          coordinator.state.targetsByProduct[OmaoProductId.omaoOne]?.status,
+          ResonanceTargetSyncStatus.granted,
+        );
+      },
+    );
 
     test('releases-removed-runtime-without-disturbing-other-grants', () async {
       final actions = _RecordingActions();
@@ -392,27 +744,14 @@ void main() {
           ResonanceOutputTarget(product: OmaoProductId.omaoMio, target: mio),
         ],
       );
-      final service = SignalSyncService(
-        output: router,
-        getPosition: () => Duration.zero,
+      await coordinator.submitFrame(
+        contentGeneration: 1,
+        frame: const ResonancePlaybackFrame(
+          swing: 33,
+          vibration: 66,
+          mioSuction: 100,
+        ),
       );
-      addTearDown(service.dispose);
-
-      fakeAsync((async) {
-        service.setIntensity(
-          swingPercent: 33,
-          vibrationPercent: 66,
-          mioSuctionPercent: 100,
-        );
-        service.start(
-          const SignalTimeline(
-            keyframes: [
-              SignalKeyframe(timestampMs: 0, swing: 100, vibration: 100),
-            ],
-          ),
-        );
-        async.elapse(const Duration(milliseconds: 200));
-      });
 
       expect(actions.outputFor(one).frames.single.levels, {
         WaveformChannel.swing: 33,
@@ -585,4 +924,101 @@ class _RecordingOutput implements DeviceSignalOutput {
     idleCount += 1;
     return const DeviceOutputSubmissionResult.accepted();
   }
+}
+
+class _PendingIdleRouter extends ResonanceSignalOutputRouter {
+  final _idle = Completer<DeviceOutputSubmissionResult>();
+  var idleSubmissionCount = 0;
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitForGrant(
+    ResonanceRoutedOutputGrant routed,
+    DeviceSignalFrame frame,
+  ) {
+    idleSubmissionCount++;
+    return _idle.future;
+  }
+
+  void completeIdle([DeviceOutputSubmissionResult? result]) =>
+      _idle.complete(result ?? const DeviceOutputSubmissionResult.accepted());
+}
+
+class _ThrowingIdleRouter extends ResonanceSignalOutputRouter {
+  @override
+  Future<DeviceOutputSubmissionResult> submitForGrant(
+    ResonanceRoutedOutputGrant routed,
+    DeviceSignalFrame frame,
+  ) => Future<DeviceOutputSubmissionResult>.error(StateError('write failed'));
+}
+
+class _PendingFrameRouter extends ResonanceSignalOutputRouter {
+  final _firstFrame = Completer<DeviceOutputSubmissionResult>();
+  var positiveFrames = 0;
+  var idleSubmissionCount = 0;
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitForGrant(
+    ResonanceRoutedOutputGrant routed,
+    DeviceSignalFrame frame,
+  ) {
+    if (frame.isIdle) {
+      idleSubmissionCount++;
+      return Future.value(const DeviceOutputSubmissionResult.accepted());
+    }
+    positiveFrames++;
+    if (positiveFrames == 1) return _firstFrame.future;
+    return Future.value(const DeviceOutputSubmissionResult.accepted());
+  }
+
+  void completeFirstFrame() =>
+      _firstFrame.complete(const DeviceOutputSubmissionResult.accepted());
+}
+
+class _PerTargetGateRouter extends ResonanceSignalOutputRouter {
+  final _pendingIdle = <String, Completer<DeviceOutputSubmissionResult>>{};
+  final _positiveFrames = <String, int>{};
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitForGrant(
+    ResonanceRoutedOutputGrant routed,
+    DeviceSignalFrame frame,
+  ) {
+    final key = routed.grant.target.key;
+    if (!frame.isIdle) {
+      _positiveFrames[key] = (_positiveFrames[key] ?? 0) + 1;
+      return Future.value(const DeviceOutputSubmissionResult.accepted());
+    }
+    if (routed.product == OmaoProductId.omaoOne) {
+      return Future.value(const DeviceOutputSubmissionResult.accepted());
+    }
+    return _pendingIdle
+        .putIfAbsent(key, () => Completer<DeviceOutputSubmissionResult>())
+        .future;
+  }
+
+  int positiveFramesFor(DeviceSignalControlTarget target) =>
+      _positiveFrames[target.key] ?? 0;
+
+  void completeIdle(
+    DeviceSignalControlTarget target,
+    DeviceOutputSubmissionResult result,
+  ) => _pendingIdle[target.key]!.complete(result);
+}
+
+class _GateRouter extends ResonanceSignalOutputRouter {
+  final _idle = Completer<DeviceOutputSubmissionResult>();
+  var positiveFrames = 0;
+
+  @override
+  Future<DeviceOutputSubmissionResult> submitForGrant(
+    ResonanceRoutedOutputGrant routed,
+    DeviceSignalFrame frame,
+  ) {
+    if (frame.isIdle) return _idle.future;
+    positiveFrames++;
+    return Future.value(const DeviceOutputSubmissionResult.accepted());
+  }
+
+  void completeIdle() =>
+      _idle.complete(const DeviceOutputSubmissionResult.accepted());
 }

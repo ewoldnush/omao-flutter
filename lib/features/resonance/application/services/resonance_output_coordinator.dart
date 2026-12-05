@@ -1,11 +1,14 @@
 import 'dart:async';
 
+import '../../../../core/devices/models/device_channel.dart';
 import '../../../../core/devices/models/omao_product_id.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../device/application/connection/device_runtime_catalog.dart';
 import '../../../device/application/control/device_control_actions.dart';
 import '../../../device/application/control/device_control_target.dart';
+import '../../../device/application/control/device_output_contract.dart';
 import '../providers/signal_providers.dart';
+import 'signal_sync_service.dart';
 
 /// One exact Device session that Resonance may fan output out to.
 class ResonanceOutputTarget {
@@ -29,19 +32,22 @@ class ResonanceOutputTarget {
 /// Device remains the authority for each exact session. This coordinator only
 /// performs feature-level fan-out, and serializes reconciliation so a late
 /// acquire can never outlive a mode switch or runtime removal.
-class ResonanceOutputCoordinator {
+class ResonanceOutputCoordinator implements ResonancePlaybackOutput {
   static const _tag = 'ResonanceOutputCoordinator';
 
   ResonanceOutputCoordinator({
     required DeviceControlActions actions,
     required ResonanceSignalOutputRouter router,
+    Duration idleTimeout = const Duration(seconds: 5),
   }) : _actions = actions,
-       _router = router {
+       _router = router,
+       _idleTimeout = idleTimeout {
     _router.addRejectedGrantListener(_handleRejectedGrant);
   }
 
   final DeviceControlActions _actions;
   final ResonanceSignalOutputRouter _router;
+  final Duration _idleTimeout;
   final Map<String, ResonanceRoutedOutputGrant> _grants = {};
   final Map<String, DeviceOutputRequest> _requests = {};
   final Map<String, StreamSubscription<DeviceOutputControlState>>
@@ -51,6 +57,7 @@ class ResonanceOutputCoordinator {
       StreamController<ResonanceSyncState>.broadcast();
   final Map<OmaoProductId, DeviceOutputControlState> _targetStates = {};
   final Map<String, DeviceOutputRejectionReason> _rejections = {};
+  final Map<String, _TargetOutputFence> _fences = {};
 
   _ResonanceOutputRequest _desired = const _ResonanceOutputRequest.off();
   Future<void> _tail = Future<void>.value();
@@ -143,6 +150,86 @@ class ResonanceOutputCoordinator {
     return work;
   }
 
+  @override
+  Future<void> requestIdle({
+    int lifecycleId = 0,
+    required int contentGeneration,
+  }) {
+    if (_disposed) return Future<void>.value();
+    return Future.wait([
+      for (final routed in _grants.values)
+        _requestIdleForGrant(
+              routed,
+              _fences[routed.grant.target.key],
+              lifecycleId,
+              contentGeneration,
+            ) ??
+            Future<void>.value(),
+    ]).then<void>((_) {});
+  }
+
+  Future<void>? _requestIdleForGrant(
+    ResonanceRoutedOutputGrant routed,
+    _TargetOutputFence? fence,
+    int lifecycleId,
+    int contentGeneration,
+  ) async {
+    if (fence == null) return;
+    final outcome = await fence.requestIdle(
+      lifecycleId,
+      contentGeneration,
+      () => _router.submitForGrant(routed, DeviceSignalFrame(levels: const {})),
+    );
+    if (outcome == _IdleFenceOutcome.accepted) return;
+
+    // The route/fence identity check makes a late completion from a released
+    // or replaced grant a no-op for the current Device session.
+    final key = routed.grant.target.key;
+    if (_disposed ||
+        !identical(_fences[key], fence) ||
+        _grants[key]?.grant.id != routed.grant.id) {
+      return;
+    }
+    _rejectedTargetKeys.add(key);
+    _rejections[key] = DeviceOutputRejectionReason.safetyStopFailed;
+    _grants.remove(key);
+    _fences.remove(key);
+    AppLogger().warning(
+      '$_tag: idle was not accepted product=${routed.product.storageCode} '
+      'target=$key outcome=${outcome.name}',
+    );
+    _publishGrants();
+  }
+
+  @override
+  Future<void> submitFrame({
+    int lifecycleId = 0,
+    required int contentGeneration,
+    required ResonancePlaybackFrame frame,
+  }) async {
+    if (_disposed) return;
+    await Future.wait([
+      for (final routed in _grants.values)
+        _fences[routed.grant.target.key]?.submitFrame(
+              lifecycleId,
+              contentGeneration,
+              () => _router.submitForGrant(
+                routed,
+                DeviceSignalFrame(
+                  levels:
+                      routed.product == OmaoProductId.omaoOne
+                          ? {
+                            WaveformChannel.swing: frame.swing,
+                            WaveformChannel.vibration: frame.vibration,
+                          }
+                          : {WaveformChannel.vibration: frame.mioSuction},
+                ),
+              ),
+            ) ??
+            Future<void>.value(),
+    ]);
+  }
+
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
@@ -223,6 +310,7 @@ class ResonanceOutputCoordinator {
         product: target.product,
         grant: result.grant,
       );
+      _fences[target.target.key] = _TargetOutputFence(_idleTimeout);
       _rejections.remove(target.target.key);
       _targetStates[target.product] = DeviceOutputControlState.granted(
         result.grant,
@@ -241,6 +329,7 @@ class ResonanceOutputCoordinator {
     // Remove first so a concurrently scheduled frame cannot reach a grant
     // which is being idled and released.
     _grants.remove(key);
+    _fences.remove(key);
     _rejections.remove(key);
     _publishGrants();
     // DeviceControlActions.releaseOutput owns the exact-session safety stop.
@@ -257,6 +346,7 @@ class ResonanceOutputCoordinator {
   void _handleRejectedGrant(DeviceSignalControlTarget target) {
     final routed = _grants.remove(target.key);
     if (routed == null) return;
+    _fences.remove(target.key);
     _rejectedTargetKeys.add(target.key);
     _rejections[target.key] = DeviceOutputRejectionReason.policyRejected;
     AppLogger().warning(
@@ -305,6 +395,7 @@ class ResonanceOutputCoordinator {
       // revocation. Device owns the physical stop; Resonance only withdraws
       // its now-invalid capability.
       _grants.remove(target.target.key);
+      _fences.remove(target.target.key);
       _rejectedTargetKeys.add(target.target.key);
       _rejections[target.target.key] =
           state.status == DeviceOutputControlStatus.unavailable
@@ -385,3 +476,94 @@ class _ResonanceOutputRequest {
   final bool outputRequested;
   final Map<String, ResonanceOutputTarget> targets;
 }
+
+/// Serializes each exact target's frames and closes its gate until the idle
+/// queued behind old frames has been accepted. Frames that arrive while the
+/// gate is closed are intentionally dropped; a later timer tick carries the
+/// newest content rather than replaying stale audio.
+class _TargetOutputFence {
+  _TargetOutputFence(this._idleTimeout);
+
+  final Duration _idleTimeout;
+  Future<void> _tail = Future<void>.value();
+  var _latestLifecycleId = 0;
+  var _latestContentGeneration = 0;
+  int? _blockingLifecycleId;
+  int? _blockingGeneration;
+  Future<_IdleFenceOutcome>? _idleInFlight;
+
+  Future<void> submitFrame(
+    int lifecycleId,
+    int contentGeneration,
+    Future<DeviceOutputSubmissionResult> Function() submit,
+  ) {
+    if (_isOlder(lifecycleId, contentGeneration)) {
+      return Future<void>.value();
+    }
+    _setLatest(lifecycleId, contentGeneration);
+    if (_blockingGeneration != null) return Future<void>.value();
+    final work = _tail.then((_) async {
+      // A stop or newer content stage may have arrived while this frame was
+      // waiting behind an in-flight write. Never replay that stale frame.
+      if (_blockingGeneration != null ||
+          lifecycleId != _latestLifecycleId ||
+          contentGeneration != _latestContentGeneration) {
+        return;
+      }
+      await submit();
+    });
+    _tail = work.catchError((_) {});
+    return work;
+  }
+
+  Future<_IdleFenceOutcome> requestIdle(
+    int lifecycleId,
+    int contentGeneration,
+    Future<DeviceOutputSubmissionResult> Function() submit,
+  ) {
+    final blocked = _blockingGeneration;
+    if (blocked != null &&
+        _blockingLifecycleId == lifecycleId &&
+        blocked >= contentGeneration) {
+      return _idleInFlight ?? Future.value(_IdleFenceOutcome.rejected);
+    }
+    _setLatest(lifecycleId, contentGeneration);
+    _blockingLifecycleId = lifecycleId;
+    _blockingGeneration = contentGeneration;
+    final work = _tail.then((_) async {
+      DeviceOutputSubmissionResult result;
+      try {
+        result = await submit().timeout(_idleTimeout);
+      } catch (_) {
+        // An exception cannot prove that the peripheral stopped. Keep this
+        // target's gate closed and normalize the completion for the playback
+        // service; Device/router state owns the failure projection.
+        return _IdleFenceOutcome.failed;
+      }
+      if (_blockingLifecycleId == lifecycleId &&
+          _blockingGeneration == contentGeneration &&
+          result.isAccepted) {
+        _blockingGeneration = null;
+        _blockingLifecycleId = null;
+        return _IdleFenceOutcome.accepted;
+      }
+      return _IdleFenceOutcome.rejected;
+    });
+    _idleInFlight = work;
+    _tail = work.then<void>((_) {});
+    return work;
+  }
+
+  bool _isOlder(int lifecycleId, int contentGeneration) =>
+      lifecycleId < _latestLifecycleId ||
+      (lifecycleId == _latestLifecycleId &&
+          contentGeneration < _latestContentGeneration);
+
+  void _setLatest(int lifecycleId, int contentGeneration) {
+    if (_isOlder(lifecycleId, contentGeneration)) return;
+    _latestLifecycleId = lifecycleId;
+    _latestContentGeneration = contentGeneration;
+  }
+}
+
+enum _IdleFenceOutcome { accepted, rejected, failed }

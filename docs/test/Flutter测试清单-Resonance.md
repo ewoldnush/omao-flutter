@@ -353,7 +353,10 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.signal.pause-with-output-lease-writes-idle-and-resumes` | 共鸣音频暂停时，服务经 Device 输出端口请求双零空闲帧；恢复播放后仍可沿当前 Device 授予的输出资格继续按时间线发送非零信号。 | Service + Device output port + fake BLE | ✅ | 同上 |
 | `resonance.signal.paused-start-keeps-output-idle-until-resume` | 同步已暂停时即使强度为非零、异步时间线加载随后完成，也只能经 Device 输出端口维持双零空闲帧；仅在音频恢复播放后才允许沿当前输出资格发送时间线信号。 | Service + Device output port + fake BLE | ✅ | 同上 |
 | `resonance.signal.paused-entry.preloads-timeline-and-stays-idle` | 暂停但仍有当前音频条目时进入同步共鸣，Provider 必须预加载并缓存该条目的时间线，同时保持同步服务未激活；恢复后的输出时序由上一用例覆盖。 | Provider + fake repository/player state + temporary signal file + SessionLifecycle | ✅ | `test/features/resonance/application/signal_sync_service_test.dart` |
-| `resonance.signal-analysis.session-revoked-skips-persistence-and-start` | 缺少信号文件时，异步分析在账号 session 失效后返回不得写入 signal file，也不得启动同步时间线。 | Provider + 内存 Drift + deferred analysis fake + SessionLifecycle | ✅ | 同上 |
+| `resonance.signal.session-termination-invalidates-pending-timeline-load` | 信号时间线文件正在异步加载时账号 session 失效，迟到加载不得提交时间线或启动同步。 | Provider + deferred repository + SessionLifecycle | ✅ | `test/features/resonance/application/signal_sync_service_test.dart` |
+| `resonance.signal.output-intent-cancellation-invalidates-pending-timeline-load` | 正在播放且时间线文件仍在加载时，用户将同步强度清零而取消输出意图；迟到加载不得恢复时间线或 tick。 | Provider + deferred repository + player state | ✅ | 同上 |
+| `resonance.signal.mode-exit-invalidates-pending-timeline-load` | 正在加载时间线时退出同步模式；迟到加载不得恢复时间线或 tick。 | Provider + deferred repository + player state | ✅ | 同上 |
+| `resonance.signal.dispose-invalidates-pending-timeline-load` | Provider 销毁后，仍在途的时间线加载不得写入已销毁的服务或恢复同步。 | Provider + deferred repository + player state | ✅ | 同上 |
 | `resonance.signal-analysis.generates-persists-and-starts-for-active-session` | 活跃 session 下缺少信号文件时，Resonance 必须调用分析服务、持久化生成路径、恢复 idle 分析状态并启动时间线同步。 | Provider + 内存 Drift + file fake + SessionLifecycle | ✅ | 同上 |
 | `resonance.signal-output.avoids-ble-dependencies` | 共鸣同步服务及其 Provider 不得直接导入 BLE registry、manager、arbitrator、lease 或 BLE 信号类型；所有输出必须经过 Device 共鸣输出端口。 | 静态依赖契约 | ✅ | `test/features/resonance/application/resonance_signal_output_dependency_test.dart` |
 | `resonance.signal-output.router-target-comes-from-grant` | 共鸣输出 router 只消费当前 grant 的 output，不能回读当前设备选择或 Device 内部控制状态。 | 静态依赖契约 | 无 | ✅ | `test/features/resonance/application/resonance_signal_output_dependency_test.dart` |
@@ -399,7 +402,7 @@ ZIP 的预览、选择、解压和密码流程均适合在普通 Service / Widge
 | `resonance.player.controls.shows-only-one-motors` | 仅 ONE 连接时，面板不得显示 MIO-吮吸控制。 | 同上 | ✅ | 同上 |
 | `resonance.player.controls.shows-only-mio-motor` | 仅 MIO 连接时，面板不得显示 ONE 电机控制。 | 同上 | ✅ | 同上 |
 | `resonance.player.controls.locks-while-story-controls-output` | 剧情控制输出时，面板必须显示锁定态，且不得展示共鸣/预设入口。 | 同上 | ✅ | 同上 |
-| `resonance.output.paused-strength-keeps-grant-idle-until-playback-resumes` | 已有音频条目且处于暂停状态时，用户调高共鸣强度不得触发时间线加载后的非零输出；切回播放后才允许经当前 `resonance` grant 输出波形。 | Provider + Device output fake | 🟡 | 待补充 |
+| `resonance.output.paused-strength-keeps-grant-idle-until-playback-resumes` | 已有音频条目且处于暂停状态时，用户调高共鸣强度不得触发时间线加载后的非零输出；切回播放后才允许经当前 `resonance` grant 输出波形。 | Service + Device output fake | ✅ | `test/features/resonance/application/resonance_output_coordinator_test.dart` |
 | `story.control.return.restores-controller-output` | Story 授权释放后，用户重新开启 Controller 预设时，当前 exact target 必须重新签发 `preset` grant 并写出非零帧，而不是仅更新 Flutter 状态或安全停止帧。 | Provider + Device manager + fake BLE transport | 🟡 | 待补充 |
 
 真实音频播放、系统媒体控制、系统选择器、视频转码为 ⏸️。
