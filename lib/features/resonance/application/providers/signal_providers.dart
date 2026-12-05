@@ -160,7 +160,9 @@ final resonanceControllerPresetReconciliationProvider = Provider<void>((ref) {
 /// the Resonance output coordinator.
 final resonanceOutputLifecycleProvider = Provider<void>((ref) {
   ref.read(resonanceControllerPresetReconciliationProvider);
-  final service = ref.read(signalSyncServiceProvider);
+  // Construct the service so it owns the sole player-state listener below.
+  // This lifecycle bridge only reconciles Device output intent and targets.
+  ref.read(signalSyncServiceProvider);
   final coordinator = ref.read(resonanceOutputCoordinatorProvider);
 
   ref.listen<ResonanceControlMode>(resonanceControlModeProvider, (_, __) {
@@ -196,21 +198,13 @@ final resonanceOutputLifecycleProvider = Provider<void>((ref) {
     unawaited(
       coordinator.synchronize(outputRequested: requested, targets: targets),
     );
-    if (!requested) service.stop();
-  });
-  ref.listen(playerStateNotifierProvider, (previous, next) {
-    if (!ref.read(resonanceOutputRequestedProvider)) return;
-    if (next.isPlaying) {
-      service.resume();
-    } else {
-      service.pause();
-    }
   });
 });
 
 @Riverpod(keepAlive: true)
 SignalSyncService signalSyncService(Ref ref) {
-  final output = ref.read(resonanceSignalOutputProvider);
+  final router = ref.read(resonanceSignalOutputProvider);
+  final output = ref.read(resonanceOutputCoordinatorProvider);
   final service = SignalSyncService(
     output: output,
     // Keep this lazy: entering Resonance while audio is paused should be able
@@ -218,7 +212,17 @@ SignalSyncService signalSyncService(Ref ref) {
     // position is needed only when an active synchronization tick starts.
     getPosition: () => ref.read(audioPlayerServiceProvider).player.position,
   );
+  var timelineLoadGeneration = 0;
+  var disposed = false;
+
+  void invalidateTimelineLoad() {
+    // The generation, rather than entry ID alone, distinguishes A → B → A:
+    // the first A load must never commit into the second A playback stage.
+    timelineLoadGeneration++;
+  }
+
   Future<void> startForCurrentEntry(int entryId) async {
+    final loadGeneration = ++timelineLoadGeneration;
     final lease = ref.read(sessionLifecycleProvider).activeLease;
     if (lease == null || !ref.read(resonanceOutputActiveProvider)) {
       return;
@@ -227,8 +231,14 @@ SignalSyncService signalSyncService(Ref ref) {
         .read(sessionTaskRegistryProvider)
         .register(lease, label: 'resonance-signal-sync');
     final repository = ref.read(resonanceRepositoryProvider);
-    bool canCommit() =>
-        lease.isCurrent && ref.read(resonanceOutputActiveProvider);
+    bool canCommit() {
+      final currentEntry = ref.read(playerStateNotifierProvider).currentEntry;
+      return !disposed &&
+          loadGeneration == timelineLoadGeneration &&
+          lease.isCurrent &&
+          ref.read(resonanceOutputActiveProvider) &&
+          currentEntry?.id == entryId;
+    }
 
     try {
       var path = await repository.getSignalFilePathForEntry(entryId);
@@ -258,7 +268,7 @@ SignalSyncService signalSyncService(Ref ref) {
           );
           return;
         } finally {
-          if (lease.isCurrent) {
+          if (canCommit()) {
             ref.read(signalAnalysisStatusProvider.notifier).state =
                 SignalAnalysisStatus.idle;
           }
@@ -270,10 +280,16 @@ SignalSyncService signalSyncService(Ref ref) {
       final player = ref.read(playerStateNotifierProvider);
       if (canCommit() && player.currentEntry?.id == entryId) {
         // A paused entry may pre-load its timeline so resume does not need a
-        // second file/analysis round-trip.  [SignalSyncService.start] keeps
-        // the output idle when playback is paused; it never starts a non-zero
-        // synchronization tick until the player resumes.
-        service.start(timeline, isPlaybackActive: player.isPlaying);
+        // second file/analysis round-trip. Re-read both player and Resonance
+        // intent at commit time: an entry may have changed playback state
+        // while its signal file was loading. Without an explicit non-zero
+        // Resonance request, retain only the cached timeline and never start
+        // a synchronization timer.
+        service.start(
+          timeline,
+          isPlaybackActive:
+              player.isPlaying && ref.read(resonanceOutputRequestedProvider),
+        );
       }
     } catch (_) {
       // Missing or malformed optional signal files never break audio playback.
@@ -284,6 +300,7 @@ SignalSyncService signalSyncService(Ref ref) {
 
   ref.listen<bool>(resonanceOutputRequestedProvider, (previous, requested) {
     if (!requested) {
+      invalidateTimelineLoad();
       service.stop();
       return;
     }
@@ -294,6 +311,7 @@ SignalSyncService signalSyncService(Ref ref) {
   });
   ref.listen<bool>(resonanceOutputActiveProvider, (_, active) {
     if (!active) {
+      invalidateTimelineLoad();
       service.stop();
       return;
     }
@@ -307,15 +325,40 @@ SignalSyncService signalSyncService(Ref ref) {
     }
   });
   ref.listen(playerStateNotifierProvider, (previous, next) {
+    final previousEntryId = previous?.currentEntry?.id;
+    final nextEntryId = next.currentEntry?.id;
+    final entryChanged = previousEntryId != nextEntryId;
+    final playbackChanged = previous?.isPlaying != next.isPlaying;
+
+    // Position, duration, playlist title and other presentation-only player
+    // updates must not restart the synchronization timer.
+    if (!entryChanged && !playbackChanged) return;
+
+    // A simultaneous entry and playback update belongs to the new entry. Do
+    // not resume the previous timeline while the new one is loading.
+    if (entryChanged) {
+      invalidateTimelineLoad();
+      // Stop the previous content synchronously before loading the next one.
+      // [SignalSyncService.stop] only clears its timer/timeline and asks the
+      // existing output capability for idle; it neither releases a Resonance
+      // grant nor changes output intent, so Device arbitration is untouched.
+      service.stop();
+      if (!ref.read(resonanceOutputActiveProvider)) return;
+      if (nextEntryId != null) {
+        unawaited(startForCurrentEntry(nextEntryId));
+      }
+      return;
+    }
+
     if (!ref.read(resonanceOutputRequestedProvider)) return;
+
     if (!next.isPlaying) {
       service.pause();
-    } else if (next.currentEntry != null) {
-      if (previous?.currentEntry?.id == next.currentEntry?.id &&
-          service.hasTimeline) {
+    } else if (nextEntryId != null) {
+      if (service.hasTimeline) {
         service.resume();
       } else {
-        unawaited(startForCurrentEntry(next.currentEntry!.id));
+        unawaited(startForCurrentEntry(nextEntryId));
       }
     }
   });
@@ -331,13 +374,15 @@ SignalSyncService signalSyncService(Ref ref) {
     // order. Do not resolve another provider while this output is shutting
     // down: the Device providers may already be gone. Device lifecycle owns
     // the corresponding safety stop for the target/session.
-    output.deactivate();
+    disposed = true;
+    invalidateTimelineLoad();
+    router.deactivate();
     service.dispose();
   });
   return service;
 }
 
-class ResonanceSignalOutputRouter implements ResonanceProductSignalOutput {
+class ResonanceSignalOutputRouter {
   ResonanceSignalOutputRouter();
 
   var _active = true;
@@ -377,19 +422,31 @@ class ResonanceSignalOutputRouter implements ResonanceProductSignalOutput {
   Iterable<ResonanceRoutedOutputGrant> get _routedGrants =>
       _active ? _grants.values : const <ResonanceRoutedOutputGrant>[];
 
-  @override
   Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) =>
       _submit(frame);
 
-  @override
   Future<DeviceOutputSubmissionResult> submitIdle() =>
       _submit(DeviceSignalFrame(levels: const {}));
 
-  @override
   Future<DeviceOutputSubmissionResult> submitForProduct(
     OmaoProductId product,
     DeviceSignalFrame frame,
   ) => _submit(frame, product: product);
+
+  Future<DeviceOutputSubmissionResult> submitForGrant(
+    ResonanceRoutedOutputGrant routed,
+    DeviceSignalFrame frame,
+  ) async {
+    if (!_active ||
+        _grants[routed.grant.target.key]?.grant.id != routed.grant.id) {
+      return DeviceOutputSubmissionResult.rejected(
+        DeviceOutputSubmissionStatus.notAuthorized,
+      );
+    }
+    final result = await routed.grant.output.submit(_frameFor(routed, frame));
+    if (!result.isAccepted) _notifyRejectedGrant(routed.grant.target);
+    return result;
+  }
 
   Future<DeviceOutputSubmissionResult> _submit(
     DeviceSignalFrame frame, {

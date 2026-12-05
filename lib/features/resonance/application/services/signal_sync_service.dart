@@ -1,26 +1,50 @@
 import 'dart:async';
 import 'dart:convert';
 
-import '../../../../core/devices/models/device_channel.dart';
-import '../../../../core/devices/models/omao_product_id.dart';
 import '../../../../core/logging/app_logger.dart';
-import '../../../device/application/control/device_control_actions.dart';
-import '../../../device/application/control/device_output_contract.dart';
 import '../../../controller/domain/services/waveform_strength_policy.dart';
 import '../../domain/models/signal_timeline.dart';
 
-abstract interface class ResonanceProductSignalOutput
-    implements DeviceSignalOutput {
-  Future<DeviceOutputSubmissionResult> submitForProduct(
-    OmaoProductId product,
-    DeviceSignalFrame frame,
-  );
+/// The logical output produced by a Resonance timeline.
+///
+/// This intentionally carries no Device target, grant, or transport frame.
+/// The Resonance coordinator materializes it only for the grants it still
+/// owns.
+class ResonancePlaybackFrame {
+  const ResonancePlaybackFrame({
+    required this.swing,
+    required this.vibration,
+    required this.mioSuction,
+  });
+
+  final int swing;
+  final int vibration;
+  final int mioSuction;
+}
+
+/// Playback-facing boundary for Resonance output.
+///
+/// [SignalSyncService] can request a logical idle or submit a logical frame,
+/// but it cannot inspect Device authorization or address a physical target.
+abstract interface class ResonancePlaybackOutput {
+  Future<void> requestIdle({
+    required int lifecycleId,
+    required int contentGeneration,
+  });
+
+  Future<void> submitFrame({
+    required int lifecycleId,
+    required int contentGeneration,
+    required ResonancePlaybackFrame frame,
+  });
 }
 
 /// Synchronizes signal output with audio playback position.
 /// Uses 200ms timer to interpolate between keyframes and submit to BLE.
 class SignalSyncService {
-  final DeviceSignalOutput _output;
+  static var _nextLifecycleId = 0;
+
+  final ResonancePlaybackOutput _output;
   final Duration Function() _getPosition;
 
   Timer? _syncTimer;
@@ -29,11 +53,13 @@ class SignalSyncService {
   int _swingPercent = 0;
   int _vibrationPercent = 0;
   int _mioSuctionPercent = 0;
+  var _contentGeneration = 0;
+  final int _lifecycleId = ++_nextLifecycleId;
 
   static const _syncInterval = Duration(milliseconds: 200);
 
   SignalSyncService({
-    required DeviceSignalOutput output,
+    required ResonancePlaybackOutput output,
     required Duration Function() getPosition,
   }) : _output = output,
        _getPosition = getPosition;
@@ -55,10 +81,10 @@ class SignalSyncService {
     _syncTimer?.cancel();
     if (!_isPlaybackActive) {
       _syncTimer = null;
-      _submitIdleOutput();
+      _submitIdleOutput(_nextGeneration());
       return;
     }
-    _syncTimer = Timer.periodic(_syncInterval, (_) => _tick());
+    _startTimer(_nextGeneration());
     AppLogger().debug('SignalSyncService started');
   }
 
@@ -69,27 +95,30 @@ class SignalSyncService {
   /// most recent non-zero frame active on the device; submit one idle
   /// signal through the Device output capability instead.
   void pause() {
+    if (!_isPlaybackActive && _syncTimer == null) return;
     _isPlaybackActive = false;
     _syncTimer?.cancel();
     _syncTimer = null;
-    _submitIdleOutput();
+    _submitIdleOutput(_nextGeneration());
   }
 
   /// Resume syncing.
   void resume() {
-    if (_timeline == null) return;
+    if (_timeline == null || (_isPlaybackActive && _syncTimer != null)) {
+      return;
+    }
     _isPlaybackActive = true;
-    _syncTimer?.cancel();
-    _syncTimer = Timer.periodic(_syncInterval, (_) => _tick());
+    _startTimer(_nextGeneration());
   }
 
   /// Stop syncing completely.
   void stop() {
+    if (_timeline == null && !_isPlaybackActive && _syncTimer == null) return;
     _isPlaybackActive = false;
     _syncTimer?.cancel();
     _syncTimer = null;
     _timeline = null;
-    _submitIdleOutput();
+    _submitIdleOutput(_nextGeneration());
   }
 
   /// 设置共鸣模式的强度百分比（0/33/66/100）。
@@ -106,11 +135,18 @@ class SignalSyncService {
     if (_swingPercent == 0 &&
         _vibrationPercent == 0 &&
         _mioSuctionPercent == 0) {
-      _submitIdleOutput();
+      _submitIdleOutput(_nextGeneration());
     }
   }
 
-  void _tick() {
+  void _startTimer(int generation) {
+    _syncTimer?.cancel();
+    _syncTimer = Timer.periodic(_syncInterval, (_) => _tick(generation));
+  }
+
+  int _nextGeneration() => ++_contentGeneration;
+
+  void _tick(int generation) {
     final timeline = _timeline;
     if (!_isPlaybackActive || timeline == null || timeline.keyframes.isEmpty) {
       return;
@@ -146,42 +182,26 @@ class SignalSyncService {
 
     if (swing == 0 && vibration == 0 && mioSuction == 0) return;
 
-    final output = _output;
-    if (output is ResonanceProductSignalOutput) {
-      unawaited(
-        output.submitForProduct(
-          OmaoProductId.omaoOne,
-          DeviceSignalFrame(
-            levels: {
-              WaveformChannel.swing: swing,
-              WaveformChannel.vibration: vibration,
-            },
-          ),
-        ),
-      );
-      unawaited(
-        output.submitForProduct(
-          OmaoProductId.omaoMio,
-          DeviceSignalFrame(levels: {WaveformChannel.vibration: mioSuction}),
-        ),
-      );
-      return;
-    }
-
     unawaited(
-      output.submit(
-        DeviceSignalFrame(
-          levels: {
-            WaveformChannel.swing: swing,
-            WaveformChannel.vibration: vibration,
-          },
+      _output.submitFrame(
+        lifecycleId: _lifecycleId,
+        contentGeneration: generation,
+        frame: ResonancePlaybackFrame(
+          swing: swing,
+          vibration: vibration,
+          mioSuction: mioSuction,
         ),
       ),
     );
   }
 
-  void _submitIdleOutput() {
-    unawaited(_output.submitIdle());
+  void _submitIdleOutput(int generation) {
+    unawaited(
+      _output.requestIdle(
+        lifecycleId: _lifecycleId,
+        contentGeneration: generation,
+      ),
+    );
   }
 
   int _applyIntensity({required int rawValue, required int intensityPercent}) {
