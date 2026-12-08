@@ -21,10 +21,9 @@
 | `core.platform.unity-bridge.send.serializes-and-contains-failure` | `sendToUnity` 发送完整 JSON payload；`PlatformException` 或 `MissingPluginException` 不向调用方传播 | Adapter + mock channel | ✅ | `test/core/platform/unity_bridge_test.dart` |
 | `core.platform.unity-bridge.inbound.parses-and-ignores-invalid` | `onUnityMessage` 解析合法 JSON；畸形 JSON、非字符串参数和未知 channel 方法不发出错误事件 | Adapter + mock channel | ✅ | 同上 |
 | `core.platform.unity-bridge.dispose.clears-inbound-handler` | dispose 后清除 `com.omao/unity` 入站 handler，不再处理迟到消息或向已关闭 stream 写入；不改变 Unity 消息协议 | Adapter + mock channel | ✅ | 同上 |
-| `core.platform.background-control.outbound.serializes-contract` | Android 下 overlay 权限、浮窗显示/隐藏、会话失效、退后台和 UI 同步均调用正确方法名及完整参数；bool 空值返回 false | Adapter + mock channel + Android target override | ✅ | 同上 |
-| `core.platform.background-control.inbound.maps-valid-actions` | 原生 `onChannelLevelChanged`、`onOpenAppFromFloating`、`onOverlayPermissionGranted` 映射为正确 action，保留可选 session generation | Adapter + mock channel + stream | ✅ | 同上 |
-| `core.platform.background-control.inbound.invalid-is-ignored-and-dispose-clears-handler` | 非法参数或未知方法不发 action；dispose 后不保留 handler | Adapter + mock channel + stream | ✅ | 同上 |
-| `core.platform.background-control.failure-and-missing-plugin-degrade` | Android channel 的 `PlatformException` 与 `MissingPluginException` 安全降级：bool 查询回退 false，void 操作完成但不抛出，不使控制流程崩溃 | Adapter + mock channel + Android target override | ✅ | 同上 |
+| `core.platform.background-control.transport.propagates-platform-errors` | 平台命令异常传递给调用方，供协调器处理。 | Adapter + mock channel | ✅ | `test/core/platform/background_device_control_bridge_test.dart` |
+| `core.platform.background-control.unhandled-event.rejects-operation` | 无事件处理器时拒绝原生操作。 | Adapter + mock channel | ✅ | 同上 |
+| `core.platform.background-control.dispose.clears-inbound-handler` | 释放后清除原生事件处理器。 | Adapter + mock channel | ✅ | 同上 |
 | `core.platform.translation.empty-input.skips-channel` | 空 texts 直接返回空列表，不调用 channel | Adapter + mock channel | ✅ | `test/core/platform/text_translation_bridge_test.dart` |
 | `core.platform.translation.serializes-and-maps-response` | `translateBatch` 发送 texts/sourceLanguage/targetLanguage；成功结果按字符串列表返回 | Adapter + mock channel | ✅ | 同上 |
 | `core.platform.translation.null-platform-error-and-missing-plugin-map` | null 结果、`PlatformException`、`MissingPluginException` 均转换为稳定、可展示的错误 | Adapter + mock channel | ✅ | 同上 |

@@ -14,7 +14,9 @@ import '../../../../shared/widgets/omao_dialog.dart';
 import '../../../../shared/widgets/omao_task_progress_dialog.dart';
 import '../../../../shared/widgets/omao_primary_button.dart';
 import '../../../../shared/widgets/top_banner_toast.dart';
-import '../../application/providers/background_device_control_providers.dart';
+import '../../application/providers/background_control_coordinator_provider.dart';
+import '../../application/providers/background_control_products_provider.dart';
+import '../../application/models/background_control_models.dart';
 import '../../application/providers/controller_connection_flow.dart';
 import '../../application/providers/controller_providers.dart';
 import '../../application/providers/mio_controller_preset_providers.dart';
@@ -26,7 +28,6 @@ import '../../application/services/controller_sync_presentation_gate.dart';
 import '../../application/services/waveform_config_editing_session.dart';
 import '../../application/services/waveform_config_sync_coordinator.dart';
 import '../../../device/application/connection/device_runtime_catalog.dart';
-import '../../../device/application/control/device_control_actions.dart';
 import '../../../device/application/status/device_status_provider.dart';
 import '../../../device/domain/models/device_status.dart';
 import '../../../device/domain/services/configuration_scope_for_product.dart';
@@ -34,8 +35,8 @@ import '../../controller_assets.dart';
 import '../../domain/models/controller_preset_candidates.dart';
 import '../../domain/models/waveform.dart';
 import '../models/controller_product.dart';
+import '../models/background_control_card_view_model.dart';
 import '../models/controller_editor_route_context.dart';
-import '../widgets/android_overlay_permission_sheet.dart';
 import '../widgets/controller_background_control_card.dart';
 import '../widgets/controller_device_connect_item.dart';
 import '../widgets/controller_device_status_card.dart';
@@ -74,7 +75,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   late final SessionLifecycle _sessionLifecycle;
   late final StreamSubscription<SessionSnapshot> _sessionSubscription;
   Timer? _connectRequiredToastTimer;
-  late final BackgroundDeviceControlNotifier _backgroundControlNotifier;
   late final ProviderContainer _providerContainer;
   bool _hasRetriedConfigurationRepair = false;
   bool _hasRetriedWaveformRead = false;
@@ -94,9 +94,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
       _dismissStaleRemoteConfigConfirmation();
     });
     _editingSession.addListener(_onEditingSessionChanged);
-    _backgroundControlNotifier = ref.read(
-      backgroundDeviceControlProvider.notifier,
-    );
     if (_isOneProduct) {
       ref.listenManual<AsyncValue<ControllerCatalogInitializationResult>>(
         controllerCatalogInitializationProvider,
@@ -108,7 +105,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
         if (!mounted) {
           return;
         }
-        unawaited(_backgroundControlNotifier.disableSwitch());
         _retryFailedCatalogInitializationIfAllowed(_providerContainer);
       });
     }
@@ -336,12 +332,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     _sessionSubscription.cancel();
     _editingSession.removeListener(_onEditingSessionChanged);
     _connectRequiredToastTimer?.cancel();
-    if (_isOneProduct) {
-      // A test host can tear down its ProviderContainer before Flutter
-      // unmounts this page. The notifier preserves normal switch cleanup and
-      // safely falls back to its cached native bridge in that order.
-      unawaited(_backgroundControlNotifier.disableSwitchForPageDisposal());
-    }
     super.dispose();
   }
 
@@ -354,7 +344,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     }
     _retryFailedCatalogInitializationIfAllowed();
     unawaited(_offerPendingRemoteConfig());
-    unawaited(_handleAppResumed());
   }
 
   void _retryFailedCatalogInitializationIfAllowed([
@@ -413,26 +402,6 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
       if (!mounted) return;
       _refreshWaveformReads();
     });
-  }
-
-  Future<void> _handleAppResumed() async {
-    if (!Platform.isAndroid) {
-      return;
-    }
-    final bgState = ref.read(backgroundDeviceControlProvider);
-    final notifier = ref.read(backgroundDeviceControlProvider.notifier);
-
-    if (bgState.awaitingOverlayGrant && !bgState.isSwitchOn) {
-      final activated = await notifier.retryActivateAfterOverlayGrant();
-      if (!mounted || !activated) {
-        return;
-      }
-      TopBannerToast.show(context, message: '悬浮框权限已开启', isError: false);
-      return;
-    }
-
-    // 从桌面回到控制页：关开关、关悬浮框，设备档位保持。
-    await notifier.handleForegroundFromAppEntry();
   }
 
   @override
@@ -543,6 +512,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     product: ControllerProduct.omaoOne,
     connectionFlow: connectionFlow,
     cards: [content],
+    footer: [if (Platform.isAndroid) _buildBackgroundControlCard()],
   );
 
   Widget _buildMioProductContent(
@@ -628,6 +598,7 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
     product: ControllerProduct.omaoMio,
     connectionFlow: connectionFlow,
     cards: [content],
+    footer: [if (Platform.isAndroid) _buildBackgroundControlCard()],
   );
 
   Widget _buildOneProductContent(
@@ -704,21 +675,46 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
   }
 
   Widget _buildBackgroundControlCard() {
-    final oneConnection = ref
+    final productConnection = ref
         .watch(controllerConnectionFlowProvider)
         .productView(
-          ControllerProduct.omaoOne.productId,
+          widget.product.productId,
           ref.watch(deviceConnectionRuntimeCatalogProvider),
         );
+    final product =
+        ref
+            .watch(backgroundControlProductsProvider)
+            .where((item) => item.productId == widget.product.productId)
+            .firstOrNull;
+    final phase = ref.watch(backgroundControlCoordinatorProvider).phase;
+    final model = BackgroundControlCardViewModel.fromState(
+      cardId: _isOneProduct ? 'one' : 'mio',
+      isConnected: productConnection.isConnected,
+      phase: phase,
+      product: product,
+    );
     return ControllerBackgroundControlCard(
-      isSwitchOn: ref.watch(backgroundDeviceControlProvider).isSwitchOn,
+      model: model,
       onHelpTap: () => context.pushNamed(RouteNames.overlayHelp),
+      onUnavailableTap: () => _handleBackgroundUnavailable(model),
       onSwitchTap:
           () => _handleBackgroundControlSwitchTap(
-            isConnected: oneConnection.isConnected,
-            isSwitchOn: ref.read(backgroundDeviceControlProvider).isSwitchOn,
+            isConnected: productConnection.isConnected,
           ),
     );
+  }
+
+  Future<void> _handleBackgroundUnavailable(
+    BackgroundControlCardViewModel model,
+  ) async {
+    if (ref.read(backgroundControlCoordinatorProvider).phase !=
+        BackgroundControlPhase.cleanupFailed) {
+      TopBannerToast.show(context, message: model.statusText);
+      return;
+    }
+    ref
+        .read(backgroundControlCoordinatorProvider.notifier)
+        .showCleanupRecovery();
   }
 
   Widget _buildProductContent({
@@ -1013,42 +1009,28 @@ class _ControllerProductPageState extends ConsumerState<ControllerProductPage>
 
   Future<void> _handleBackgroundControlSwitchTap({
     required bool isConnected,
-    required bool isSwitchOn,
   }) async {
     if (!Platform.isAndroid) {
       return;
     }
-    if (isSwitchOn) {
-      return;
-    }
-
     if (!isConnected) {
-      TopBannerToast.show(context, message: '请先连接蓝牙设备');
+      TopBannerToast.show(context, message: '当前产品未连接');
       return;
     }
-
-    final notifier = ref.read(backgroundDeviceControlProvider.notifier);
-    final bridge = ref.read(backgroundDeviceControlBridgeProvider);
-    final hasOverlay = await bridge.isOverlayPermissionGranted();
-    if (!mounted) {
-      return;
-    }
-    if (!hasOverlay) {
-      final goSettings = await AndroidOverlayPermissionSheet.show(context);
-      if (!mounted) {
+    final notifier = ref.read(backgroundControlCoordinatorProvider.notifier);
+    final phase = ref.read(backgroundControlCoordinatorProvider).phase;
+    switch (phase) {
+      case BackgroundControlPhase.off:
+        await notifier.requestEnable(widget.product.productId);
+      case BackgroundControlPhase.cleanupFailed:
+        await notifier.retryCleanup();
+      case BackgroundControlPhase.closing:
         return;
-      }
-      if (goSettings != true) {
-        return;
-      }
-      notifier.markAwaitingOverlayGrant();
-      await bridge.openOverlayPermissionSettings();
-      return;
-    }
-
-    final enabled = await notifier.tryEnableSwitch();
-    if (!enabled && mounted) {
-      TopBannerToast.show(context, message: '开启悬浮控制失败');
+      case BackgroundControlPhase.on:
+      case BackgroundControlPhase.activating:
+      case BackgroundControlPhase.awaitingPermissionConfirmation:
+      case BackgroundControlPhase.awaitingSystemPermission:
+        await notifier.close();
     }
   }
 

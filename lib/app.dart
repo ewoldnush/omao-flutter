@@ -8,6 +8,7 @@ import 'core/startup/startup_artifact_cleanup.dart';
 import 'core/theme/app_theme.dart';
 import 'features/controller/presentation/widgets/controller_connection_notice_listener.dart';
 import 'features/controller/application/providers/controller_providers.dart';
+import 'features/controller/presentation/widgets/background_control_ui_host.dart';
 import 'features/profile/application/services/app_update_checker.dart';
 import 'features/profile/application/services/app_update_coordinator.dart';
 import 'features/profile/application/services/app_update_download_service.dart';
@@ -62,29 +63,32 @@ class _OmaoAppState extends ConsumerState<OmaoApp> with WidgetsBindingObserver {
     ref.watch(waveformConfigSyncLauncherProvider);
     final updateUi = ref.watch(appUpdateCoordinatorProvider);
 
-    return MediaQuery.withClampedTextScaling(
-      minScaleFactor: 1.0,
-      maxScaleFactor: 1.0,
-      child: MaterialApp.router(
-        title: 'OMAO',
-        theme: AppTheme.light,
-        darkTheme: AppTheme.dark,
-        routerConfig: router,
-        debugShowCheckedModeBanner: false,
-        builder:
-            (context, child) => Stack(
-              children: [
-                ControllerConnectionNoticeListener(
-                  child: BluetoothDisconnectNoticeListener(
-                    child: child ?? const SizedBox.shrink(),
+    return BackgroundControlUiHost(
+      navigatorKey: rootNavigatorKey,
+      child: MediaQuery.withClampedTextScaling(
+        minScaleFactor: 1.0,
+        maxScaleFactor: 1.0,
+        child: MaterialApp.router(
+          title: 'OMAO',
+          theme: AppTheme.light,
+          darkTheme: AppTheme.dark,
+          routerConfig: router,
+          debugShowCheckedModeBanner: false,
+          builder:
+              (context, child) => Stack(
+                children: [
+                  ControllerConnectionNoticeListener(
+                    child: BluetoothDisconnectNoticeListener(
+                      child: child ?? const SizedBox.shrink(),
+                    ),
                   ),
-                ),
-                if (updateUi.requiredUpdate case final requiredUpdate?)
-                  Positioned.fill(
-                    child: ForceUpdateGate(record: requiredUpdate),
-                  ),
-              ],
-            ),
+                  if (updateUi.requiredUpdate case final requiredUpdate?)
+                    Positioned.fill(
+                      child: ForceUpdateGate(record: requiredUpdate),
+                    ),
+                ],
+              ),
+        ),
       ),
     );
   }

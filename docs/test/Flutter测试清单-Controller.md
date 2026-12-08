@@ -169,6 +169,84 @@
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
+| `controller.background-products.conflict.disables-ambiguous-product` | 同产品多设备冲突时不投影控制身份或通道。 | Provider | ✅ | `test/features/controller/application/background_control_products_test.dart` |
+| `controller.background-products.session.copy-preserves-identity` | ONE 控制状态更新保留会话身份并允许清除。 | Application | ✅ | 同上 |
+| `controller.background-products.connections.projects-independent-products` | 无连接及双产品连接时独立投影产品、通道和强度，列表不可变。 | Provider | ✅ | 同上 |
+| `controller.background-products.reconnect.rejects-stale-intensity` | 重连会话未对齐时不展示旧强度，连接过渡时清空控制身份及通道。 | Provider | ✅ | 同上 |
+| `controller.background-products.availability.preserves-connection-status` | 能力加载或输出不可用时保持已连接状态并展示不可用原因。 | Provider | ✅ | 同上 |
+| `controller.background-products.equivalent-input.suppresses-notifications` | 无关状态重建不通知语义相同的产品投影。 | Provider | ✅ | 同上 |
+| `controller.background-products.read.does-not-access-window-or-output` | 替身控制状态下读取与订阅产品投影不直接访问窗口桥接或输出控制。 | Provider | ✅ | 同上 |
+| `controller.background-products.one-session.tracks-real-notifier` | 真实 ONE 状态控制器接入新设备时发布对应精确会话身份。 | Provider | ✅ | 同上 |
+| `controller.background-products.lifecycle.tracks-each-product-independently` | 双产品下一个产品断开不改变另一个产品的投影。 | Provider | ✅ | 同上 |
+| `controller.background-products.operation.projects-product-connecting-state` | 连接流程的目标产品显示连接中，另一产品保持未连接。 | Provider | ✅ | 同上 |
+| `controller.background-products.context.rejects-failed-and-unconfirmed-capabilities` | 上下文失败及未确认能力不提供通道且保留连接状态。 | Provider | ✅ | 同上 |
+| `controller.background-products.capability.projects-only-confirmed-channels` | 仅展示设备确认支持的通道和对应强度。 | Provider | ✅ | 同上 |
+| `controller.background-products.target.rejects-stale-and-conflicting-session` | 旧目标会话和产品冲突均不可控制并区分原因。 | Provider | ✅ | 同上 |
+| `controller.background-products.control.projects-current-result-only` | 展示当前会话的控制拒绝原因，不复用旧会话结果。 | Provider | ✅ | 同上 |
+| `controller.background-products.changes.notify-only-for-display-fields` | 非展示状态变化不通知，强度变化通知并更新。 | Provider | ✅ | 同上 |
+| `controller.background-products.scope.isolates-provider-containers` | 不同 ProviderContainer 的产品连接事实相互隔离。 | Provider | ✅ | 同上 |
+| `controller.background-wire.snapshot.encodes-online-and-offline-products` | 多产品快照编码在线通道及离线空身份和空通道。 | Application | ✅ | `test/features/controller/application/background_control_wire_codec_test.dart` |
+| `controller.background-wire.action.preserves-identity-and-validates-input` | 原生档位事件保留账号及设备精确身份并拒绝非法输入。 | Application | ✅ | 同上 |
+| `controller.background-wire.events.reject-unknown-variants` | 权限、前后台及失效事件解码并拒绝未知字段值。 | Application | ✅ | 同上 |
+| `controller.background-bridge.action.waits-for-handler-ack` | 档位事件回执等待异步处理完成，并保留强类型操作。 | Application | ✅ | `test/features/controller/application/background_control_bridge_test.dart` |
+| `controller.background-bridge.invalid-event.rejects-without-dispatch` | 缺少身份字段的原生操作被拒绝，不分发给协调器。 | Application | ✅ | 同上 |
+| `controller.background-bridge.commands.propagate-platform-failure` | 清理和退后台命令传播平台异常。 | Application | ✅ | 同上 |
+| `controller.background-bridge.commands.timeout-without-success` | 窗口操作超时报告失败，不当作成功。 | Application | ✅ | 同上 |
+| `controller.background-bridge.hide.timeout-reuses-native-operation` | 隐藏超时后的重试复用仍在途的原生请求。 | Application | 🟡 | 同上 |
+| `controller.background-bridge.invalidation.timeout-reuses-native-operation` | 账号失效清理超时后的重试复用仍在途请求。 | Application | 🟡 | 同上 |
+| `controller.background-bridge.permission.reports-query-and-settings-errors` | 权限查询无效结果和设置跳转错误传递给调用方。 | Application | ✅ | 同上 |
+| `controller.background-bridge.identity.rejects-invalid-commands` | 拒绝无效账号与开启代次，不发送原生命令。 | Application | ✅ | 同上 |
+| `controller.background-bridge.snapshot.sends-identities-and-requires-sync-success` | 显示和同步传递代次与离线产品，同步失败向调用方报告。 | Application | ✅ | 同上 |
+| `controller.background-bridge.response.reads-latest-queued-snapshot` | 档位响应排队期间读取最新快照，拒绝操作仍完成同步并返回拒绝。 | Application | ✅ | 同上 |
+| `controller.background-bridge.response.rejects-stale-identity` | 过期代次不读取快照或发送同步。 | Application | ✅ | 同上 |
+| `controller.background-session.members.retains-disconnected-and-adds-connected` | 本次窗口保留断连成员并加入新连接的产品。 | Application | ✅ | `test/features/controller/application/background_control_window_session_test.dart` |
+| `controller.background-session.action.rejects-replaced-connection-and-syncs` | 设备连接会话替换后拒绝旧操作并同步最新窗口状态。 | Application | ✅ | 同上 |
+| `controller.background-coordinator.lifecycle.background-then-foreground-closes` | 实际进入后台后再返回前台，关闭本次浮窗。 | Application | ✅ | `test/features/controller/application/background_control_coordinator_test.dart` |
+| `controller.background-coordinator.activation.permission-and-window-share-generation` | 取消后重新开启时，权限流程和窗口使用同一个新开启代次。 | Application | 🟡 | 同上 |
+| `controller.background-coordinator.early-background.completed-activation` | 窗口显示在途时已进入后台，显示成功后仍可完成开启。 | Application | 🟡 | 同上 |
+| `controller.background-coordinator.early-return.rejects-late-show` | 显示在途时后台后返回，迟到显示结果不能重新开启。 | Application | 🟡 | 同上 |
+| `controller.background-coordinator.lifecycle.hidden-during-show-cancels-on-resume` | 原生显示尚未返回时应用隐藏并恢复，取消开启并清理迟到窗口。 | Application | 🟡 | 同上 |
+| `controller.background-coordinator.show.retains-transient-product` | 显示在途时短暂连接后断开的产品仍作为离线区块同步。 | Application | 🟡 | 同上 |
+| `controller.background-coordinator.initial-sync.reports-failure-and-cleans-window` | 首次补同步失败反馈同步错误，清理浮窗且不退后台。 | Application | 🟡 | 同上 |
+| `controller.background-coordinator.initial-sync.cancel-ignores-late-failure` | 取消开启后首次补同步失败迟到，不重复提示或重新开启。 | Application | 🟡 | 同上 |
+| `controller.background-coordinator.close.waits-for-inflight-sync` | 关闭前等待在途同步收尾，迟到退后台结果不能重新开启。 | Application | ✅ | 同上 |
+| `controller.background-coordinator.cleanup.late-hide-success-clears-block` | 超时后的匹配窗口隐藏成功回执解除清理阻塞。 | Application | 🟡 | 同上 |
+| `controller.background-coordinator.cleanup.late-invalidation-success-clears-block` | 超时后的匹配账号撤销成功回执解除清理阻塞。 | Application | 🟡 | 同上 |
+| `controller.background-coordinator.cleanup.retry-joins-inflight-hide` | 清理重试等待同一在途隐藏请求，不重复发送。 | Application | 🟡 | 同上 |
+| `controller.background-coordinator.permission.cancel-resets-phase` | 权限说明宿主销毁时取消等待并恢复关闭状态。 | Application | ✅ | 同上 |
+| `controller.background-coordinator.permission.late-result-does-not-reopen` | 开启取消后的迟到权限结果不能创建窗口。 | Application | ✅ | 同上 |
+| `controller.background-coordinator.permission.denial-on-return-resets` | 用户未授权返回应用时结束权限等待。 | Application | ✅ | 同上 |
+| `controller.background-coordinator.permission.granted-before-confirm-skips-settings` | 用户确认前权限已授予时不重复打开系统设置。 | Application | ✅ | 同上 |
+| `controller.background-coordinator.entry-replaced.cancels-permission-wait` | 入口设备连接被替换时取消待授权开启。 | Application | ✅ | 同上 |
+| `controller.background-coordinator.permission-host-destroyed.cancels-system-wait` | 权限宿主销毁时取消系统授权等待。 | Application | ✅ | 同上 |
+| `controller.background-coordinator.permission.late-check-does-not-block-next-attempt` | 上次权限查询迟到时，新开启仍能完成授权检查。 | Application | ✅ | 同上 |
+| `controller.background-coordinator.session.invalidation-failure-requires-recovery` | 账号代次撤销失败时保留清理失败状态。 | Application | ✅ | 同上 |
+| `controller.background-owner.account-change.cleanup-waits-for-explicit-retry` | 账号清理失败后，退出及新账号登录不自动重试；用户重试后解除阻塞。 | Application | 🟡 | `test/features/controller/application/background_control_coordinator_owner_test.dart` |
+| `controller.background-cleanup.multi-failure.preserves-ble-safety-stop` | 多产品悬浮窗清理失败时仍执行设备安全停止。 | Application | ✅ | `test/features/controller/application/ble_output_session_participant_test.dart` |
+| `controller.background-card.phases.maps-visible-status` | 全局各阶段映射为对应入口状态和提示。 | Presentation | ✅ | `test/features/controller/presentation/controller_background_control_card_test.dart` |
+| `controller.background-card.availability.respects-priority-and-close` | 清理失败及未连接提示优先，已开启时输出不可用仍可关闭。 | Presentation | ✅ | 同上 |
+| `controller.background-card.busy.disables-toggle-and-keeps-help` | 开启中展示进度、禁用切换并保留帮助。 | Widget | ✅ | 同上 |
+| `controller.background-card.unavailable.explains-without-switching` | 不可用原因可点击说明，不能切换悬浮窗。 | Widget | ✅ | 同上 |
+| `controller.background-card.on.requests-close-without-local-mutation` | 已开启入口发送关闭意图，展示状态由外部更新。 | Widget | ✅ | 同上 |
+| `controller.background-host.permission.cancellation-removes-only-owned-route` | 取消等待时只移除对应权限弹窗，不影响其他路由。 | Widget | ✅ | `test/features/controller/presentation/background_control_ui_host_test.dart` |
+| `controller.background-host.cleanup.dismiss-and-reopen-offers-retry` | 清理失败提示可暂不处理、重新打开并重试。 | Widget | ✅ | 同上 |
+| `controller.background-host.cleanup.failed-retry-reopens-recovery` | 再次清理失败时重新展示恢复选择。 | Widget | ✅ | 同上 |
+| `controller.background-host.feedback.reports-only-current-session` | 只展示当前账号会话的失败提示，忽略退出后的迟到事件。 | Widget | ✅ | 同上 |
+| `controller.background-control.phase.derives-consistent-state` | 悬浮控制各阶段正确派生开关、权限等待、忙碌和清理失败状态。 | Application | ✅ | `test/features/controller/application/background_control_models_test.dart` |
+| `controller.background-control.channel.maps-intensity-boundaries` | 按边界映射四档强度，并拒绝越界值。 | Application | ✅ | 同上 |
+| `controller.background-control.product.validates-session-and-channels` | 设备连接身份、MIO 通道及通道列表不可变性。 | Application | ✅ | 同上 |
+| `controller.background-control.snapshot.retains-immutable-offline-products` | 窗口快照允许离线成员并持有不可变列表，拒绝空列表。 | Application | ✅ | 同上 |
+| `controller.background-control.action.rejects-invalid-targets` | 原生档位操作拒绝不支持的产品通道及非法强度。 | Application | ✅ | 同上 |
+| `controller.background-control.card.derives-interaction-state` | 入口卡片按展示状态派生开关和交互资格。 | Presentation | ✅ | 同上 |
+| `controller.background-control.permission-phase.distinguishes-explanation-and-settings` | 区分权限说明和系统设置等待，并验证初始关闭状态。 | Application | ✅ | 同上 |
+| `controller.background-control.channel.separates-status-from-failure-reason` | 请求中和已授权状态拒绝过期失败原因，拒绝结果保留对应原因并验证强度下界。 | Application | ✅ | 同上 |
+| `controller.background-control.product.keeps-offline-and-loading-distinct` | 离线及连接过渡不保留设备身份和通道，已连接但能力加载中保留独立不可用状态。 | Application | ✅ | 同上 |
+| `controller.background-control.product.rejects-inconsistent-availability` | 拒绝不完整连接身份、矛盾的可用性原因和重复通道。 | Application | ✅ | 同上 |
+| `controller.background-control.product.compares-display-semantics` | 比较 ONE 双通道的展示语义，相同内容相等、强度变化可观察。 | Application | ✅ | 同上 |
+| `controller.background-control.snapshot.rejects-invalid-membership` | 拒绝无效代次及重复产品的窗口快照。 | Application | ✅ | 同上 |
+| `controller.background-control.action.preserves-exact-operation-identity` | 四档操作保留账号、开启代次及设备精确身份，并拒绝非法目标身份。 | Application | ✅ | 同上 |
+| `controller.background-control.action.represents-distinct-native-events` | 原生返回、权限、失效和可见性事件使用独立强类型分支。 | Application | ✅ | 同上 |
+| `controller.background-control.card.rejects-empty-display-fields` | 入口卡片拒绝空标识或空状态文案，并在关闭中禁用切换。 | Presentation | ✅ | 同上 |
 | `controller.preset-resolver.orders-candidates-by-favorite-slot` | 预设候选必须按同频道常用槽的页码、位置顺序输出，而不是按名称、波形 ID 或更新时间排序。 | Domain | ✅ | `test/features/controller/domain/services/favorite_slot_preset_resolver_test.dart` |
 | `controller.preset-resolver.empty-input-yields-empty-channels` | 空波形和空槽位输入必须稳定返回两个空频道候选；空候选不得被解析器误表示为读取失败或跨频道数据。 | Domain | ✅ | 同上 |
 | `controller.preset-resolver.preserves-slot-waveform-pairs-for-official-and-custom` | 合法 official 与 custom 均可作为预设；official 保留 Authority 的非零首帧时序语义，且每项输出必须保持排序后的原始槽位位置与对应波形成对关系，供控制器页面渲染。 | Domain | ✅ | 同上 |

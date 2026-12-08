@@ -84,6 +84,8 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     implementation("com.google.mlkit:translate:17.0.3")
     implementation(fileTree("../unityLibrary") {
         include("unityLibrary-*.aar")

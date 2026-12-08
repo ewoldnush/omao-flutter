@@ -12,7 +12,6 @@ import 'package:omao_app/features/auth/domain/models/user.dart';
 import 'package:omao_app/features/auth/domain/models/verification_result.dart';
 import 'package:omao_app/features/auth/domain/models/verification_status.dart';
 import 'package:omao_app/features/auth/domain/repositories/auth_repository.dart';
-import 'package:omao_app/features/controller/application/providers/background_device_control_providers.dart';
 import 'package:omao_app/features/resonance/application/providers/player_providers.dart';
 import 'package:omao_app/features/resonance/domain/models/player_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -53,7 +52,7 @@ void main() {
 
     expect(container.read(authNotifierProvider).value, signedInUser);
     expect(tracking.switchedUserIds, ['user-1']);
-    expect(tracking.backgroundActivationCalls, 1);
+    expect(container.read(sessionLifecycleProvider).isActive, isTrue);
     expect(tracking.playerActivationCalls, 1);
   });
 
@@ -608,9 +607,6 @@ ProviderContainer _container(
       playerStateNotifierProvider.overrideWith(
         () => _TrackingPlayerNotifier(tracking),
       ),
-      backgroundDeviceControlProvider.overrideWith(
-        () => _TestBackgroundDeviceControlNotifier(tracking),
-      ),
       sessionShutdownCoordinatorProvider.overrideWith(
         (ref) => SessionShutdownCoordinator(
           lifecycle: ref.read(sessionLifecycleProvider),
@@ -638,7 +634,6 @@ class _Tracking {
   final switchedUserIds = <String>[];
   int clearCalls = 0;
   int playerClearCalls = 0;
-  int backgroundActivationCalls = 0;
   int playerActivationCalls = 0;
   final terminationReasons = <SessionTerminationReason>[];
   final terminationStatuses = <SessionStatus>[];
@@ -669,23 +664,6 @@ class _TrackingSessionParticipant implements SessionParticipant {
   Future<void> terminateSession(SessionTermination termination) async {
     tracking.terminationReasons.add(termination.reason);
     tracking.terminationStatuses.add(lifecycle.snapshot.status);
-  }
-}
-
-class _TestBackgroundDeviceControlNotifier
-    extends BackgroundDeviceControlNotifier {
-  _TestBackgroundDeviceControlNotifier(this.tracking);
-
-  final _Tracking tracking;
-
-  @override
-  BackgroundDeviceControlUiState build() =>
-      const BackgroundDeviceControlUiState();
-
-  @override
-  void activateSessionControl() {
-    tracking.backgroundActivationCalls += 1;
-    state = const BackgroundDeviceControlUiState();
   }
 }
 

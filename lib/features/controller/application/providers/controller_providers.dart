@@ -1318,7 +1318,18 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
           if (next.isProduct(OmaoProductId.omaoOne)) {
             _logicalDeviceId = next.logicalDeviceId;
             _connectionSessionId = next.connectionSessionId;
+            state = state.copyWith(
+              logicalDeviceId: next.logicalDeviceId,
+              connectionSessionId: next.connectionSessionId,
+            );
             _deferProviderReaction(_syncDefaultSelections);
+          } else {
+            _logicalDeviceId = null;
+            _connectionSessionId = null;
+            state = state.copyWith(
+              logicalDeviceId: null,
+              connectionSessionId: null,
+            );
           }
           _wasConnectedInCurrentFlow = next.isOutputAvailable;
           return;
@@ -1346,7 +1357,10 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
     );
     Future.microtask(_syncDefaultSelections);
 
-    return const OneControllerUiState(swingIntensity: 0, vibrationIntensity: 0);
+    return OneControllerUiState(
+      logicalDeviceId: initialTarget.logicalDeviceId,
+      connectionSessionId: initialTarget.connectionSessionId,
+    );
   }
 
   void _deferProviderReaction(void Function() reaction) {
@@ -1392,6 +1406,8 @@ class OneControllerStateNotifier extends _$OneControllerStateNotifier {
     );
 
     state = OneControllerUiState(
+      logicalDeviceId: state.logicalDeviceId,
+      connectionSessionId: state.connectionSessionId,
       selectedPage: state.selectedPage,
       lastSelectedPage: state.lastSelectedPage,
       selectedSwingWaveform: nextSwingWaveform,
@@ -1802,6 +1818,8 @@ enum ControllerPresetSelectionApplyResult {
 }
 
 class OneControllerUiState {
+  final String? logicalDeviceId;
+  final int? connectionSessionId;
   final int selectedPage;
   final int? lastSelectedPage;
   final Waveform? selectedSwingWaveform;
@@ -1810,6 +1828,8 @@ class OneControllerUiState {
   final int vibrationIntensity;
 
   const OneControllerUiState({
+    this.logicalDeviceId,
+    this.connectionSessionId,
     this.selectedPage = 0,
     this.lastSelectedPage,
     this.selectedSwingWaveform,
@@ -1819,6 +1839,8 @@ class OneControllerUiState {
   });
 
   OneControllerUiState copyWith({
+    Object? logicalDeviceId = _oneStateSentinel,
+    Object? connectionSessionId = _oneStateSentinel,
     int? selectedPage,
     int? lastSelectedPage,
     Waveform? selectedSwingWaveform,
@@ -1827,6 +1849,14 @@ class OneControllerUiState {
     int? vibrationIntensity,
   }) {
     return OneControllerUiState(
+      logicalDeviceId:
+          identical(logicalDeviceId, _oneStateSentinel)
+              ? this.logicalDeviceId
+              : logicalDeviceId as String?,
+      connectionSessionId:
+          identical(connectionSessionId, _oneStateSentinel)
+              ? this.connectionSessionId
+              : connectionSessionId as int?,
       selectedPage: selectedPage ?? this.selectedPage,
       lastSelectedPage: lastSelectedPage ?? this.lastSelectedPage,
       selectedSwingWaveform:
@@ -1838,6 +1868,8 @@ class OneControllerUiState {
     );
   }
 }
+
+const _oneStateSentinel = Object();
 
 /// Controller runtime state for the MIO single-motor page.
 ///

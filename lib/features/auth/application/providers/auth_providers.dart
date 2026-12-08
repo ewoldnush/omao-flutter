@@ -229,7 +229,6 @@ class AuthNotifier extends _$AuthNotifier {
       );
     }
     ref.read(authInterceptorProvider).beginSession(lifecycle.generation);
-    ref.read(backgroundDeviceControlProvider.notifier).activateSessionControl();
     ref.read(playerStateNotifierProvider.notifier).activateSessionPlayback();
   }
 

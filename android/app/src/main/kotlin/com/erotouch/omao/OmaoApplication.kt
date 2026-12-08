@@ -2,6 +2,9 @@
 
 import android.app.Application
 import android.util.Log
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.ryanheise.audioservice.AudioServicePlugin
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
@@ -15,6 +18,16 @@ class OmaoApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                BackgroundControlHost.onProcessVisibilityChanged(true)
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                BackgroundControlHost.onProcessVisibilityChanged(false)
+            }
+        })
 
         // 必须在任何引擎创建前设置，测试下同样需要，
         // 这样 MainActivity 缓存的引擎才能被 audio_service 复用。

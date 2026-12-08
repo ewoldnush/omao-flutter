@@ -11,15 +11,15 @@ class AndroidOverlayPermissionSheet extends ConsumerStatefulWidget {
 
   static const _title = '开启悬浮框权限';
 
-  static Future<bool?> show(BuildContext context) {
+  static ModalBottomSheetRoute<bool> createRoute(BuildContext context) {
     final tokens = AppearanceTokenCatalog.player(
       ProviderScope.containerOf(context).read(appAppearanceProvider),
     );
-    return showModalBottomSheet<bool>(
-      context: context,
+    return ModalBottomSheetRoute<bool>(
+      builder: (_) => const AndroidOverlayPermissionSheet(),
       isScrollControlled: true,
       backgroundColor: tokens.secondarySheetBackground,
-      builder: (_) => const AndroidOverlayPermissionSheet(),
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     );
   }
 

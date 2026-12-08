@@ -564,7 +564,7 @@ ControllerPageShell
 
 #### 1.6.2 控制器主页加载
 
-`ControllerProductPage` 的主页加载分为“让用户库达到可读状态”和“构造可播放候选”两段。蓝牙设备卡片、扫描与连接流独立显示；控制卡片只有在第二段成功后才显示。因此远端常用配置检查、蓝牙连接或播放失败不会作为主页配置加载失败处理。
+`ControllerProductPage` 的主页加载分为“让用户库达到可读状态”和“构造可播放候选”两段。蓝牙设备卡片、Android 悬浮控制入口、扫描与连接流独立显示；波形控制卡片只有在第二段成功后才显示。悬浮入口由当前产品连接和全局悬浮控制状态驱动，候选加载、失败或重试不会将其移到页面底部或重置全局开关。因此远端常用配置检查、蓝牙连接或播放失败不会作为主页配置加载失败处理。
 
 ```text
 进入 ControllerProductPage
@@ -630,9 +630,98 @@ controllerCatalogInitializationProvider
 <br>
 <br>
 
-#### 1.6.3 波形与强度操作
+#### 1.6.3 安卓悬浮窗
+
+Android 悬浮窗提供产品的预设强度调节入口。整个应用只有一个悬浮控制会话，首次显示当前已连接、受支持的产品；本次窗口开始显示后，新增连接补入区块，已展示产品断连则保留区块并显示连接状态。从 ONE 或 MIO 卡片开启所得内容一致。流程由 `backgroundDeviceControlProvider` 统一编排，组件状态、桥接协议和会话隔离见 [2.15 后台悬浮控制协调器](#215-后台悬浮控制协调器-backgrounddevicecontrolprovider)。
+
+**入口与开启流程**
+
+ONE / MIO 产品卡片下方展示“悬浮控制”入口。入口是否可用由所在产品的当前连接状态决定，不使用历史连接记录或另一产品的连接替代判断；已连接产品的入口展示同一全局开关状态。
+
+```text
+点击产品卡片下方的“悬浮控制”入口
+        │
+        ▼
+检查入口对应产品的当前连接
+        ├─ 未连接 ─────────────────────► 提示“当前产品未连接”
+        └─ 已连接
+             │
+             ▼
+     backgroundDeviceControlProvider
+        ├─ 已开启 ─────────────────────► 关闭本次悬浮控制
+        ├─ 授权等待 / 开启 / 关闭中 ────► 按当前阶段处理，避免重复操作
+        └─ 未开启 ──► 校验开启前置条件，不可用则反馈具体原因
+             │
+             ▼
+       检查系统悬浮窗权限
+        ├─ 无权限 ──► 展示说明 ──► 用户确认后打开系统设置
+        │                            │
+        │                            ▼
+        │                    返回后重新校验权限、账号、
+        │                    等待授权状态和入口产品连接会话
+        │                            │
+        └─ 已授权 ◄──────────────────┘ 校验通过
+             │
+             ▼
+   读取全部已连接产品、能力和 Controller 状态
+             │
+             ▼
+     构造完整面板快照，显示原生悬浮窗
+        ├─ 失败 / 开启已取消 ──────────► 关闭并清理浮窗，恢复关闭状态
+        └─ 附着成功且账号、开启代次及阶段仍有效
+             │
+             ▼
+   立即补同步最新产品状态，activating 期间持续同步
+             │
+             ▼
+       应用退到后台，入口同步为开启
+             │
+             ▼
+   持续同步产品连接、控制状态和原生操作结果
+```
+
+- 用户取消授权或返回后仍未授权时，清除等待授权状态，不显示窗口、不退后台。
+- 权限说明对应 `awaitingPermissionConfirmation`，打开系统设置和等待返回对应 `awaitingSystemPermission`。确认说明后先切换阶段再跳转设置，设置返回或 UI 重建不重复展示说明；同一账号及开启代次的说明请求只消费一次。
+- 授权期间发起产品断开、连接会话被替换或账号变化，本次开启失效；不能自动改为由另一产品完成开启。
+- 授权通知与应用恢复通知归并处理；显示成功后才退后台，失败则关闭并清理浮窗。全局只管理一个窗口，开启和关闭串行执行。
+- 首帧快照发出后记录产品变化，窗口附着成功后立即补同步最新状态，不等进入 `on`。开始显示后的断连只更新对应区块的连接状态和操作资格，不因入口产品或全部产品断开而取消开启。
+- 开启成功后，入口来源不再参与窗口内容和生命周期判断。打开窗口不改变当前预设、强度或设备输出授权。
+
+<br>
+
+**面板操作与状态回传**
+
+- 仅 ONE 连接时展示摇摆、震动两个通道；仅 MIO 连接时展示单路震动；双产品连接时展示两个独立产品控制区，实际通道还须符合设备能力。
+- 每个产品区块沿用 OMAO-ONE 单产品面板尺寸；已连接且能力确认后，ONE 展示两个通道按键，MIO 仅展示一个居中的“吮吸”按键。离线、连接过渡或能力无法确认时只保留区块和状态，不显示通道按键。双产品按 ONE 在上、MIO 在下纵向排列，两个区块宽高相同，具体尺寸与操作区域见 [7.7 Android 悬浮控制面板](#77-android-悬浮控制面板)。
+- 用户点击浮标展开面板，通过 `关 / 弱 / 中 / 强` 四档调节当前预设强度，对应 `0 / 33 / 66 / 100`。展开、收起和拖动只改变窗口表现，悬浮窗不提供预设切换。
+- 档位点击采用同通道同步互斥：发出一次目标强度后立即禁止该通道重复点击，待此次 Flutter 目标状态同步回执完成后恢复，不累计或排队点击。其他通道及“打开 App”保持可操作，具体回执与超时规则见 9.3.3。
+- 原生将账号代际、开启代次、产品、精确设备连接、通道和强度发送给 Flutter。协调器仅在悬浮控制开启时校验账号、开启代次及连接，将操作交给对应产品的 Controller 状态和预设输出链路；关闭期间或旧账号、旧开启代次、旧连接的操作直接丢弃。
+- 强度状态按产品更新；输出申请范围、逐设备仲裁和停止规则与 [1.6.4 波形与强度操作](#164-波形与强度操作) 一致。悬浮入口不自行持有 grant，也不绕过 Device 直接发送 BLE。
+- 用户操作先由共享 Controller 状态立即更新目标强度，Controller UI、Resonance 和浮窗同步展示目标档位，授权与输出在后台执行。正常链路不要求用户等待授权后才看到档位变化；明确拒绝或失败时，由共享 Controller 状态统一修正强度并反馈原因，各入口同步收敛，原生不自行猜测回滚值。
+
+<br>
+
+**连接变化与结束流程**
+
+| 事件 | 整体流程 |
+| --- | --- |
+| 新增产品连接 | 开启中的面板增加该产品控制区，展示当前控制状态，不自动启动输出 |
+| 某个产品断开或处于连接 / 断开过渡 | 保留已展示区块，显示未连接 / 已断开、连接中或断开中；禁用该产品控制并立即拒绝旧连接操作，其他产品继续可用 |
+| 最后一个产品断开 | 窗口及已展示区块均保留，各产品显示连接状态并禁用控制；设备输出由 Controller / Device 清理 |
+| 产品重连 | 在同一产品区块绑定新连接会话，不恢复旧强度、不自动启动输出；窗口已由用户关闭时，重连不自动重新开启 |
+| 切换卡片、跳转页面或入口页销毁 | 保持悬浮会话，不切换控制目标、不关闭窗口 |
+| 用户关闭开关或返回 App | 关闭窗口并同步入口状态，保留设备当前强度；再次使用必须手动开启，不自动恢复。权限返回和本次开启产生的生命周期过渡按开启流程处理 |
+| 权限撤销或窗口失效 | 拒绝原生操作并将悬浮控制收敛为关闭，不把隐藏窗口等同于设备停止 |
+| 退出登录或切换账号 | 先使窗口和回调资格失效，再执行账号会话的设备安全停止、断连及清理；窗口清理失败不阻断设备清理 |
+
+<br>
+<br>
+
+#### 1.6.4 波形与强度操作
 
 主页的“选波形”和“调强度”是两类独立操作：前者只改变共享内存中的播放目标，后者才尝试取得预设输出模式并驱动实际输出。两者都不修改波形内容、常用槽位、设备绑定、同步 state 或 outbox。
+
+下列双通道示例描述 ONE；MIO 使用自身单路候选和 `setStrength`，两者通过共享预设协调器遵循相同的逐设备授权及停止规则。
 
 ```text
 用户点击某频道的非空常用槽位
@@ -663,14 +752,21 @@ WaveformPlayerService.update(...)
 ControllerStateNotifier.setSwingIntensity()
 或 setVibrationIntensity()
               │
-              ├─ 正强度：以 `DeviceOutputOwner.preset` 提交输出申请
-              └─ 写入 ControllerStateNotifier 的频道强度
-                              │
-                              ▼
-                    WaveformPlayerService.update(...)
-                              │
-                              ▼
-                 按关键帧计算当前值 → BleSignalArbitrator → BLE
+              ▼
+立即写入共享目标强度，同步 Controller UI / Resonance / 浮窗
+              │
+              ▼
+后台按精确 target 执行授权、交接及输出
+              │
+       ┌──────┴────────────────────┐
+       ▼                           ▼
+明确拒绝 / 失败                 匹配 grant 有效
+共享状态统一修正目标强度            │
+各入口同步并反馈原因                ▼
+                         WaveformPlayerService.update(...)
+                                   │
+                                   ▼
+                 逻辑帧 → grant.output.submit() → Device 输出适配 → BLE
 ```
 
 <br>
@@ -685,15 +781,18 @@ ControllerStateNotifier.setSwingIntensity()
 
 **强度与输出模式**
 
-- 两个频道的 UI 档位固定为 `关 / 弱 / 中 / 强`，对应强度 `0 / 33 / 66 / 100`。页面只传递档位对应数值；关键帧的归一化、插值、档位缩放和两频道合成由 `WaveformPlayerService` 与 `BleSignalArbitrator` 执行。
-- 两频道均为 0 时停止定时器并释放“预设控制”蓝牙信号源。
+- 两个频道的 UI 档位固定为 `关 / 弱 / 中 / 强`，对应强度 `0 / 33 / 66 / 100`。页面只传递目标强度；`WaveformPlayerService` 计算关键帧插值与缩放后的逻辑通道值，经当前有效 grant 提交给 Device，产品协议映射与底层发送由 Device / BLE 完成。
+- 产品全部通道强度为 0 时停止该产品的定时生产，由预设协调器按共享意图结束及释放规则处理输出；UI 不直接释放底层信号源。
 - 强度控件仅在**设备已连接**时可用。禁用交互只展示“请先连接设备”，不修改 Controller 意图或播放器；连续点击提示会去重。页面不得读取当前 `activeOwner`、Story 状态或任何仲裁优先级来决定是否允许用户发起 preset 申请。
 - 可用时，页面经 `ControllerStateNotifier.setSwingIntensity` / `setVibrationIntensity` 更新预设意图。正强度由预设协调器按当前 exact session 提交 `DeviceOutputOwner.preset` 申请；页面与 Notifier 不预测或等待仲裁结果。只有该申请获批且对应 grant 仍有效时，播放器才输出。
+- 交互采用“即时更新、失败收敛”：`intensity` 表示用户当前设定的目标强度，操作后立即更新并同步所有入口；`controlStatus` 独立表达异步执行状态。正常授权过程不阻塞滑杆 / 档位反馈，不为每次操作强制显示加载或弹窗；等待明显变长时才由统一 UI 策略展示处理中。
+- 明确拒绝、不可用、失权或提交失败时，由共享预设协调器先修正目标强度和控制结果，再由投影同步各入口。当前 Controller 已无有效输出授权时，对应产品通道强度收敛为 0；仍有有效 grant 时按与该 grant 一致的可继续执行状态收敛，不能无条件恢复旧滑块值或旧输出。
+- 收敛覆盖首次申请 `requesting → rejected / unavailable`，不能仅处理 `granted → preempted / unavailable`。临时授权等待不等于失败；旧请求结果须核对共享控制意图及精确 target，不得清零或回滚后续有效操作。
 - Story、resonance 或其他来源当前持有输出权时，Controller 仍允许用户提交 preset 申请；是否授权、等待交接或拒绝完全由 Device 决定。Controller 只将自己申请的 `requesting`、`granted`、`rejected`、`unavailable` 或 `preempted` 来源状态投影给 UI，不能据其他 owner 的身份阻止操作。
 - 从已连接变为断开时，连接流、`ControllerStateNotifier` 与预设输出协调器会清零两频道强度、停止播放器并关闭预设输出；已选波形仍是内存选择，重新连接后用户必须再次主动调高强度，旧输出不会自动恢复。
 
 - 播放器每 200 ms 取一次波形值。它以经过时间对 `durationMs` 取模实现循环播放，在相邻关键帧间线性插值；无关键帧时使用 50，只有一个关键帧时使用该固定值。
-- 关键帧原始强度先归一化：`≤7` 为 0，`8–15` 提升为最小可运行强度 15，其他值限制在 0–100。随后结合用户选择的三档强度缩放输出，并通过 `BleSignalArbitrator` 将两频道合成为一个蓝牙信号。
+- 关键帧原始强度先归一化：`≤7` 为 0，`8–15` 提升为最小可运行强度 15，其他值限制在 0–100。随后结合用户选择的三档强度缩放为逻辑帧，通过有效 grant 提交，由 Device 输出适配器按已确认设备能力完成协议映射。
     - 关键帧限幅
     $$
         n(x)=
@@ -712,13 +811,13 @@ ControllerStateNotifier.setSwingIntensity()
     n(x), & i = \text{（强）} \end{cases}
     $$
 
-- 用户必须先连接蓝牙设备才能从界面开启控制；设备断开时两频道强度归零、播放器停止，并结算进行中的使用记录。剧情播放期间会阻止调整设备控制。Android 后台悬浮控制还要求已连接设备和悬浮窗权限。
+- 用户必须先连接对应产品才能发起控制；该产品断开时清零其通道强度、停止播放器，并结算进行中的使用记录。剧情等来源持有输出权时仍允许用户提交 preset 申请，是否等待或拒绝由 Device 仲裁决定，UI 展示申请结果。Android 悬浮控制还需系统悬浮窗权限，关闭已开启的浮窗不要求设备具备输出授权。
 
 <br>
 
 **多设备预设授权与停止规则**
 
-- Controller 的预设输出边界是现有业务组件的职责，不新增 Device 层全局协调器。ONE/MIO 继续各自持有本产品 session 的 grant 与播放器；一次“开启/修改预设强度”的用户动作通过共享 scope 同步读取全部 `ready && outputAvailable` session，并逐个以 `DeviceOutputOwner.preset` 申请授权。每个申请仍由 Device 的逐 target Policy 决定，Controller 不假设全体原子成功，也不绕过被拒绝的 target。
+- Controller 的预设协调器负责多产品输出编排，ONE / MIO 的产品输出组件分别持有本产品 session 的 grant 与播放器；一次“开启/修改预设强度”的用户动作通过共享 scope 同步读取全部 `ready && outputAvailable` session，并逐个以 `DeviceOutputOwner.preset` 申请授权。每个申请由 Device 的逐 target Policy 决定，Controller 不假设全体原子成功，也不绕过被拒绝的 target。
 - UI 仍按 ONE/MIO 分产品维护选中波形与强度，但授权范围不再等于触发操作的产品。对于每一台已获 grant 的设备，播放器按其 confirmed Profile 投影帧：用户已开启的产品/频道按波形计算值输出；未开启的产品或通道明确输出 `0`。因此用户仅开启 ONE 时，MIO 也处于 `preset` 的业务范围但只收到关闭帧，不能保留 Resonance 或旧 Controller 帧；反向同理。
 - 从 `resonance` 切换到 `preset` 时，Controller 对全部目标分别申请，且只在该 target 的新 `preset` grant 已签发后发送对应帧。旧 owner 的停止与交接由每个 target 的 Policy 完成；Controller 不拿 ONE 的 grant 为 MIO 写入，也不因某个 target 的交接失败而向它回放缓存强度。
 - 任一 target 的 grant 被撤销、释放、变为 unavailable，或一次提交返回拒绝时，Controller 立即清除该产品输出组件持有的 grant，解绑该 target 的 `WaveformPlayerService` 输出并清除该 target 的活动播放登记。之后页面返回、产品切换、Provider 重建、重新 ready 或模式 reconciliation 都不得以保留的滑块值自动重建授权或恢复正强度；只有新的用户强度操作才可重新按当时全部 session 申请。
@@ -2326,6 +2425,343 @@ Coordinator 的测试负责 lease、结果映射和“提交后才发布”，�
 <br>
 
 
+### 2.15 后台悬浮控制协调器 `backgroundDeviceControlProvider`
+
+**组件分类与职责边界**
+
+`backgroundControlCoordinatorProvider` 是 Controller 应用层的有状态协调器入口，由 `BackgroundControlCoordinatorOwner` 和 `BackgroundControlCoordinator` 管理状态和流程，组件路径为 [`background_control_coordinator_provider.dart`](../../lib/features/controller/application/providers/background_control_coordinator_provider.dart)。其生命周期覆盖当前账号会话，不随产品页创建、销毁或切换而重置；依赖方向遵循 [Device 设备管理 1.1 职责边界](Device设备管理.md#11-职责边界)，由 Controller 消费 Device 的公开接口。
+
+协调器负责悬浮控制的权限流程、全局开关、应用生命周期决策、产品投影消费、Flutter / Android 状态同步、原生操作分发及窗口清理。产品展示数据由 `backgroundControlProductsProvider` 派生，协调器根据数据和事件决定下一步动作；设备连接、输出授权、仲裁、帧提交与安全停止由 Device 链路承担。悬浮窗调节动作使用 Controller 的 `preset` 控制链路，输出来源为 `DeviceOutputOwner.preset`。
+
+协调器不持有 `BuildContext`，不直接构建弹窗或 Toast。UI 展示权限说明、帮助及操作反馈，并将确认 / 取消意图交回协调器；系统权限查询和打开设置由协调器通过 Bridge 执行。应用级监听向协调器转发前后台事件，授权返回后的处理不依赖发起操作的产品页仍然存活。页面加载、配置同步弹窗、编辑、滚动和路由交互仍由页面负责。
+
+```text
+ONE / MIO 卡片下方入口、权限说明 UI
+          ↕ 开启 / 确认 / 取消意图与展示反馈
+backgroundDeviceControlProvider ← 应用级生命周期事件 / 账号会话
+          ↑
+backgroundControlProductsProvider ← Device 事实 / Controller 状态
+          ↕
+BackgroundDeviceControlBridge ↔ Android FloatingControlManager
+          ↓ 原生控制操作经协调器校验、分发
+ONE / MIO Controller 控制状态及输出服务
+          ↓
+Device 公开动作、状态和 grant 契约 → 输出仲裁及设备输出
+```
+
+<br>
+
+**产品与入口规则**
+
+整个应用只有一个悬浮控制会话和一个原生悬浮窗。入口按所在产品校验是否可用，首帧显示全部当前已连接、受支持的产品；本次窗口显示过程开始后，已展示产品始终保留区块，新增连接补入区块，断连仅改变连接状态和操作资格。入口来源不作为窗口的持续绑定目标，浏览其他卡片、路由变化和入口页面销毁均不关闭窗口或切换控制对象。
+
+连接策略允许 ONE、MIO 各连接一台，双产品同时在线时，同一面板展示两个独立产品控制区。
+
+| 开启前的连接情况 | 产品卡片下方入口 | 首帧悬浮窗内容 |
+| --- | --- | --- |
+| 仅 ONE 连接 | ONE 可开启；MIO 显示“当前产品未连接”，点击仅提示 | ONE 摇摆、震动控制区 |
+| 仅 MIO 连接 | MIO 可开启；ONE 显示“当前产品未连接”，点击仅提示 | MIO 单路震动控制区 |
+| ONE、MIO 均连接 | 两个入口可开启，展示同一全局开关状态 | ONE 与 MIO 两个控制区 |
+| 均未连接 | 两个入口均显示“当前产品未连接”，不能开启 | 不能新建窗口；已显示的窗口不因全部断连而关闭 |
+
+入口标题使用“悬浮控制”；系统授权状态与本次悬浮控制的开启状态分开表达。未连接卡片展示不可用提示，不把其他产品已开启的全局状态呈现为该卡片可操作的开启状态。临时目标不可用须使用对应原因说明，不能一律显示为未连接；剧情等来源的输出仲裁结果由 Controller 申请结果反馈，不在入口根据其他 owner 身份预测或阻止申请。
+
+<br>
+
+**状态与操作契约**
+
+协调器通过不可变状态模型 [9.6.1 `BackgroundDeviceControlUiState`](#961-悬浮控制状态模型-backgrounddevicecontroluistate) 发布单一阶段，入口开关和处理中状态由阶段派生。
+
+| 阶段 | 含义与入口表现 |
+| --- | --- |
+| `off` | 未开启，可连接产品的入口允许发起开启 |
+| `awaitingPermissionConfirmation` | 等待用户确认权限说明，UI 宿主可消费本次说明展示请求；记录待授权产品及其精确连接身份 |
+| `awaitingSystemPermission` | 用户已确认，正在打开系统设置或等待设置返回；不得再次展示权限说明 |
+| `activating` | 正在构造快照、显示窗口和退后台，入口显示处理中，避免重复提交 |
+| `on` | 窗口显示及首次退后台流程成功完成，各已连接产品入口同步为开启 |
+| `closing` | 本次窗口正在失效与清理，完成后进入 `off` |
+| `cleanupFailed` | 清理失败或超时，开关关闭、停止控制；用户可重试、重启 App 或暂不处理，只有再次开启浮窗受限 |
+
+协调器持有账号 `SessionLease` / `sessionGeneration`、开启代次 `activationGeneration`、悬浮控制阶段、待授权产品及连接信息、本次窗口的产品成员集合和最新产品快照；等待授权、开启中和开关状态由阶段派生。产品成员集合只记录展示过哪些 `productId`，不保存在线资格、旧连接目标或旧强度，窗口关闭后清空。全局只有一个悬浮窗，返回 App 即关闭，再次使用必须手动开启。运行状态只在内存保存，重新登录或进程重新启动后不自动开启。
+
+所有操作经同一协调器收口。阶段和展示反馈属于可订阅状态；UI 确认、原生回调及异步结果依据当前账号、阶段和等待授权状态处理。开启、关闭及窗口同步串行执行，处理中不接收重复开启，关闭未完成不开始下一次开启。
+
+**唯一浮窗与对象复用**
+
+- Android 全局只有一个 `FloatingControlManager`，只持有一个 `FloatingWindow` 对象；该对象可跨多次开启复用。关闭时移除其浮标、展开面板及缓存，复用对象不保留上次的产品状态或控制资格。
+- 显示调用幂等：同一次开启重复显示只更新 / 使用当前对象，不创建另一个对象，也不向 `WindowManager` 重复附着同一视图。所有窗口变更在 Android 主线程串行执行。
+- 进入 `closing` 后立即拒绝控制和新开启，确认浮标与展开面板均已从 `WindowManager` 移除后才完成关闭。移除失败不能吞掉异常、丢弃仍持有视图的引用或创建另一个浮窗；保留关闭失败状态供清理，成功后才接受用户重新开启。
+- 每次接受新的手动开启请求时，`activationGeneration` 在当前账号内递增且不复用，授权等待和显示过程使用同一代次。它标识此次开启，不标识对象；同一 `FloatingWindow` 对象可先后服务多个代次，不维护多实例注册表。
+- 关闭或取消时立即使本次代次不再接受控制。窗口命令和窗口产生的回调携带 `sessionGeneration + activationGeneration`，Flutter / Android 均只处理与当前开启匹配的消息；上一代点击、同步、关闭或返回 App 操作不得影响重新开启后的浮窗。
+
+“只有一个对象 / 已附着浮窗”由唯一持有者、幂等显示和关闭确认保证；“上一次开启的延迟消息不能被当作本次操作”由开启代次校验保证。二者同时成立，具体协议见第 9 节。
+
+<br>
+
+| 输入事件 / 意图 | 协调器处理 |
+| --- | --- |
+| 从产品入口请求开启 | 复核入口产品的当前连接与精确会话，检查平台、阶段和权限，启动一次开启操作 |
+| 用户确认权限说明 | 校验账号、开启代次及 `awaitingPermissionConfirmation` 阶段，先同步切换为 `awaitingSystemPermission`，再调用 Bridge 打开系统设置；重复确认被忽略 |
+| 用户取消权限说明或本次开启 | 清除等待授权状态，回到 `off`；若已创建窗口则进入关闭流程 |
+| 权限说明 UI 宿主销毁 | 宿主携带其绑定的账号 / 开启代次通知 coordinator；匹配且仍处于说明确认或系统授权等待阶段时，取消本次开启、清除等待信息并回到 `off`，不交给新宿主继续恢复 |
+| 系统授权通知 / 应用恢复前台 | 仅在 `awaitingSystemPermission` 检查授权结果；`awaitingPermissionConfirmation` 不跳转设置、不自动继续开启，其他阶段按各自生命周期处理 |
+| 产品投影变化 | 显示请求在途时记录变化，附着后立即补同步；已展示产品保留区块并更新连接状态，新增连接加入本次成员集合，不因断连关闭窗口 |
+| 原生档位操作 | 仅在 `on` 阶段复核账号、产品、精确会话及通道后交给 Controller |
+| 关闭 / 原生“打开 App” / 普通返回 App | 关闭并清理浮窗，保留设备强度，重新使用须手动开启 |
+| 账号会话终止 | 撤销账号代际，关闭并清理浮窗，再继续设备安全停止和断连 |
+| 用户选择重试清理 | `cleanupFailed → closing`，幂等清理同一个浮窗，不递增开启代次；成功进入 `off`，失败 / 超时回到 `cleanupFailed` |
+| 用户选择重启 / 暂不处理或关闭提示 | 不自动退出、不清除清理阻塞；重启须由用户确认执行，暂不处理只关闭提示，不影响其他 App 功能 |
+
+`off → awaitingPermissionConfirmation → awaitingSystemPermission → activating → on` 是需要系统设置授权时的开启路径，已有权限时从 `off` 直接进入 `activating`。用户确认说明后若复查权限已满足，可直接进入 `activating`。取消、设置跳转失败或返回后仍未授权均收敛为 `off`，不自动重弹说明；已创建窗口的关闭经 `closing → off` 完成。关闭先使操作失效再异步清理，不能等待隐藏窗口返回后才拒绝旧操作。
+
+“关闭并清理浮窗”包含：立即关闭开关并停止接受档位操作，清除等待授权和待授权连接信息，停止安排面板同步，移除浮标与展开面板，释放原生视图引用并清空产品区块缓存，完成后进入 `off`。未创建窗口时移除视图为空操作，等待状态仍须清除。普通关闭保留设备当前强度；账号退出、断连导致的设备输出清理由相应业务链路负责。
+
+**清理失败的用户选择与兜底**
+
+清理失败或超过清理超时（默认 5 秒，由 Bridge 配置）进入 `cleanupFailed`，停止进度展示并提供下列选择；同一失败不因 rebuild 或恢复前台反复弹出提示。
+
+| 用户选择 | 行为 |
+| --- | --- |
+| 重试清理 | 每次点击执行一次幂等清理，先检查浮标 / 面板是否已脱离，已移除则直接成功；其余视图继续移除。任意时刻只有一个清理任务，重试期间防重复点击；成功后回到 `off`，仍须用户重新开启 |
+| 重启 App | 明确说明需要完整退出当前 App 进程后重新打开，由用户确认或自行执行；不能仅退后台、返回首页或重建 Activity，也不未经选择自动退出 |
+| 暂不处理 / 关闭提示 / 不选择任何操作 | 保持 `cleanupFailed`，不强制重试或退出；其他功能继续可用，浮窗入口展示失败说明，可再次打开同一选择提示 |
+
+不做后台无限重试或复杂恢复链。每次重试仍受同一超时约束；失败 / 超时再次提供选择，不伪装清理成功。超时后的原生晚到完成只更新仍匹配的清理上下文，不能操作后续开启的浮窗。
+
+若前次原生清理仍在途，重试先复核 / 等待同一个任务，不并行发起第二次移除；已清理成功的晚到确认可解除对应阻塞。提示可关闭，用户不选择重试或重启时不自动执行任一动作。
+
+清理阻塞是当前进程内唯一浮窗的状态，不持久化。切换账号或 Activity 重建不能直接重置为 `off`、丢弃原生引用或另建窗口；它们也不强制发起清理重试。账号退出的设备清理照常执行，用户仍可选择重试或完整重启。完整退出进程后，系统移除该进程所属浮窗；冷启动从无窗口、无等待授权、无清理阻塞的 `off` 开始，不恢复原生窗口缓存或自动开启。
+
+<br>
+
+<br>
+
+**开启与授权链路**
+
+- 点击入口后，先检查该卡片产品的当前连接事实；未连接则提示“当前产品未连接”，不借用其他产品的连接开启。全局已开启时直接进入关闭流程；全局未开启时再校验目标和能力等开启前置条件，不满足则反馈具体原因。关闭浮窗不申请设备输出权。
+- 检查 Android 平台和系统悬浮窗权限。无权限时进入 `awaitingPermissionConfirmation`，发布以当前账号和开启代次关联、只消费一次的权限说明展示请求。UI 宿主先登记该请求正在展示，再弹出说明；普通 rebuild、重复订阅或恢复前台不重复消费同一请求。
+- 确认 / 取消携带展示时捕获的账号及开启代次，且仅在仍为 `awaitingPermissionConfirmation` 时接受。确认后先同步退出说明阶段，再调用 Bridge 打开系统设置；取消则清除等待信息并回到 `off`。说明关闭产生的迟到取消、重复确认和上一代 UI 回调不能覆盖后续阶段。
+- 本次权限流程绑定的应用级说明 UI 宿主实际销毁时，必须向 coordinator 通知取消。账号 / 开启代次匹配且阶段仍为 `awaitingPermissionConfirmation` 或 `awaitingSystemPermission` 时，立即使本次开启失效、清除待授权产品、连接信息及展示请求，回到 `off`；后续确认、授权查询结果和设置返回均不能恢复本次开启。新宿主不重放该说明请求，重新开启须由用户操作。
+- 从系统设置返回或收到原生授权通知时，只有 `awaitingSystemPermission` 才查询权限、账号 lease、开启代次及发起产品的 `logicalDeviceId + connectionSessionId`，归并处理重复通知。原产品断开、连接替换、账号变化或用户取消则结束本次开启；返回后仍无权限则回到 `off`，不重新弹说明。关闭后不能因系统权限已授予而自动重开。
+- 显示请求发出前复核发起产品的精确连接资格，从 `backgroundControlProductsProvider` 当前列表中选出已连接产品，初始化本次产品成员集合并构建首帧。产品字段全部由投影提供，协调器只选择展示成员。读取投影不授予输出资格，是否能操作仍由精确目标校验及 Controller 输出申请结果决定。
+- 以完整快照显示唯一的原生窗口。显示请求在途时持续记录产品变化；附着成功后立即发送一次最新完整快照，补齐新增连接、断连及强度变化，再请求退后台。此后 `activating` 与 `on` 均持续同步，不以进入 `on` 作为开始同步的条件。首次补同步失败按窗口操作失败关闭清理，不能带着未同步的首帧继续开启。
+- 只有当前代次已观察到应用进入后台、退后台命令成功完成且之后未返回前台时，才进入 `on`。用户已返回、权限 / 窗口失效或命令失败均关闭并清理浮窗，不能凭迟到命令结果恢复为开启。显示请求发出后的产品断连仅更新区块，不再要求入口产品保持原连接才能完成开启。
+- 每个异步完成点都复核捕获的账号、开启代次及阶段；授权等待和显示请求发出前复核入口连接，档位控制始终复核当前精确连接。授权通知与应用恢复通知合并处理，不能重复创建窗口或重复退后台。取消后先完成在途开启的收尾及浮窗清理，再允许用户重新开启。
+
+入口产品身份只参与权限等待及显示请求发出前的开启资格校验；开始显示后，各产品独立随连接事实更新。
+
+<br>
+
+**产品投影、状态同步与控制分发**
+
+协调器订阅 [2.16 悬浮控制产品投影](#216-悬浮控制产品投影-backgroundcontrolproductsprovider) 的不可变候选列表，按本次窗口成员集合选出展示产品，将变化封装为原生窗口快照。产品、连接状态、通道、档位和可用性由投影统一组合；协调器负责展示成员、唯一窗口的开关和同步顺序。显示请求在途时记录变化但不向尚未附着的窗口同步；`showFloatingWindow` 返回附着成功后，无论是否收到变化通知，都补发最新完整快照，随后在 `activating` / `on` 持续同步。关闭时先停止安排新同步，再完成在途同步收尾并清理浮窗；同步任务只能更新已显示的浮窗。
+
+同步队列保存待执行任务及其预期账号 / 开启代次，不保存提前构造的完整产品快照。每个任务实际执行发送时，先复核身份和阶段，再读取最新产品投影，将其中新增已连接产品补入本次成员集合，选取成员条目并构造快照；普通订阅同步和档位操作的强制响应使用同一规则，不能用排队前的数据覆盖其他通道的新状态。
+
+开启流程的异步等待不能阻塞产品变化归约；附着前的变化合并为最新事实，无需逐条回放。附着后按窗口命令顺序同步，等待退后台命令完成期间仍允许执行面板同步和取消，不能把整个 `activating` 流程占作一个阻塞同步队列的长任务。
+
+窗口关闭时，投影变化只更新可读取的产品事实，不自动显示窗口或启动输出。显示请求发出时用首帧产品初始化成员集合，此后观察到新产品已连接即加入，本次窗口期间不因断连删除成员；同步时读取这些成员的最新投影并发送完整列表。成员集合仅决定区块是否展示，不提供设备控制身份。目标暂不可用但仍连接的产品保留区块并更新不可用原因，不能根据 `canControl == false` 或授权拒绝推断已断连。
+
+ONE 展示 `swing`、`vibration`；MIO 展示 `vibration`，实际渲染还须符合该设备能力。强度使用 `0 / 33 / 66 / 100` 四档，按 Controller 的强度到档位映射展示。悬浮窗提供当前预设的强度调节，不提供预设切换。打开、展开窗口和新增产品区块均不修改预设或启动输出；档位是 Controller 控制状态投影，不宣称为硬件遥测值。
+
+原生点击携带精确设备身份和通道，由协调器校验后分别调用 ONE 的 `setSwingIntensity` / `setVibrationIntensity` 或 MIO 的 `setStrength`，显式传入设备及连接会话。强度状态按产品更新，不因另一产品的投影变化重绑 target；输出申请范围、逐设备授权、交接和失败处理遵循 [1.6.4 波形与强度操作](#164-波形与强度操作)，协调器不另建授权规则。
+
+原生发送操作后，共享 Controller 立即更新目标强度，coordinator 将该目标状态同步回浮窗，授权和提交结果随后更新。档位变化表达用户设定，不等待授权完成，也不代表外设已执行。明确拒绝或失败时，由共享 Controller 状态统一收敛后再次同步；coordinator 和原生面板不各自维护回滚值，不读取 Manager、转交 grant 或绕过 Device 仲裁直接写 BLE。
+
+<br>
+
+**桥接协议与会话隔离**
+
+`BackgroundDeviceControlBridge` / `BackgroundControlHost` / `FloatingControlManager` 以带产品区块列表的窗口快照同步状态。账号代际决定账号会话有效性，开启代次区分同一账号下先后两次开启；窗口命令串行处理，原生只维护一个可复用的浮窗对象。
+
+双向方法、传输字段、返回结果和失效顺序统一遵循 [第 9 节 Android 悬浮控制桥接契约](#9-android-悬浮控制桥接契约)。
+
+原生控制回调至少携带以下字段：
+
+```text
+sessionGeneration
+activationGeneration
+productId
+logicalDeviceId
+connectionSessionId
+channel
+intensity
+```
+
+回调中的账号、开启代次和设备身份在用户操作产生时捕获，不能在延迟处理时从复用对象读取当前代次并替换。Flutter 仅在全局开关开启时核对账号 lease、开启代次、产品、精确连接、支持通道和强度范围后分发；关闭期间或旧账号、旧开启代次、旧连接的操作直接丢弃。
+
+显示、同步、关闭清理和退后台通过桥接方法执行。返回 App 后关闭并清理浮窗；再次开启必须等待清理完成并由用户重新操作。账号退出先通过 `invalidateSession` 撤销账号代际，再执行浮窗和设备清理。
+
+<br>
+
+**应用生命周期接入**
+
+- 应用级监听只向协调器转发悬浮控制所需的生命周期事件。协调器不接管页面的完整 `initState`、`dispose` 或其他业务生命周期处理。
+- `resumed` 到达时，`awaitingSystemPermission` 复核设置返回结果并归并原生授权通知；`awaitingPermissionConfirmation` 保持等待用户确认，不重复弹说明或自行打开设置；其余阶段按当前生命周期处理。
+- `activating` 只表达启动尚未完成，不能作为忽略返回前台的条件。每次开启记录退后台请求、实际进入后台和随后返回前台的事实；首次进入后台继续启动，之后返回前台立即取消本次开启，具体规则见 9.3.2。
+- 悬浮窗处于 `on` 时，普通返回 App 或点击原生“打开 App”均关闭浮窗和开关，保留设备强度；随后再次退后台不自动恢复，必须重新点击开启。页面切换、页面销毁，以及系统弹窗引起的短暂失焦，不独立触发关闭。
+- 权限说明由唯一应用级 UI 宿主处理，只在 `awaitingPermissionConfirmation` 消费当前账号 / 开启代次的说明请求，并记录已消费 / 正在展示，不能每次读取到阶段就再次弹窗。进入 `awaitingSystemPermission` 后不再产生该说明请求；发起页面卸载不影响宿主，迟到确认 / 取消必须校验代次和阶段。
+- 普通产品页销毁或 UI rebuild 不等于权限说明宿主销毁。只有绑定本次权限流程的应用级宿主实际 `dispose` 才触发上述取消；确认后正常关闭说明弹窗、打开系统设置和应用暂时失焦都不是宿主销毁。流程已进入 `activating` / `on` 后，说明展示职责已结束，迟到的宿主释放通知不能关闭已交接的浮窗；上一账号 / 代次的通知同样忽略。
+
+原生窗口失效和权限撤销通过 9.3.1 的检查点、开启期间默认 2 秒的检查及 `onFloatingWindowInvalidated` 发现。接收事件后立即禁止当前代次交互，coordinator 关闭并清理浮窗；清理失败进入 `cleanupFailed`，不自动重新开启，也不直接修改设备目标强度。
+
+<br>
+
+**断连处理与连接变化**
+
+本次窗口开始显示后，产品成员只增不减，直到窗口关闭时统一清空。保留区块只保留展示位置，不保留旧连接的操作资格，也不自动连接或重试设备。
+
+- 产品进入断开中、断开、连接中时，立即停止接受该产品控制并拒绝旧精确会话的后续操作；只保留原尺寸区块、产品标题和连接状态，不显示通道按键或旧档位，按连接视图显示“断开中”“未连接 / 已断开”“连接中”。其他已连接产品继续可用。
+- 最后一个产品断开也不关闭窗口、不改变全局开启阶段；所有区块显示对应连接状态并禁用控制。浮标的展开、收起和“打开 App”仍可用，用户可以关闭窗口；普通返回 App 仍按既定规则关闭。
+- 断连发生在权限等待期间或显示请求发出前，若发起产品的精确会话已失效，则取消此次开启。显示请求发出后不再以入口连接作为整个窗口的存续条件；在途变化于附着后补同步，已附着的 `activating` / `on` 窗口直接同步连接状态。
+- 同产品重连在原区块内绑定新的精确会话，旧回调永久失效；读取新会话 Controller 状态，不恢复旧强度、不自动启动输出。新增已连接产品补入成员集合，仍按统一产品顺序排列。
+- 窗口关闭后清空成员集合，下一次手动开启仅选取当时已连接产品；此前离线区块不跨开启保留。Controller 与 Device 负责断连后的强度清零、停止生产及授权撤销，区块保留或状态更新均不代表安全停止已完成。
+
+| `connectionStatus` | 原生产品区块表现 |
+| --- | --- |
+| `disconnected` | 仅保留区块、标题及“未连接 / 已断开”等统一文案，不显示通道按键；两种文案不对应不同连接资格 |
+| `connecting` | 仅保留区块、标题及“连接中”，不显示通道按键 |
+| `disconnecting` | 仅保留区块、标题及“断开中”，立即隐藏通道按键并拒绝控制 |
+| `connected` | 显示已连接；还须满足当前精确目标及能力可用条件才允许控制 |
+
+| 事件 | 处理约定 |
+| --- | --- |
+| 切换产品卡片、进入其他页面、入口页销毁 | 保留当前会话与窗口，由应用级协调器继续管理 |
+| 窗口开启期间新增产品连接 | 新增对应控制区，保留该产品当前状态，不自动启动输出 |
+| 产品断开或处于连接 / 断开过渡 | 保留产品区块，更新连接状态并禁用控制，立即拒绝旧会话操作；其他产品保持可用 |
+| 最后一个产品断开 | 保留窗口及全部已展示区块，控制均不可用，不自动关闭或发起重连 |
+| 同产品重连 | 在原区块绑定新连接会话，拒绝旧回调，不恢复旧强度或输出；已关闭窗口不因重连自动开启 |
+| 用户关闭悬浮控制 | 关闭开关、清除等待授权状态并隐藏窗口，保留设备当前强度 |
+| 点击“打开 App”或从桌面返回 App | 关闭窗口及开关，保留设备强度；再次使用须由用户手动开启，后续退后台不自动恢复 |
+| 从权限设置返回或本次开启引起的前后台过渡 | 按当前操作阶段处理，不误当作普通返回而关闭刚创建的窗口 |
+| 系统权限撤销或窗口显示失败 | 原生拒绝操作并反馈失效，Flutter 收敛为关闭；不把窗口关闭等同于设备停止 |
+| 退出登录、切换账号 | 先撤销悬浮控制及原生回调资格，再由会话清理链路执行设备输出安全停止和断连；隐藏窗口失败不能阻止后续清理 |
+
+<br>
+
+**组件协作与职责分工**
+
+| 组件 | 职责 |
+| --- | --- |
+| `ControllerBackgroundControlCard` | ONE / MIO 共用入口，展示本产品连接状态、全局开关、处理中状态和不可用提示 |
+| `ControllerProductPage` / UI 展示宿主 | 展示入口、权限说明和操作反馈，转发开启及确认 / 取消意图；页面生命周期不控制窗口开关 |
+| 应用级生命周期监听 | 接收应用前后台事件并转发协调器，不自行决定开启或关闭 |
+| `backgroundDeviceControlProvider` | 账号会话内的全局协调器，管理悬浮权限流程、阶段状态、应用生命周期决策、连接变化和原生操作分发 |
+| `backgroundControlProductsProvider` | 只读产品投影，组合设备事实和控制状态，不保存连接事实或输出授权 |
+| `BackgroundDeviceControlBridge` / `BackgroundControlHost` | 传递账号代际、产品快照及精确连接控制回调，执行窗口命令 |
+| Android 产品控制区 | 按 7.7 采用相同尺寸区块，ONE 在上、MIO 在下纵向排列，MIO 单个“吮吸”按键居中；按快照绑定连接状态及通道操作 |
+| `FloatingControlManager` | 管理唯一窗口的显示、隐藏、拖动、吸边、展开收起及多个产品区块 |
+| ONE / MIO Controller 状态与输出服务 | 处理各产品的强度状态、预设波形和 `preset` 输出，消费 Device 授权、仲裁及提交结果 |
+
+<br>
+
+**验收约束**
+
+- 仅 ONE、仅 MIO、双产品和无连接四种组合的入口、面板符合产品表；从任一可用入口开启所得内容一致。
+- 切换或销毁入口页面不关闭窗口、不改变目标；断开一个产品保留区块并禁用控制，另一个仍可控制。
+- 权限拒绝、取消、重复通知、授权期间断开或账号变化均正确收敛，无重复窗口或错误退后台。
+- 权限说明阶段的 rebuild / 重复订阅只展示一次；确认先切阶段再跳设置，等待系统授权时不重弹，返回未授权或设置跳转失败回到 `off`；旧弹窗的确认 / 取消及重复恢复事件不覆盖当前阶段。
+- 协调器不持有 `BuildContext`；权限 UI 的重复订阅和迟到确认不重复弹窗、不恢复失效开启。仅发起页面销毁时，授权返回仍由存活的应用级宿主链路处理；权限宿主实际销毁时取消本次权限开启并回到 `off`。
+- 验收区分说明阶段 / 系统设置等待阶段的宿主销毁、普通产品页销毁、确认后正常关闭弹窗、进入 `activating` 后的宿主释放及旧代次销毁通知；取消后的迟到授权成功不得恢复开启。
+- 单产品 / 全部产品断开均保留已展示区块，按连接状态禁用控制并拒绝旧会话操作；连接中、断开中和重连均在原区块更新。全部断连不关闭窗口，重连不恢复旧强度或输出；窗口关闭后旧区块不跨开启保留。
+- 首帧发出至附着成功、附着后至退后台完成两个时间段，分别覆盖新增连接、断连、会话替换及强度变化；附着后立即补同步最新完整状态，`activating` 期间继续同步，入口产品断连不再取消已开始显示的窗口。
+- ONE 两通道与 MIO 单通道操作互不串设备；目标强度立即同步，明确输出拒绝或失败后由共享状态统一修正，UI 不长期保留已失败且无有效授权的正强度。
+- 控制页状态变化能同步到窗口，窗口操作经确认后能同步回控制页；打开窗口不改变预设或强度。
+- 返回 App 关闭窗口和开关，后续退后台不自动显示；清理中不接受重复开启，清理完成后可由用户重新开启。设备重连不恢复缓存强度，旧账号和旧连接操作仍被拒绝。
+- 同一对象多次开启始终只保留一个浮窗；重复显示不重复附着，关闭确认前不能再次开启。旧开启代次的点击、同步、关闭和返回 App 回调即使晚于重新开启到达，也不得修改或关闭当前浮窗。
+- 普通返回 App、权限返回和开启导致的生命周期过渡分别覆盖；退出账号时窗口清理失败仍继续设备安全清理。
+
+<br>
+<br>
+
+### 2.16 悬浮控制产品投影 `backgroundControlProductsProvider`
+
+`backgroundControlProductsProvider` 是 Controller 应用层的只读派生 Provider，输出受支持 ONE / MIO 的不可变候选列表 `List<BackgroundControlProduct>`，包含未连接产品的状态。它将各产品连接视图、Device 的连接及能力事实与 Controller 控制状态组合为展示数据；输入变化时重新计算，结果与入口来源、当前页面、悬浮开关和系统授权状态无关。coordinator 首次显示只选已连接候选，此后保留本次已展示成员并补入新增连接；候选列表不等于每次都展示全部受支持产品。
+
+**输入、输出与依赖**
+
+| 输入 | 用途 |
+| --- | --- |
+| `deviceConnectionRuntimeCatalogProvider` | 获取当前运行时连接及其 `product`、`logicalDeviceId`、`connectionSessionId`，不以产品连接历史代替在线事实 |
+| 各产品 Controller 连接视图 | 获取 `DeviceConnectionStatus`，区分未连接、连接中、断开中、已连接；不以 runtime 是否存在单独推断完整连接阶段 |
+| `deviceContextProvider(logicalDeviceId)` | 获取 Device 已确认的产品能力和支持通道，不根据名称或页面类型猜测能力 |
+| `deviceTargetProvider(logicalDeviceId)` | 投影精确设备目标的当前可用性及原因，不取得输出授权 |
+| ONE / MIO Controller 状态 | 获取各产品当前强度和控制结果，按精确连接会话关联展示数据 |
+| `ControllerProductPresentationOrderProvider` | 按统一产品顺序排列区块，不使用入口产品、最近连接时间或回调顺序排序 |
+
+```text
+产品连接视图 / RuntimeCatalog ──► 连接阶段及当前精确会话
+Device Context / target ─► 产品能力及目标可用性
+ONE / MIO 控制状态 ──────► 通道强度和控制结果
+统一产品展示顺序 ────────► 稳定区块顺序
+                 │
+                 ▼
+   backgroundControlProductsProvider
+                 │
+                 ▼
+   不可变 List<BackgroundControlProduct>
+                 │
+                 ▼
+   backgroundDeviceControlProvider
+     ├─ 首帧选取已连接产品，记录本次展示成员
+     ├─ 附着后立即补同步，activating / on 持续同步
+     └─ 断连保留原区块，新增连接补入成员，关闭后清空成员
+```
+
+`BackgroundControlProduct` 与其通道条目是展示数据契约，不持有 target、grant、播放器或可写控制对象。完整字段、数据来源和状态边界见 [9.6.2 产品区块模型](#962-产品区块模型-backgroundcontrolproduct) 与 [9.6.3 通道展示模型](#963-通道展示模型-backgroundcontrolchannel)。核心字段语义如下：
+
+| 字段 | 语义 |
+| --- | --- |
+| `productId` | 受支持的 `OmaoProductId`；在线身份须经 Device 确认 |
+| `displayName` | 产品控制区的展示名称 |
+| `connectionStatus` | `DeviceConnectionStatus`，供 UI 展示连接阶段，非已连接状态均不能控制 |
+| `logicalDeviceId`、`connectionSessionId` | 已连接时成对提供当前精确身份，用于状态关联和操作回传；其他连接阶段均为空 |
+| `channels` | 不可变通道列表；每条包含强类型 `WaveformChannel`、当前强度和按 Controller 规则映射的档位 |
+| `canControl`、`disabledReason` | 设备目标及能力是否具备操作条件；可用时原因为空，不可用时返回类型化原因供展示层映射文案 |
+
+<br>
+
+**投影规则与更新边界**
+
+- 按受支持产品配置提供 ONE / MIO 候选及各自当前连接状态；无连接时仍有不可操作的候选，但不能据此开启窗口。产品配置只提供产品标识和展示名称，在线资格、能力及精确目标必须来自当前 Device 事实，不以历史 binding 或窗口缓存补齐。
+- 仅 `connectionStatus == connected` 且具备有效当前精确会话时提供连接身份；连接中、断开中和未连接候选均清空控制身份，`canControl == false`，附带连接未就绪原因，`channels` 固定为空。已连接但能力无法确认时 `channels` 同样为空，展示具体不可用原因，不从旧窗口缓存补齐按键或档位。
+- 当前连接存在但能力上下文仍在加载、读取失败或目标暂不可用时，保留对应产品区块并表达具体不可用原因，不伪装成断开或支持全部通道。不能仅按 `readyOutputDevices` 过滤后把临时输出不可用的产品从面板移除。
+- 能力确认后，ONE 投影 `swing`、`vibration`，MIO 投影 `vibration`，并与设备实际支持通道取交集。未知产品、产品冲突或不支持的通道不得回退到另一产品或任意设备。
+- 强度来源是对应产品当前连接会话的 Controller 状态，不是硬件遥测值。重连后不能将旧 session 的非零强度关联到新条目；状态尚未归属新会话时按不可用表达，等待 Controller 完成状态对齐。
+- `canControl` 只表达操作前置条件，不保证后续授权或写入成功。投影不读取其他来源的 owner 身份来预测仲裁或禁止用户申请；当前预设操作的等待、拒绝和失败由 Controller 控制结果回传，不将拒绝直接解释为设备断开。
+- 连接新增、移除或会话替换，产品能力、目标可用性、通道强度和相关控制结果变化时重新计算。按展示字段做语义比较，忽略不影响面板的遥测变化和对象重建，避免无效的原生同步。
+- 输出列表和通道列表均不可变；投影不保存可变产品缓存。监听由消费者持有，产品页销毁不终止应用级协调器的订阅；账号切换后只消费新会话事实，不重放上一账号的区块或强度。
+
+<br>
+
+**与悬浮控制协调器的分工**
+
+| 事项 | 产品投影 | 悬浮控制协调器 |
+| --- | --- | --- |
+| 当前有哪些产品、通道、档位和不可用原因 | 从输入派生数据 | 消费数据并同步窗口 |
+| 权限、开关阶段、应用前后台 | 不参与 | 管理流程与状态 |
+| 单窗口开关与原生桥接 | 不管理、不调用 | 串行处理开启、同步和关闭，发送窗口命令 |
+| 原生调节操作 | 不处理写操作 | 校验精确会话后分发 Controller 操作 |
+| 断连 / 重连过渡 | 更新连接状态、清空无效控制身份并重算通道数据 | 保留本次成员区块，同步连接状态；全部断连也不关闭窗口 |
+| 本次窗口展示成员 | 不保存窗口成员或上次窗口缓存 | 首帧选已连接产品，之后补入新增连接；只记录产品标识，关闭后清空 |
+
+例如本次窗口已展示 ONE、MIO，ONE 断开后，投影将 ONE 更新为不可操作的未连接状态；协调器仍发送两个区块，MIO 继续可控。若本次仅展示 ONE，未连接的 MIO 候选不会自行出现在窗口中；MIO 后续连接成功才加入本次成员集合。读取投影本身不会显示、隐藏窗口或改变设备输出。
+
+投影不监听原生事件、不调用 MethodChannel、不请求权限、不主动读写 BLE、不申请或释放 grant，也不写 Repository、DAO 或用户偏好。账号 `SessionLease` 和悬浮控制阶段由协调器持有，全局开关、等待授权和开启中状态由阶段派生。
+
+<br>
+
+**验收约束**
+
+- 仅 ONE、仅 MIO、双产品、无连接时，各候选连接状态与通道集合正确且排序稳定；切换入口和全局开关不会改变投影内容，未连接候选不能用于首次开启。
+- 同一产品的强度或可用性变化只改变对应条目；断连更新连接状态并清空控制身份，重连替换精确会话，不显示旧会话强度。展示成员由 coordinator 选择，候选投影不记录窗口历史。
+- 上下文加载、读取失败、目标暂不可用、产品冲突均有明确表达，不误报断开、不猜测通道能力。
+- 账号变化不残留旧产品；与展示无关的遥测或语义相同的输入不触发额外窗口同步。
+- 单独读取或订阅投影没有权限请求、窗口命令、设备输出和持久化副作用。
+
+<br>
+<br>
+
 ## 3. 基础设施层
 
 ### 3.1 Bundled 官方目录加载器 `BundledOfficialCatalogLoader`
@@ -3870,9 +4306,10 @@ ControllerProductEntryFacts
 该状态的业务协调器是 preset 申请句柄的唯一持有者和取消者；两个页面只提交操作并订阅状态，页面 dispose 不取消共享申请。异步清理须核对请求身份、target 和意图代次，不能由旧回调取消新意图；详见 [Device 请求句柄的单一所有权](Device设备管理.md#26-设备控制)。
 
 - 状态包含用户意图、各产品和频道的波形及强度，以及按 exact target（`logicalDeviceId + connectionSessionId`）区分的请求、grant 和失败状态。用户意图与 Device 已授权事实分别保存；grant 和 session 仅为运行时引用，不持久化。
-- 用户启动或调整预设时，入口调用同一组件。组件立即发布启动中状态，以 `DeviceOutputOwner.preset` 逐 target 向 Device 申请；Device Policy 决定接管，组件不调用同步共鸣或 Story 的停止接口。各 target 独立获批、等待或失败，不假设多设备原子成功。
+- 用户启动或调整预设时，入口调用同一组件，立即更新目标强度并向各入口发布。组件在后台以 `DeviceOutputOwner.preset` 逐 target 向 Device 申请，`controlStatus` 表达执行进度；Device Policy 决定接管，组件不调用同步共鸣或 Story 的停止接口。各 target 独立获批、等待或失败，不假设多设备原子成功。
 - 获得与当前请求和 target 匹配的 grant 后才绑定相应波形生产者。组件持续订阅持有 grant 的 exact target 控制状态；进入交接、失权、会话失效或提交被拒绝时，停止对应生产者并丢弃绑定，按原因更新共享状态。旧 grant、旧订阅和迟到回调不得影响新请求或新 session。
-- UI 在用户操作时立即显示启动中；只有匹配 grant 获批才显示控制已开启。两个入口订阅同一结果，并可按 target 展示部分成功、被接管和失败原因；grant 不代表外设已确认物理动作。
+- UI 在用户操作时立即展示目标档位，正常异步授权过程不强制切换为等待界面；等待明显变长时才提示处理中。只有匹配 grant 获批才形成已授权事实，不能把即时档位显示作为已输出证明。Controller UI、Resonance 和浮窗消费同一目标及结果，并可按 target 展示部分成功、被接管和失败原因。
+- 明确失败的强度纠正由本协调器完成，覆盖首次申请拒绝、目标不可用、持有授权后失权及提交失败；无有效输出授权时清零该产品通道，按最新目标及请求身份处理，旧失败不能回滚新操作。不得只发布 `rejected` 却继续保留本次失败写入的正强度，也不得由各 UI 自行推断“实际值”。
 - 同一次用户启动遇到临时交接时可等待其完成并由 Device 重新仲裁；用户关闭、请求被替代、断连或 session 改变时取消等待，迟到获批必须释放且不得启动。被抢占或断连后的旧正强度不得仅因页面重建、设备恢复或状态回传而自动重新申请；重新启动需要明确用户操作。
 - 状态协调器只管理 preset 自身的意图、输出和 UI 投影；owner 优先级、停止顺序和 grant 有效性由 Device 负责。同步共鸣与 Story 的对应契约见 [输出来源控制状态](输出来源控制状态.md)。
 
@@ -4100,13 +4537,14 @@ ControllerEntryScreen
             ├─ ControllerProductPage(product: OMAO-ONE)
             │   └─ SingleChildScrollView
             │       ├─ ONE 状态卡
+            │       ├─ 悬浮控制入口（仅 Android）
             │       ├─ ControllerMotorWaveformCard(one-swing)
-            │       ├─ ControllerMotorWaveformCard(one-vibration)
-            │       └─ Android 后台控制卡（如适用）
+            │       └─ ControllerMotorWaveformCard(one-vibration)
             │
             ├─ ControllerProductPage(product: OMAO-MIO)
             │   └─ SingleChildScrollView
             │       ├─ MIO 状态卡
+            │       ├─ 悬浮控制入口（仅 Android）
             │       └─ ControllerMotorWaveformCard(mio-vibration)
             │           └─ 使用 MIO scope 的已提交 vibration 目录；
             │               预设选择/配置本地可用，强度下发独立受 Device target 门禁
@@ -4208,7 +4646,7 @@ ControllerEntryScreen
 
 控制器页是用户选择常用波形、调整强度、连接设备和进入波形编辑的主入口。页面不直接访问数据库；它订阅控制器初始化状态以及波形、常用槽位读取结果，并随 Provider 状态自动刷新。
 
-`ControllerScreen` 是有连接历史后的产品分页容器：它将产品 `PageView` 与可选页码指示器交给 `ControllerPageShell`，并根据 `ControllerEntryScreen` 传入的产品集合创建对应 `ControllerProductPage`，再固定追加一页 `ControllerConnectDevicePage`。`ControllerProductPage` 持有某一产品的生命周期、设备连接意图、恢复流程和纵向滚动内容。
+`ControllerScreen` 是有连接历史后的产品分页容器：它将产品 `PageView` 与可选页码指示器交给 `ControllerPageShell`，并根据 `ControllerEntryScreen` 传入的产品集合创建对应 `ControllerProductPage`，再固定追加一页 `ControllerConnectDevicePage`。`ControllerProductPage` 持有该产品页面的加载、设备连接意图、配置恢复和纵向滚动内容；悬浮控制会话及其权限、应用生命周期决策由 2.15 的协调器管理。
 
 ```text
 ControllerScreen
@@ -4223,16 +4661,16 @@ ControllerScreen
 
 ```
 
-- `ControllerScreen` 是唯一的产品数量容器：按 `ControllerProduct.values` 固定顺序去重，创建“产品数 + 1”的横向 `PageView`，最后一页固定为新增设备页。因此只要存在一个历史产品就至少有两页并显示页码指示器；新增设备页不计入产品排序或去重。
+- `ControllerScreen` 是唯一的产品数量容器：按 `ControllerProductPresentationOrderProvider` 提供的产品顺序构建“产品数 + 1”的横向 `PageView`，最后一页固定为新增设备页。因此只要存在一个历史产品就至少有两页并显示页码指示器；新增设备页不计入产品排序或去重。
 - 它接收产品集合、产品页构造器、可选返回意图以及由 `ControllerEntryScreen` 门控后的 `ControllerProductPageFocusIntent`；不读取产品历史、设备状态、波形候选、强度、BLE、Repository 或播放器状态。
 - **连接成功定位：** `ControllerScreen` 是唯一持有 `PageController` 的组件。收到目标产品已存在于当前 products 的、尚未消费的 `successToken` 时，它定位到该产品页并记录 token 已消费；`ControllerEntryScreen` 在首帧交付后向连接流确认消费并清除该 token。相同 token 的普通 rebuild、手动横向翻页、历史刷新或页面实例重建均不得再次抢回页面。此规则同时适用于首次连接后创建容器，以及已有产品历史时从“新增设备”页或另一产品页重新连接。连接页、产品页、连接流和 Device 均不得直接导航或调用 `PageController`。
-- 初始页固定 ONE。新增产品只需补产品配置和内容映射，不能再新增按产品数量区分的页面容器。
+- 初始页由 `ControllerEntryScreen` 传入的入口焦点决定；连接成功聚焦按一次性 `successToken` 处理。新增产品通过产品配置和内容映射接入同一个分页容器。
 - 产品内容只根据 `ControllerProduct` 选择状态卡与电机卡片模型和数量，并持有自己的 `SingleChildScrollView`。各产品保有独立纵向滚动位置。
 - `ControllerScreen` 只负责产品分页和页码状态；固定视觉层由 `ControllerPageShell` 提供，`PageView` 位于其 AppBar 下方的 `Expanded` 内容槽。
-- `ControllerDeviceStatusCard` 保持“纯输入 + 连接意图回调”职责，但产品页负责选择具体状态卡实现。当前 ONE 使用既有卡片；MIO 可替换为不同信息或布局的卡片。产品历史表示可展示资格，BLE 在线/断开仍由对应产品页的连接流显示。
-- `ControllerConnectionFlowController` 仍只管理一份实际扫描/连接流程，不为 ONE、MIO 分别创建连接器。其状态携带已确认的 `connectedProduct` 与本次操作的 `operationProduct`；每次 `DeviceConnectionCompleted` 依据 exact runtime 的 confirmed product 发布递增的 `ControllerProductPageFocusIntent`，但不持有或操作 `PageController`。每个 `ControllerProductPage` 必须调用 `forProduct(productId)` 取得产品视图。非本产品的已连接设备、设备名称、电量、扫描候选与连接中状态一律投影为未连接，不能跨产品展示。
-- 从产品状态卡发起扫描时传入该产品的 `operationProduct`。已有另一产品连接时，当前页只提示用户先断开，不能抢占或隐式断开；确认 Profile 与发起产品不一致时，连接流主动断开并报出不匹配错误，不写绑定、产品历史或后端连接记录。新增设备末页不带产品意图，仍按实际确认产品处理。
-- `ControllerStrengthSlider`、波形槽位单元、编辑按钮等现有下层视觉组件可继续由通用卡片复用；它们不得新增产品识别、Repository 或 BLE 依赖。
+- `ControllerDeviceStatusCard` 接收展示数据并回传连接意图，产品页按产品配置提供名称、能力和状态。产品历史只表示页面可展示资格，在线事实由当前产品的 Device runtime 投影决定。
+- `ControllerConnectionFlowController` 统一编排用户发起的扫描 / 连接操作；Device runtime 目录可同时包含 ONE、MIO。每次 `DeviceConnectionCompleted` 根据精确会话的确认产品发布递增的 `ControllerProductPageFocusIntent`，但不持有或操作 `PageController`。产品页读取本产品连接视图，电量等状态按该产品精确设备查询；不能将某个全局 `connectedProduct` 字段当作全部已连接产品集合。
+- 从产品状态卡发起扫描时传入本产品意图。另一产品已连接不阻止当前产品连接，也不抢占或隐式断开另一产品；同产品数量上限由 Device 准入规则校验。确认 Profile 与发起产品不一致时，清理本次候选连接并反馈不匹配，不写入成功绑定或历史。新增设备末页不带产品意图，按实际确认产品处理。
+- `ControllerStrengthSlider`、波形槽位单元和编辑按钮等视觉组件由通用卡片组合；它们只接收展示输入与回调，不读取产品身份、Repository 或 BLE。
 - `ControllerPageShell` 的背景和 AppBar 不参与横向滚动；`PageView` 固定在其 AppBar 下方的 `Expanded` 区域。状态卡随各产品内容横向切换。
 - 容器不维护产品内容的滚动位置、设备状态、波形选中或强度等业务状态。每个 `ControllerProductPage` 自己创建 `SingleChildScrollView`，并构造本产品专属的 `ControllerDeviceStatusCard` 与电机卡片。
 
@@ -4242,20 +4680,21 @@ ControllerScreen
 
 调用方可通过构造参数提供产品集合、产品页构造器和可选的导航展示配置。页面控制器、当前页码和产品去重排序均为内部状态，调用方不得直接控制或持有它们。
 
-| 构造参数 | 是否必填 | 当前行为与约束 |
+| 构造参数 | 是否必填 | 行为与约束 |
 | --- | --- | --- |
-| `products` | 是 | 当前账号可展示的 `ControllerProduct` 集合，至少含一个元素。`ControllerScreen` 按 `ControllerProduct.values` 固定顺序去重；当前为 ONE→MIO。产品页之后始终追加新增设备页。更新该参数后，组件按页面身份恢复当前位置：保留仍存在的产品页；当前在新增设备页且有新产品出现时跳到该产品；当前页失效时回到第一页。产品历史由 `ControllerEntryScreen` 持续监听并传入，容器本身不读取历史 Provider。 |
-| `productPageBuilder` | 是 | `Widget Function(BuildContext, ControllerProduct)`。对每个规范化后的产品创建一个 `ControllerProductPage`；构造器只负责“产品 → 页面”的映射，不得在其中决定产品排序、背景、AppBar 或产品页数量。当前入口映射 ONE/MIO 到 `ControllerProductPage(product: ...)`。 |
-| `connectDevicePageBuilder` | 是 | `Widget Function(BuildContext)`。只创建固定最后一页的新增设备内容；当前由 `ControllerEntryScreen` 的 `controllerConnectDevicePageBuilderProvider` 显式注入 `ControllerConnectDevicePage`。不得返回完整 `FirstConnectionScreen`，也不得决定产品排序、背景、AppBar 或页数。 |
-| `onBack` | 否 | 顶部返回按钮的导航意图。传入时只调用该回调；未传入时默认执行 `Navigator.of(context).maybePop()`。它不处理断连、扫描或产品切换。当前 `ControllerEntryScreen` 未覆盖，使用默认返回行为。 |
-| `title` | 否 | `OmaoAppBar` 标题，默认“控制”。当前入口未覆盖，保持默认值；不能作为产品标题或分页标题使用。 |
-| `backSemanticsIdentifier` | 否 | 返回按钮的稳定无障碍/测试标识，默认 `controller.screen.back`。当前入口未覆盖，保持默认值。 |
+| `products` | 是 | 当前账号可展示的 `ControllerProduct` 集合，至少含一个元素，按统一产品展示顺序传入。产品页之后始终追加新增设备页。更新后按页面身份保留仍存在的当前页；连接成功跳页只消费对应的 `successToken`，普通历史刷新或 rebuild 不抢占手动分页。当前页失效时按可用页面回退。产品历史由 `ControllerEntryScreen` 持续监听并传入，容器不读取历史 Provider。 |
+| `productPageBuilder` | 是 | `Widget Function(BuildContext, ControllerProduct)`，将 ONE / MIO 映射到 `ControllerProductPage(product: ...)`，不决定产品排序、背景、AppBar 或页数。 |
+| `connectDevicePageBuilder` | 是 | `Widget Function(BuildContext)`，由 `ControllerEntryScreen` 注入 `ControllerConnectDevicePage` 作为固定最后一页内容，不返回完整 `FirstConnectionScreen`，不决定排序、背景、AppBar 或页数。 |
+| `initialFocus` | 是 | `ControllerEntryScreen` 根据统一产品顺序及入口事实得出的初始焦点，映射为初次 `PageController.initialPage`；普通重建不重复应用。 |
+| `onBack` | 否 | 顶部返回按钮的导航意图。传入时调用该回调；未传入时执行 `Navigator.of(context).maybePop()`。它不处理断连、扫描或悬浮窗口开关。 |
+| `title` | 否 | `OmaoAppBar` 标题，默认“控制”；不能作为产品标题或分页标题使用。 |
+| `backSemanticsIdentifier` | 否 | 返回按钮的稳定无障碍 / 测试标识，默认 `controller.screen.back`。 |
 
-- `products` 至少包含一个 `ControllerProduct`。传入后容器会按 `ControllerProduct.values` 进行固定顺序去重，因此当前始终为 ONE 在前、MIO 在后；不能按最近连接时间、当前 BLE 在线状态或传入列表的偶然顺序决定首页。
-- `products.length >= 1` 时 `PageView` 始终创建，页数等于产品数加一，初始页为索引 0；最后一个索引永远是新增设备内容。当前页索引和 `PageController` 为内部实现细节，没有公共跳页 API。
+- `products` 至少包含一个 `ControllerProduct`，产品顺序由统一展示顺序 Provider 决定。产品排列与初始焦点分别处理：焦点由 `initialFocus` 决定，不用排序代替入口选择策略。
+- `products.length >= 1` 时创建 `PageView`，页数等于产品数加一，初始索引由 `initialFocus` 解析；最后一个索引是新增设备内容。`PageController` 为容器内部资源，外部只提交焦点或一次性导航意图。
 - 每个 `PageView` 子项是一份产品内容或固定新增设备内容。`PageView` 是外壳 `Expanded` 内容槽中的唯一产品级横向滚动区，不包含背景或 AppBar；产品内容自己持有状态卡和独立 `PageStorageKey` 的纵向滚动容器，新增设备内容自己持有扫描/选择展示状态。`ControllerScreen` 不读取波形候选、强度、BLE 状态或编辑路由，也不解释卡片动作。
 - 每个产品页会被包装为稳定的 `ValueKey('controller.product.<storageCode>')`，供页面状态和测试定位；该 Key 不表示 BLE 在线状态或设备绑定。
-- 产品集合更新时，容器重新规范化产品顺序，并按“产品页 / 新增设备页”身份恢复焦点：仍存在的当前产品保留；当前为新增设备页且出现新产品时跳到该产品；重复已有型号时保持新增设备页；当前产品消失时回到第一页。账号切换、入口离开或产品集合刷新导致该页面重建，属于正常 Flutter 生命周期。
+- 产品集合更新时按页面身份保留仍存在的当前页；仅出现新产品不自动抢占分页，连接成功跳页必须消费对应的 `successToken`。当前页失效时回退到可用页面。页面重建或产品历史刷新不重置悬浮控制状态。
 - 未来新增产品时，只需新增 `ControllerProduct` 配置及“产品 → `ControllerProductPage`”的构造映射；新增设备页仍复用同一个 `ControllerConnectDevicePage`，不新增按产品数量区分的容器。
 
 <br>
@@ -4267,14 +4706,16 @@ ControllerScreen
   - 展示设备名称、电量、连接状态
   - 点击进入连接 / 断开流程
 
-内容：摇摆设置卡 + 震动设置卡
+状态卡下方（仅 Android）：悬浮控制入口
+  - ONE / MIO 共用入口组件，按所在产品显示连接可用性
+  - 未连接提示“当前产品未连接”，已连接入口同步全局开关
+  - 向 coordinator 转发用户意图，权限说明由 UI 展示宿主呈现
+
+内容：本产品的电机波形卡（ONE 摇摆 + 震动；MIO 单路震动）
   - 按频道展示最多三页、每页四个常用波形
   - 选择波形后向设备发送对应信号
   - 调整各频道强度
   - 点击设置进入对应频道的波形编辑页
-
-底部（Android）：后台控制开关
-  - 未连接、剧情模式或权限未授予时给出对应提示
 
 多设备页面：左右滑动切换设备
 ```
@@ -4307,10 +4748,8 @@ ControllerScreen
 `ControllerDeviceStatusCard` 是产品内容纵向滚动区域顶部的设备蓝牙状态展示组件。它接收父页面从 `ControllerConnectionFlowState` 取得的设备名称、电量和 `DeviceConnectionStatus`，显示当前连接状态与单个主操作按钮；它不是扫描页、设备选择器或 BLE 服务，不直接读取 Provider、发起蓝牙调用或写入设备绑定。
 
 ```text
-ControllerConnectionFlowState（唯一真实连接）
-  ├─ connectedProduct / operationProduct
-  ├─ deviceName / batteryLevel / connectionStatus
-  └─ forProduct(productId)
+Device RuntimeCatalog + 当前连接操作状态
+  └─ 本产品连接视图 + 本设备状态查询
              │
              ▼
 ControllerProductPage
@@ -4325,27 +4764,26 @@ ControllerDeviceStatusCard
 onConnectionTap 回到 ControllerProductPage
   ├─ 本产品 disconnected ─► startScan(targetProduct: productId)
   ├─ 本产品 connecting ───► 忽略重复点击
-  ├─ 本产品 connected ─────► disconnect()
-  └─ 另一产品 connected ───► 提示先断开，不抢占连接
+  └─ 本产品 connected ─────► 按 logicalDeviceId 请求断开本产品
 ```
 
 - 卡片仅负责设备名称、电量、状态胶囊、状态图标和按钮的视觉与无障碍呈现；`controller.connection.status` 与 `controller.connection.toggle` 是对应的语义标识。设备名称可来自当前连接设备、设备信息回调或历史绑定回填；卡片本身不判断来源。
 - `connecting` 时卡片内部启动旋转动画，同时禁用按钮，防止同一连接请求被重复提交。状态切换离开 `connecting` 时停止并重置动画。
 - 点击意图由 `ControllerProductPage._handleConnectionTap` 解释：未连接以当前产品为意图启动扫描，已连接请求断开；扫描、权限、设备选择、连接超时和错误 Toast 都属于 `ControllerConnectionFlowController` 与页面层，不能放进卡片。产品页不得直接使用未投影的全局设备状态。
-- 卡片不控制波形、强度、播放或 `WaveformPlaybackRegistry`。断连导致的强度清零、播放器停止和信号模式关闭由连接流、`ControllerStateNotifier` 与 `SignalModeNotifier` 的监听链路处理。
+- 卡片不控制波形、强度、播放或 `WaveformPlaybackRegistry`。断连由 Device 发布精确会话失效，Controller 产品状态及预设输出组件处理强度清零、播放器停止和授权清理；浮窗区块及开关由悬浮协调器更新。
 
 <br>
 <br>
 
 #### 7.3.2 电机波形卡 ControllerMotorWaveformCard
 
-现有卡片视觉已抽为 `ControllerMotorWaveformCard`，ONE 页面及 MIO 的单电机占位页均直接使用它。它复用的是卡片视觉与无障碍骨架；只有 `ready` 状态才按产品内容传入的数据显示波形槽位、强度控件和设置入口，**不**复用 ONE 的 `WaveformChannel`、双通道状态或 BLE 输出。
+`ControllerMotorWaveformCard` 提供单电机卡片视觉与无障碍骨架。ONE 以 `one-swing`、`one-vibration` 创建两张卡，MIO 以 `mio-vibration` 创建单张卡；`ready` 状态按本产品数据显示波形槽位、强度控件和设置入口。各产品状态、配置 scope 和控制回调独立绑定。
 
 **组件职责。** `ControllerMotorWaveformCard` 是单个电机的纯 UI 组件。它接收已准备好的展示模型，渲染标题、说明、波形槽位、卡片内页码、选中态、强度和设置入口，并将用户意图经回调返回父级。它不读取任何 Provider，不持有产品、频道、BLE、Repository、播放器或编辑路由依赖，也不自行决定 MIO 是否可控制。
 
 ```text
 父产品内容页
-  ├─ 解析产品与现有业务状态
+  ├─ 组合本产品候选、连接与共享控制状态
   ├─ 构造 MotorWaveformCardViewModel
   ├─ 传入 UI 回调
   ▼
@@ -4357,7 +4795,7 @@ ControllerMotorWaveformCard
   ├─ 仅回调用户意图
   ▼
 父产品内容页 / 对应 Application 层
-  └─ 选择、强度、编辑、提示或未来 MIO 动作
+  └─ 按产品处理选择、强度、编辑和提示
 ```
 
 <br>
@@ -4379,9 +4817,9 @@ ControllerMotorWaveformCard
 **状态和交互**
 
 - `loading`：显示卡片占位，不显示可点击波形、强度或设置操作；不因页面重建丢失父级正在等待的状态。
-- `ready`：显示传入的波形分页、选中态和已授权的强度/设置操作。卡片内横向翻页只改变自己的视觉页；选择波形、修改强度和点击设置仅回调给父级。
+- `ready`：显示传入的波形分页、选中态及各操作的可用性。强度操作提交用户请求，是否取得输出授权由 Device 决定，不能以尚未获 grant 禁止用户申请。卡片内横向翻页只改变自己的视觉页；业务操作均回调父级。
 - `disabled`：展示产品已知但当前不可操作的原因和禁用语义；可以显示静态摘要，不能触发任何业务动作。
-- `unavailable`：展示该产品能力尚未接入或数据不可用的说明；MIO 当前阶段使用此状态或 `disabled`，不渲染假的 ONE 波形/强度数据。
+- `unavailable`：展示能力上下文或控制数据不可用的具体原因。MIO 按自身候选、连接及控制状态展示 `ready`、`disabled` 或 `unavailable`，不能因产品类型固定为占位状态。
 - 仅卡片内部的 `PageController`、当前视觉页和动画可以是 Stateful；这些状态不得写库、不得进入 `ControllerUiState`，也不得跨产品共享。
 
 <br>
@@ -4418,28 +4856,31 @@ MotorWaveformCardViewModel
 
 - 卡片可继续在内部持有仅用于视觉翻页的 `PageController`，但不得把该页码、选中态或强度写回业务层；所有动作仍经回调由产品内容页解释。
 - `cardId` 必须由产品页显式传入，不能由标题或 `WaveformChannel` 推导。语义 Key 随 `cardId` 生成，例如 `controller.waveform.mio-vibration.item.<page>.<index>`，避免 MIO 与 ONE 震动发生无障碍和测试定位冲突。
-- ONE 产品内容把既有 `ControllerPresetCandidates`、`ControllerUiState`、`ControllerStateNotifier` 和编辑路由适配成两份卡片模型；现有波形选择、强度、设置入口和 BLE 行为保持原样。
+- ONE 产品内容将本产品候选、选择 / 强度状态和编辑路由适配为两份卡片模型，选择及强度操作进入共享预设控制接口，输出按 Device 授权结果执行。
 - MIO 产品内容仅提供 MIO 自己的卡片模型，并从 MIO scope 读取已提交的 vibration 候选和常用槽位。它与 ONE 一样按三页、每页四格的 `FavoriteSlot.page/index` 规则展示最多 12 个预设；选中和点击必须回映射到同一 slot，不能将后页位置按首行索引处理。目录成功后预设可见、可本地选择且可进入 MIO scope 配置；只有强度下发需要对应 MIO runtime target 已连接且可输出。不得临时把 MIO 映射为 ONE 的 `WaveformChannel.vibration`，也不得调用 ONE 的编辑、强度、播放器或 BLE 输出链路。
-- 硬编码 `swing|vibration` 的语义标识、按频道推断标题/动作、以及“必有双频道候选与强度”的输入假设已移除。ONE 页面已经显式传入 `one-swing` / `one-vibration`；最终仅由 `ControllerMotorWaveformCard` 维护卡片布局，避免两套 UI 分叉。
+- 语义标识以显式 `cardId` 为准，标题和动作由父级传入；卡片不假定每个产品必有两个通道。ONE / MIO 使用同一卡片布局和不同的展示数据。
 
 <br>
 <br>
 
 #### 7.3.3 产品内容容器 `ControllerProductPage` 及 `SingleChildScrollView`
 
-`ControllerProductPage` 是 `PageView` 的单个产品容器。它直接持有产品自己的 `SingleChildScrollView`，并在其中依次渲染：
-1. ONE 专属 ControllerDeviceStatusCard
-2. 摇摆卡
-3. 震动卡
-4. Android 后台控制卡（仅 Android）
+`ControllerProductPage(product: ...)` 是 `PageView` 的单个产品容器，负责本产品的数据订阅、内容展示和用户意图转发。它直接持有产品自己的 `SingleChildScrollView`，并在其中依次渲染：
 
-ONE 滚动容器使用稳定的 PageStorageKey('controller.product.one.scroll')，多产品分页保留独立滚动位置记忆。滚动容器是产品页面的一部分，不属于 `ControllerScreen` 的固定视觉层。它的固定结构为：
+- 当前产品的 `ControllerDeviceStatusCard`。
+- `ControllerBackgroundControlCard` 悬浮控制入口（仅 Android），固定在设备状态卡下方；未连接时保留入口并提示“当前产品未连接”。
+- 本产品电机波形卡：ONE 为摇摆、震动两张，MIO 为单路震动一张；候选加载或失败时在该区域展示占位或恢复内容。
+- 产品专属的可选附加内容。
+
+各产品滚动容器使用稳定的 `PageStorageKey`，多产品分页保留独立滚动位置记忆。滚动容器是产品页面的一部分，不属于 `ControllerScreen` 的固定视觉层。它的固定结构为：
 
 ```text
 产品内容(product)
   └─ SingleChildScrollView（该产品独立 controller / PageStorageKey）
       └─ Column
           ├─ 产品专属 ControllerDeviceStatusCard
+          ├─ 间距
+          ├─ ControllerBackgroundControlCard（仅 Android）
           ├─ 间距
           ├─ ControllerMotorWaveformCard × 产品电机数
           └─ 产品专属的可选附加卡片
@@ -4450,9 +4891,130 @@ ONE 滚动容器使用稳定的 PageStorageKey('controller.product.one.scroll')�
 - 纵向滚动通知、渐变遮罩或吸顶等视觉效果只能消费当前产品页自己的滚动位置；不得回写 `ControllerUiState`、产品历史或 BLE 状态。
 - 内容超出视口时由该容器负责滚动；内容不足一屏时仍保留相同的顶部顺序和内边距。产品页不得嵌套第二个可滚动主视图，避免与横向 `PageView` 的手势竞争。
 
-ONE 与 MIO 都由同一个 `ControllerProductPage(product: ...)` 类创建，但每个实例在内部按产品选择不同的 `PageStorageKey`、状态卡和卡片列表。MIO 创建单张 `mio-vibration` 卡，候选和编辑均严格使用 `ConfigurationScope.omaoMio`；离线时仍展示已提交目录并允许本地选择/配置，只有强度因不存在可下发的 MIO Device target 而不可操作（当前通用卡不渲染滑杆）。MIO 不复用 ONE 的状态、候选、编辑路由或 BLE 输出回调。设计资源尚未交付时，允许其使用通用卡片的既有震动图标维持布局，但不得将该图标登记为 MIO 专属资源。
+<br>
 
-Widget 测试以 `controller.screen.internal-app-bar-keeps-background-fullscreen` 验证统一完整页面的背景与 AppBar，以 `controller.screen.renders-single-product-page` 和 `controller.screen.orders-and-pages-products` 验证分页结构及顺序；产品页的波形、强度、编辑、断连和滚动行为由 `controller_product_page_test.dart` 的既有回归覆盖。测试不得通过 Widget 层级或像素位置推断产品业务。
+**悬浮入口的数据与操作契约**
+
+页面按 `product` 取得本产品的连接视图，同时订阅 `backgroundDeviceControlProvider` 的阶段及展示反馈。两者分别回答“当前卡片是否可用”和“全局悬浮控制处于什么阶段”，不能用固定的 ONE 连接状态驱动 MIO，也不能用另一产品在线代替本产品在线。
+
+| 页面输入 | 展示与操作约定 |
+| --- | --- |
+| 全局 `cleanupFailed` | 优先展示清理失败，说明区域打开重试 / 重启 / 暂不处理选择；不提交开启请求，也不要求本产品已连接 |
+| 本产品未连接且无全局清理失败 | 入口显示“当前产品未连接”，开关不呈现可操作的开启状态；点击只产生对应提示，不借用其他产品连接开启 |
+| 本产品已连接，全局 `off` 且具备开启前置条件 | 展示关闭状态，点击向 coordinator 提交带入口产品身份的开启意图 |
+| 本产品已连接，全局 `on` | 展示开启状态，点击请求关闭同一个全局悬浮会话 |
+| 全局等待授权、开启或关闭中 | 显示当前阶段对应的等待 / 处理中状态，避免重复提交；授权取消由权限 UI 显式回传 |
+| 本产品连接存在但目标暂不可用 | 展示具体不可用原因，不能直接写成未连接，也不根据其他 owner 身份预测输出仲裁 |
+
+页面只将展示值和回调传给 [7.3.4 悬浮控制入口卡片](#734-悬浮控制入口卡片-controllerbackgroundcontrolcard)，最终是否允许开启由 coordinator 重新校验当前连接与精确会话。页面不缓存独立的悬浮开关，不自行决定窗口中的产品列表；面板数据由 [2.16 产品投影](#216-悬浮控制产品投影-backgroundcontrolproductsprovider) 提供，流程由 [2.15 协调器](#215-后台悬浮控制协调器-backgrounddevicecontrolprovider) 编排。
+
+```text
+本产品连接视图 + coordinator 阶段
+                 │
+                 ▼
+       ControllerProductPage
+                 │ 展示值与操作回调
+                 ▼
+  ControllerBackgroundControlCard
+                 │ 用户开启 / 关闭意图
+                 ▼
+   backgroundDeviceControlProvider
+     ├─ 复核入口产品与精确会话
+     ├─ 发布权限说明 / 操作反馈 → UI 展示宿主
+     │                            └─ 确认 / 取消回传等待授权的处理结果
+     └─ 调用 Bridge 执行权限和窗口流程
+```
+
+<br>
+
+**权限展示与页面生命周期边界**
+
+- 权限说明、Toast 和帮助内容属于 UI 展示。应用级 UI 宿主只在 `awaitingPermissionConfirmation` 消费一次说明请求，按账号及开启代次去重后回传确认 / 取消；`awaitingSystemPermission` 只等待设置结果，不触发说明。ONE / MIO 页面不各自监听并重复弹窗。
+- 权限说明宿主在 `dispose` 时通知 coordinator 取消仍绑定的权限流程，清除等待并回到 `off`；普通产品页 `dispose` 不发送此通知。关闭说明弹窗不等于销毁应用级宿主，确认后的正常弹窗退出不能被转换为取消。
+- 页面不直接调用 Bridge 查询系统悬浮权限、打开系统设置、显示 / 隐藏窗口或退后台。帮助入口可以导航到权限帮助页；实际授权流程仍由 coordinator 编排。
+- 系统设置返回、原生授权通知与普通返回 App 的处理经应用级链路进入 coordinator，不依赖某个产品页的 `resumed` 回调或 `mounted` 状态。原产品页卸载不等于用户取消授权；显式取消、连接会话失效和账号变化由 coordinator 处理。
+- 页面 `initState` 只建立本页所需订阅和资源，不重置全局悬浮开关；`dispose` 只释放本页订阅、滚动及视觉资源，不关闭窗口、不清除全局等待授权状态，也不释放共享预设输出申请。
+- 页面可以继续处理自身前台可见性、目录初始化重试、配置同步提示门控、编辑、设备选择和滚动。权限说明展示时参与 UI 弹窗互斥，避免叠加远程配置确认；互斥等待不取消或重复启动授权流程。
+- 断连后页面随本产品连接视图更新入口；已显示窗口保留对应产品区块，连接状态同步及旧回调失效统一由 coordinator 处理，全部断连也不自动关闭。页面不另设断连关闭监听，不在重连后恢复缓存开关或强度。
+
+ONE 与 MIO 都由 `ControllerProductPage(product: ...)` 创建，按产品选择独立的 `PageStorageKey`、状态卡和卡片列表。MIO 创建 `mio-vibration` 卡，候选和编辑使用 `ConfigurationScope.omaoMio`；离线时展示已提交目录并允许本地选择 / 配置，强度控件展示禁用状态和连接提示。已连接时通过 MIO 共享控制状态提交强度请求，由 Device 决定授权结果。各产品使用自身状态、候选、编辑路由及输出回调，视觉资源由产品展示配置提供。
+
+Widget 验收覆盖统一背景与 AppBar、单产品 / 多产品分页、独立滚动位置，以及产品页的波形、强度、编辑和断连行为；`controller_product_page_test.dart` 按公开状态与稳定语义标识断言。测试不得通过 Widget 层级或像素位置推断产品业务。
+
+悬浮入口验收覆盖 ONE / MIO 的本产品连接校验、设备卡下方布局、全局开关同步、处理中防重复操作、候选加载失败时入口保留、页面切换 / 重建 / 销毁不关闭窗口，以及权限说明的单次展示和确认 / 取消回传。另验证页面自身初始化恢复、配置同步门控和滚动位置仍按各自契约工作。
+
+<br>
+<br>
+
+#### 7.3.4 悬浮控制入口卡片 `ControllerBackgroundControlCard`
+
+`ControllerBackgroundControlCard` 是 ONE / MIO 共用的悬浮控制入口展示组件，组件路径为 [`controller_background_control_card.dart`](../../lib/features/controller/presentation/widgets/controller_background_control_card.dart)。它位于本产品设备状态卡下方，与状态卡、波形卡同处纵向滚动容器；由父页面决定仅在 Android 展示，候选目录加载或失败不影响入口保留。
+
+卡片展示标题“悬浮控制”、说明或状态提示、帮助入口以及开关 / 处理中表现。它接收父级准备好的展示状态和回调，不持有独立开关状态；设备在线事实来自本产品连接视图，全局阶段来自 coordinator，最终操作资格由 coordinator 在处理意图时复核。
+
+**公开输入与回调**
+
+展示数据使用 [9.6.6 `BackgroundControlCardViewModel`](#966-入口卡片展示模型-backgroundcontrolcardviewmodel)，操作回调由父页面单独传入。以下为语义契约，构造参数可按 Flutter 类型组织。状态使用单一展示枚举表达，避免 `isSwitchOn`、处理中、不可用等独立布尔值产生矛盾组合。
+
+| 输入 / 回调 | 含义与约束 |
+| --- | --- |
+| `cardId` | 父级显式传入的稳定展示身份，例如 `one`、`mio`，用于 Key、无障碍和测试定位；不用于推断业务产品或连接目标 |
+| `viewState` | `off`、`on`、`awaitingPermission`、`activating`、`closing`、`unavailable` 中的一种，由父级归约本产品连接及全局阶段得到 |
+| `statusText` | 当前说明或提示；不可用时必须有明确原因，未连接固定为“当前产品未连接”；不得暴露原始异常或桥接参数 |
+| `onSwitchTap` | 仅在 `off` / `on` 时回传切换意图；卡片不先行反转状态，不向回调隐式选择设备 |
+| `onUnavailableTap` | 不可用时触发说明提示，由父级或 UI 展示宿主呈现；不复用为开启请求 |
+| `onHelpTap` | 请求展示权限帮助，由父级导航或 UI 宿主处理；不查询权限、不直接打开系统设置 |
+
+主题色、圆角、字体和开关素材遵循页面的 appearance tokens。组件可消费主题展示配置，不读取连接、控制、权限或账号等业务 Provider。
+
+<br>
+
+**展示状态与交互**
+
+| 展示状态 | 视觉与文案 | 用户操作 |
+| --- | --- | --- |
+| `off` | 开关关闭，说明在其他应用上层使用设备控制 | 开关触发 `onSwitchTap`，由 coordinator 检查权限并开启 |
+| `on` | 开关开启，表示全局悬浮控制已开启 | 开关触发 `onSwitchTap`，请求关闭同一个全局会话 |
+| `awaitingPermission` | 开关尚未开启；说明阶段显示等待确认，设置阶段显示等待系统授权 | 不重复提交开启；只是卡片展示态，不触发权限说明弹窗 |
+| `activating` | 展示进度及“正在开启悬浮控制” | 不重复响应切换 |
+| `closing` | 展示进度及“正在关闭悬浮控制” | 不重复响应切换 |
+| `unavailable` | 开关关闭且不可切换，显示具体原因 | 说明区域触发 `onUnavailableTap`；开关不产生切换意图 |
+
+- 全局清理失败时优先展示 `unavailable` 和清理失败提示，说明区域可重新打开恢复选择。无清理失败且本产品未连接时，提示“当前产品未连接”；其他产品在线不使本卡片变为可操作的开启状态。
+- 本产品已连接时，各入口展示同一个全局阶段；ONE 的卡片操作不能使用 MIO 的连接身份，反向亦然。卡片只回传意图，产品身份由父页面显式绑定。
+- 全局关闭且本产品目标暂不可用时，展示对应原因；全局已开启且本产品仍连接时，关闭窗口的操作不需要设备输出授权，不能因输出暂不可用而阻止用户关闭。
+- 系统已授权不等于悬浮控制已开启，授权成功通知不能直接使卡片本地变为 `on`。显示成功、失败和取消均以 coordinator 回传状态为准。
+- 帮助入口在各阶段均可用；查看帮助不清除等待授权状态、不隐式开关窗口。弹窗互斥与授权取消由 UI 宿主及 coordinator 处理。
+
+<br>
+
+**数据流与职责边界**
+
+```text
+本产品连接事实 + 全局悬浮阶段
+              │ 父级归约
+              ▼
+       viewState / statusText
+              │
+              ▼
+ ControllerBackgroundControlCard
+    ├─ onSwitchTap ───────► page 转发 coordinator 开启 / 关闭意图
+    ├─ onUnavailableTap ──► UI 展示不可用原因
+    └─ onHelpTap ─────────► UI 展示帮助
+              ↑
+       coordinator 状态更新后重绘
+```
+
+卡片不读取 `backgroundControlProductsProvider` 生成面板列表，不持有窗口控制资源，不调用 Bridge、BLE、Repository 或设备控制 Notifier，不请求权限、不分发档位操作、不管理账号 lease 或窗口生命周期。组件挂载、卸载、重建和主题变化都不产生悬浮控制副作用。
+
+<br>
+
+**无障碍与验收约束**
+
+- 根节点、开关和帮助入口分别使用 `controller.background-control.<cardId>`、`controller.background-control.<cardId>.toggle`、`controller.background-control.<cardId>.help`，不可用原因使用 `.unavailable` 后缀，避免 ONE / MIO 同屏或预构建时定位冲突。
+- 可切换状态暴露开关的开启 / 关闭语义；处理中暴露进度及状态说明并移除切换动作；不可用开关暴露禁用状态，原因说明作为独立可操作区域，不能仅通过降低透明度表示不可用。装饰性图片不重复朗读。
+- 验收覆盖全部展示状态及回调边界、双入口状态同步、未连接不借用其他产品连接、不可用提示、重复点击抑制、帮助独立可用，以及主题和文字缩放下的布局。
+- 单独构建或重建卡片不触发权限查询、窗口命令、设备输出或持久化；用户点击后，在父级状态更新前不显示虚假的开启成功。
 
 <br>
 <br>
@@ -4639,24 +5201,48 @@ CustomWaveformEditorState
 <br>
 <br>
 
-## 8. Resonance 预设接入迁移
+### 7.7 Android 悬浮控制面板
 
-### 8.1 已完成的读取与选择链路
+展开后的单产品区块以 OMAO-ONE 面板 [`view_layout.xml`](../../android/app/src/main/res/layout/view_layout.xml) 为尺寸和样式基准，沿用其宽高、内边距、标题与连接状态区、按键规格及间距。OMAO-MIO 使用完全相同尺寸的区块，不因只有一个按键而缩窄或降低高度。
+
+以下按键布局适用于产品已连接且能力已确认的情况；离线或能力无法确认时按下述状态展示规则处理。
+
+| 本次窗口展示成员 | 布局与按键 |
+| --- | --- |
+| 仅 OMAO-ONE | 一个标准尺寸区块，保留摇摆、震动两个按键及其布局 |
+| 仅 OMAO-MIO | 一个与 ONE 宽高相同的区块，仅一个“吮吸”按键，在按键区域水平居中 |
+| OMAO-ONE、OMAO-MIO | 两个宽高完全相同的区块纵向排列，ONE 在上，MIO 在下；MIO 的“吮吸”按键在自身区块的按键区域水平居中 |
+
+**尺寸与可操作区域**
+
+- 新增 MIO 时，在 ONE 下方增加一个完整的同尺寸区块，整体宽度保持单产品面板宽度；各区块保持单产品高度及按键触控尺寸，不通过缩小两个产品区块适配双产品布局。
+- MIO 的“吮吸”按键沿用 ONE 单个通道按键的尺寸、样式及四档反馈，不拉伸占满两个按键的位置，也不保留可点击的空白占位。展示名称为“吮吸”，内部仍对应 MIO 的 `vibration` 通道，不新增控制通道或输出链路。
+- 按键只作用于所在产品及对应通道，标题、连接状态和空白区域不触发档位操作；同通道同步禁用遵循 9.3.3。“打开 App”和收起操作作用于整个唯一悬浮窗。
+- 已展示产品断连、连接中或断开中时，只保留原尺寸、原位置的区块、产品标题及连接状态，不显示通道按键、禁用按钮或旧档位；原按键区域不再具有点击动作。另一个产品的布局及操作资格不受影响。
+- 已连接但能力无法确认、`channels` 为空时，同样只显示区块、标题和连接状态 / 不可用原因，不根据 ONE / MIO 产品类型补画固定数量的按钮。重连且能力重新确认后，按最新 `channels` 恢复按键；已连接且能力已确认、仅目标暂不可用时，可保留对应通道按钮并禁用。
+- 展开位置按完整面板的尺寸约束在屏幕可用区域内。可用高度不足时允许内容纵向滚动，确保上下两个产品及打开 App、收起操作均可触达，不裁掉下方 MIO 区块或缩小按键。
+
+验收覆盖仅 ONE、仅 MIO 和双产品的尺寸一致性，ONE 上 / MIO 下的固定顺序，MIO 单键居中及独立触控区域，以及新增连接、离线 / 能力未知时保留区块但不显示通道按键、能力确认后恢复按键和屏幕可用高度不足时的操作可达性。上述布局由 Android 展示层实现，不向桥接快照增加像素尺寸或布局坐标字段。
+
+<br>
+<br>
+
+## 8 Resonance 预设
+
+### 8.1 预设读取与选择边界
 
 播放器的“使用预设”并没有独立的 resonance 波形库；它应始终展示并播放当前用户库中**已提交的常用槽位**。摇摆、震动候选都来自 `favorite_slots`，再按 `waveformId` 关联到 `waveforms`；官方与 custom 只要位于常用槽位中，均可作为预设。
 
-旧版 `PlayerBottomDevicePanel._showPresetSelection()` 曾在弹窗打开后立即后台 GET 两个远端频道，并直接写库再手动失效读取 Provider。该路径已删除：它会绕过初始化后的 `WaveformConfigSyncCoordinator`、远端 pending、hash/revision guard、用户确认和 `ControllerConfigurationReadRefresh`。
-
-迁移目标是：resonance 只消费“最后一次已提交的本地控制器配置”，远端发现、比较、确认、应用与上传只由控制器同步链路负责。播放器不会因为用户打开预设选择器而拉取远端或写入用户库。
+Resonance 只消费最后一次已提交的本地控制器配置。远端发现、比较、确认、应用与上传由控制器同步链路负责，远端应用须经过 pending、hash / revision guard 和事务校验。打开预设选择器只读取候选，不触发远端拉取、用户库写入或页面手动刷新发布。
 
 ### 8.2 读取与选择链路
 
-新增控制器侧只读派生组件 `FavoriteSlotPresetResolver` 与 `controllerPresetCandidatesProvider`：
+控制器侧通过只读派生组件 `FavoriteSlotPresetResolver` 与 `controllerPresetCandidatesProvider` 提供统一候选：
 
 - `FavoriteSlotPresetResolver` 是纯组件，输入完整 `Waveform` 集合和 `FavoriteSlot` 集合，按频道、`page`、`slotIndex` 生成有序候选；槽位引用缺失波形、频道不匹配、空名称、不可用内容或重复引用时不输出候选。历史坏数据的诊断和修复仍由初始化审计链路负责。
 - `controllerPresetCandidatesProvider` 首先等待 `controllerCatalogInitializationProvider.future`，再订阅 `waveformsProvider`、`favoriteSlotsProvider` 与读取刷新；输出两频道的 `AsyncValue<ControllerPresetCandidates>`。这允许 resonance 首次需要预设时通过**同一个 Provider**触发/合并控制器初始化，而不是自行调用 `ControllerCatalogInitializationCoordinator`。
 - 初始化成功后它只做读取派生，不访问 Repository，不执行修复、远端拉取或写库。初始化中的状态、初始化失败及“初始化成功但候选为空”必须作为三种不同的 UI 状态向上传递。
-- `ControllerStateNotifier` 与 `PlayerBottomDevicePanel` 共同复用 Resolver 的输出，避免当前“Notifier 内自行找默认项”和 Widget 内 `_favoriteWaveformsForChannel()` 的两套排序/筛选规则漂移。
+- Controller 共享选择状态与 `PlayerBottomDevicePanel` 消费同一 Resolver 输出，默认项、顺序和过滤规则一致；页面不自行重建另一套候选。
 
 ```text
 播放器首次需要“使用预设”
@@ -4691,7 +5277,10 @@ controllerPresetCandidatesProvider
 ControllerStateNotifier.applyPresetSelection(pair)
                          │
                          ▼
-WaveformPlayerService.update(...) → BLE 输出
+共享预设控制接口 → 逐设备申请 Device 授权
+                         │
+                         ▼
+匹配 grant 有效后，WaveformPlayerService → 逻辑帧提交 → Device / BLE
 ```
 
 选择仍是内存 UI 状态，不写常用槽、不创建 outbox。当前已选波形在读取刷新后仍位于对应频道候选中时保留，并用最新数据库内容替换；已失效时按同一有序候选回退到首项。两个频道独立：用户可以分别更换摇摆、震动波形；某频道没有候选时强度归零并显示该频道无可用预设，而不是从另一频道借用波形。
@@ -4735,4 +5324,434 @@ controllerPresetCandidatesProvider 自动得到新的已提交候选
 
 <br>
 <br>
- 
+
+## 9 Android 悬浮控制桥接契约
+
+本接口用于 Flutter 与 Android 原生悬浮窗之间通信，MethodChannel 名称为 `com.omao/background_control`。Flutter 侧适配器为 [`BackgroundDeviceControlBridge`](../../lib/core/platform/background_device_control_bridge.dart)，Android 侧由 [`BackgroundControlHost`](../../android/app/src/main/kotlin/com/erotouch/omao/BackgroundControlHost.kt) 接收命令、发送事件，并管理 [`MultiProductFloatingWindow`](../../android/app/src/main/kotlin/com/erotouch/omao/MultiProductFloatingWindow.kt) 的窗口及产品区块。
+
+应用全局只有一个悬浮窗，由一个 `FloatingControlManager` 持有可复用的 `FloatingWindow` 对象。返回 App 时关闭并清理浮窗，保留设备当前强度；确认视图移除后才接受下一次手动开启，之后退后台不自动恢复。窗口命令串行执行，每次开启使用新的 `activationGeneration`，对象复用与开启代次分别管理。
+
+接口只承载权限、唯一窗口的展示和用户操作。产品字段由 2.16 投影提供，本次展示成员、调用顺序及业务决策由 2.15 coordinator 管理，档位操作进入 Controller / Device 的预设输出链路。Android 不自行连接设备、持有 grant 或发送 BLE；page 和入口卡片不直接调用本接口。
+
+<br>
+
+### 9.1 账号身份与产品快照
+
+传输使用 MethodChannel 支持的 Map / List / 标量，Bridge 转换为强类型对象。必填字段缺失、类型错误或枚举值未知时拒绝对应消息，不以默认设备、默认通道或缓存身份补齐。
+
+显示和同步使用 [9.6.4 `BackgroundControlSnapshot`](#964-窗口快照-backgroundcontrolsnapshot)，字段如下：
+
+| 字段 | 类型与语义 |
+| --- | --- |
+| `sessionGeneration` | 整数，账号会话代际；失效账号的显示、同步、退后台和控制操作均被拒绝 |
+| `activationGeneration` | 正整数，当前账号内递增的开启代次；显示、同步、关闭、退后台及窗口操作回调均携带，上一代消息不能操作当前浮窗 |
+| `products` | 本次窗口成员的完整区块列表：首帧为当前已连接产品，之后补入新增连接，断连保留成员并更新状态；按统一产品顺序排列 |
+
+每个 `products` 条目包含：
+
+| 字段 | 类型与语义 |
+| --- | --- |
+| `productId` | 产品标识字符串，使用 `OmaoProductId` 的稳定序列化值 |
+| `displayName` | 产品展示名称，不用于识别设备或控制路由 |
+| `connectionStatus` | 稳定字符串 `disconnected` / `connecting` / `disconnecting` / `connected`，对应 `DeviceConnectionStatus` |
+| `logicalDeviceId` | 可空字符串；已连接时为当前 Device 逻辑设备标识，其他阶段为空 |
+| `connectionSessionId` | 可空正整数；已连接时为当前连接会话，与 `logicalDeviceId` 成对存在，其他阶段为空 |
+| `canControl`、`disabledReason` | boolean 与可空原因码，不可操作时表达原因 |
+| `channels` | 通道展示列表，包含 `channel`、`intensity`、`level`、`controlStatus`、`controlReason`；类型及序列化语义见 9.6.3 |
+
+产品、连接状态、通道、档位及可用性来自当前产品投影，展示成员由 coordinator 选择。已连接且能力确认后，ONE 展示两个通道，MIO 展示单路震动，实际列表须符合确认能力；Android 不根据标题、字符串后缀或入口来源推测通道和强度。非已连接区块只保留原尺寸区块、标题及未连接 / 已断开、连接中、断开中等对应状态，`channels` 为空，不显示通道按键或发送档位操作；能力无法确认时同样不显示通道按键。“未连接 / 已断开”是 `disconnected` 的展示文案，不另设可恢复的连接资格。显示前使用完整快照，附着后立即补同步；关闭时清除成员及区块缓存，重新开启只选择当时已连接产品。
+
+<br>
+
+### 9.2 Flutter → Android 方法
+
+Bridge 对外提供以下方法。权限查询和窗口显示返回 boolean，其他方法以 `Future<void>` 表达命令完成；产品列表用于显示与同步，设备控制是否成功由 Controller / Device 结果决定。
+
+| 方法 | 参数 | 执行与结果契约 |
+| --- | --- | --- |
+| `isOverlayPermissionGranted` | 无 | 查询系统权限，返回 boolean，不显示窗口；查询异常或非法结果视为检查失败，不据此继续开启 |
+| `openOverlayPermissionSettings` | 无 | coordinator 接受说明确认后先进入 `awaitingSystemPermission`，再调用此方法，返回 `Future<void>`；重复确认不重复跳转，跳转失败回到 `off` 并反馈 |
+| `showFloatingWindow` | `sessionGeneration`、`activationGeneration`、`products` | 校验账号、开启代次、权限和完整快照，使用唯一对象附着窗口成功后返回 true；同代次重复显示幂等，旧代次或关闭中请求被拒绝，失败不能退后台 |
+| `syncFloatingUi` | `sessionGeneration`、`activationGeneration`、`products` | 执行时读取最新投影及本次成员集合构造完整快照，仅对匹配代次、已附着窗口替换数据；附着后立即补同步，`activating` / `on` 均可同步，成功后完成 `Future<void>`。断连成员仍在列表内且不可操作；不隐式创建窗口，不发送排队前冻结的数据 |
+| `hideFloatingWindow` | `sessionGeneration`、`activationGeneration` | 清理匹配的待移除视图，先禁止交互，确认浮标 / 面板均已脱离后完成；重复清理幂等，失败或默认 5 秒超时报告给 coordinator。允许重试已失效账号 / 代次的遗留视图，但不能操作其他代次已显示的浮窗 |
+| `moveAppToBackground` | `sessionGeneration`、`activationGeneration` | 校验账号、代次、权限及已显示窗口后只发起一次退后台；观察到应用实际进入后台后才成功完成，不以启动 Home Intent 作为完成。等待默认 5 秒超时报告失败；期间已返回前台则取消，本次迟到结果不能恢复开启，详见 9.3.2 |
+| `invalidateSession` | `sessionGeneration` | 撤销账号代际并清理其浮窗，返回 `Future<void>`；失效账号不能再次显示或操作 |
+
+coordinator 按阶段归约开启、同步和关闭，窗口变更依序执行。`showFloatingWindow` 尚未完成时只记录变化，返回附着成功后立即执行补同步；等待 `moveAppToBackground` 结果时不阻塞后续同步或取消。关闭中不接受新的开启请求，也不排队自动重开；完成在途操作收尾、确认视图移除后，用户才能重新开启。同步不创建窗口，关闭期间停止安排新同步。原生窗口已存在时显示调用不创建第二个对象、不重复附着视图；视图移除失败时保留唯一对象及其视图引用并报告失败，不能靠丢弃引用再新建对象处理。
+
+Android 只保存当前账号、最新开启代次及其是否关闭；同账号下更旧的显示请求和已关闭代次不能重新附着窗口。相同代次可在有效期间幂等显示 / 同步；当前浮窗尚未确认关闭时，不接受不同代次的显示请求，即使其代次更大。确认关闭后重新开启必须使用递增代次。`invalidateSession` 负责整段账号会话撤销，允许清理该账号的当前浮窗，不需要多个窗口对象或实例注册表。
+
+产品仍连接但 `canControl == false` 时保留区块并展示原因。断连及连接过渡同样保留本次成员区块并禁用控制，全部产品断开不关闭窗口。正常同步不因连接数变零而发送空列表；意外收到空列表时原生停止接受档位点击并报告非法快照，由 coordinator 按窗口操作失败处理，不能恢复旧缓存控制。
+
+<br>
+
+### 9.3 Android → Flutter 事件
+
+Bridge 将下列事件转换为 [9.6.5 `BackgroundControlNativeAction`](#965-原生操作模型-backgroundcontrolnativeaction)，coordinator 消费强类型分支，业务层不直接读取原生 Map。
+
+| 事件 | 参数 | Flutter 处理 |
+| --- | --- | --- |
+| `onChannelLevelChanged` | `sessionGeneration`、`activationGeneration`、产品、精确设备连接、通道、目标强度 | 同通道一次仅有一条在途操作；Flutter 校验并处理目标强度，完成对应快照同步后返回 boolean 回执解除原生禁用，详见 9.3.3；回执不等待 BLE 授权或执行 |
+| `onOpenAppFromFloating` | `sessionGeneration`、`activationGeneration` | 原生验证操作所属代次仍有效后才返回 App，Flutter 再次校验并关闭浮窗；旧代次事件不得拉起 App 或触发关闭 |
+| `onOverlayPermissionGranted` | 无 | 仅在 `awaitingSystemPermission` 查询授权结果；说明确认阶段或无授权等待时不触发开启，也不弹说明，通知本身不代表校验已通过 |
+| `onFloatingWindowInvalidated` | `sessionGeneration`、`activationGeneration`、`reason` | 原生发现权限撤销、窗口异常脱离或窗口操作失败时先禁止交互再上报；coordinator 合并同代次事件，关闭清理，旧代次不影响当前窗口 |
+| `onFloatingHostVisibilityChanged` | `sessionGeneration`、`activationGeneration`、`visibility` | 原生上报应用实际 `background` / `foreground` 变化；coordinator 区分首次退后台与随后返回，不因仍为 `activating` 忽略返回事件 |
+
+档位操作的完整参数为：
+
+```text
+sessionGeneration
+activationGeneration
+productId / logicalDeviceId / connectionSessionId
+channel / intensity
+```
+
+账号、开启代次和设备连接身份在用户点击时捕获，不得在消息延迟处理时替换成复用对象上的最新代次或连接身份。原生只允许当前可操作区块产生档位事件，目标强度限定为 `0 / 33 / 66 / 100`；不可用区块及隐藏通道不发送控制操作。
+
+<br>
+
+#### 9.3.1 窗口失效发现与权限复查
+
+Android 统一负责权限及窗口附着事实的检测，coordinator 根据失效事实收敛业务状态。检查使用 `Settings.canDrawOverlays` 与预期浮标 / 面板的实际附着状态，不依赖单个“已授权”通知长期有效。
+
+| 检查时机 | 检查与处理 |
+| --- | --- |
+| 显示前、视图附着完成后 | 重新检查权限并确认视图附着；显示前未授权走授权流程，附着失败不能返回显示成功；已创建窗口后发现失效则上报失效事件 |
+| 展开 / 收起、更新面板和发送档位操作前 | 核对账号、开启代次、权限与当前模式应存在的视图；失败先停止交互，不继续发送档位操作 |
+| 视图异常脱离、窗口操作抛错 | 监听附着状态并捕获窗口操作异常，按主线程窗口变更完成后的预期模式判断，不吞异常伪装成功 |
+| 窗口显示期间 | 原生以默认 2 秒间隔调度一次权限及附着状态检查，覆盖 App 在后台且用户未操作时的权限撤销 / 窗口移除；只对当前代次检查 |
+| 应用恢复前台 | 原生复查权限及窗口状态；普通返回仍关闭浮窗，授权等待则按阶段查询结果，不能因权限仍在就自动重开 |
+
+检查在窗口成功附着后开始，包括尚在 `activating` 的显示阶段；关闭、失效、账号终止后停止调度，Activity 重建不得再启动第二个检查任务。该检查不读取 BLE、不启动 Flutter 侧高频轮询。
+
+`reason` 使用 `BackgroundControlWindowInvalidationReason` 的稳定值：`permissionRevoked`、`windowDetached`、`windowOperationFailed`。原生保留触发检查时的账号 / 开启代次，先使其不可交互，再发送一次失效事件；重复发现合并，不反复弹提示。权限通知不能代替当前权限查询。
+
+主动关闭以及展开 / 收起过程中预期的视图替换不算异常；窗口管理器按当前展示模式核对，不能把临时移除浮标误判成整个浮窗失效。系统短暂遮挡、页面失焦或普通可见性变化也不等于窗口脱离。
+
+coordinator 仅处理匹配账号和开启代次的失效事件，在 `activating` / `on` 均立即进入关闭清理；已在 `closing` / `cleanupFailed` 时合并处理，不启动第二次清理。清理成功进入 `off`，失败使用既有重试 / 重启 / 暂不处理选项。窗口失效本身不代表设备输出失败，不直接清零产品强度、不自动恢复浮窗。
+
+<br>
+
+#### 9.3.2 首次退后台与启动期间返回竞态
+
+本次开启在 coordinator 内部记录三个事实：是否已请求退后台、是否已观察到首次实际后台状态、此后是否已返回前台。它们绑定当前账号及开启代次，不属于入口 UI 状态，也不使用固定时间窗口猜测来源。
+
+| 事件顺序 | 处理规则 |
+| --- | --- |
+| 窗口附着成功，最新状态补同步完成后请求退后台 | 保持 `activating` 并继续同步产品变化；原生只在代次仍有效时执行退后台，不重复发送 Home Intent |
+| 观察到首次实际进入后台 | 记录已进入后台；还须等退后台命令成功完成并复核最新事实，才可进入 `on` |
+| 已进入后台，命令尚未完成时用户返回前台 | 记录已返回并使本代次停止接受操作，立即关闭清理；`activating` 不能屏蔽该返回，迟到成功结果丢弃 |
+| 命令已完成，用户随后返回前台 | 正常关闭浮窗，后续退后台不恢复 |
+| 未观察到实际进入后台，命令失败或默认 5 秒超时 | 取消开启并清理，不停留在 `activating`，不自动再次退后台 |
+
+原生观察应用整体前后台变化，而非将单个 Activity 的 `onPause`、弹窗失焦或 Activity 替换直接视为退后台。权限设置往返按权限阶段处理，不计为本次显示后的首次退后台。原生在主线程按实际观察顺序发送 `onFloatingHostVisibilityChanged`，Bridge 串行投递；coordinator 归并应用级生命周期的重复事实。
+
+“已返回前台”在当前代次内一旦成立就不能被迟到的后台事件、窗口显示结果或命令完成结果清除。原生取消该代次尚未执行的退后台请求，执行副作用前再次复核；已发出的系统请求不假设可以撤回，但取消后不得重发。回调完成点必须核对账号、开启代次和返回事实，不能只检查 `phase == activating`；迟到结果不能重新亮起浮窗开关或发起新的退后台调用。
+
+<br>
+
+#### 9.3.3 档位连续点击与同步互斥
+
+Android 按账号、开启代次、精确连接和通道管理短暂的本地同步中状态。同一通道在一次点击到 Flutter 回传完成期间禁止重复点击，避免按旧档位计算出相同目标值。
+
+1. 用户点击时，原生从最新 Flutter 快照计算下一档，先将该通道标为同步中并禁用，再发送一次 `onChannelLevelChanged`。同步期间点击直接忽略，不排队、不累计，也不继续循环本地档位。
+2. Bridge 将本次调用交给 coordinator 的异步处理入口，不能只投递到事件流后立即返回完成。coordinator 校验身份并立即更新共享目标强度，再将强制响应同步任务及本次回执上下文入队；此时不预先构造快照。任务实际发送时复核账号 / 开启代次，读取最新完整投影后构造并发送快照；即使目标值未变化或前置校验拒绝，也要在窗口仍有效时响应，不能依赖投影变化才触发同步。
+3. 原生确认应用该快照、`syncFloatingUi` 成功完成后，Flutter 才完成此次 `onChannelLevelChanged` 的 MethodChannel 回执。boolean 为 true 表示目标操作已接受且展示同步完成，false 表示前置校验拒绝；它不表示 BLE 已获授权或硬件已执行，授权与输出仍异步收敛。
+4. 原生仅由本次调用绑定的完成回调解除对应通道禁用，使用已同步的最新档位作为下次点击起点。其他产品快照、普通周期同步或后台授权进度不能提前解除禁用；账号、开启代次或连接已变化时，旧回执直接丢弃。
+5. 等待回执默认最多 5 秒，由 Bridge 配置。调用失败、快照同步失败或超时后不重发原档位操作，也不直接解锁并按旧值继续点击；将当前浮窗按 `windowOperationFailed` 上报失效并关闭清理，反馈“同步失败，请重新开启悬浮控制”。清理失败仍使用重试 / 重启 / 暂不处理选项。
+
+该禁用只覆盖原生与 Flutter 的一次状态同步，不等待 Device 授权结果，也不强制为每次正常点击展示加载动画。可立即展示触压 / 禁用反馈；目标档位按 Flutter 快照更新。其他通道、收起和“打开 App”不受此通道锁影响，窗口关闭、失效或对应产品断连时清除本地同步状态。
+
+MethodChannel 自身的调用完成回调关联本次请求，无需新增档位操作编号或快照修订协议。本地同步中状态属于原生交互资源，不写入 `BackgroundControlChannel`、入口卡片状态或数据库。
+
+双方以异步调用完成上述回传，不阻塞 Android 主线程或 Flutter 事件循环。投影订阅可对语义相同的数据去重，但本次档位请求的响应同步不能省略，否则拒绝、同值操作或被其他入口覆盖的操作可能一直无法解除禁用。
+
+强制响应同步的是执行发送时的全局最新展示状态，不是此次点击发生时或写入目标时的快照。等待队列期间其他通道、其他产品或 Controller / Resonance 入口的更新必须一并包含；本请求的完成回执仍只解除自身通道的禁用，不能回放原目标值覆盖后来操作。若任务所属账号或开启代次已结束，任务及旧回执按失效处理，不能改填新代次继续发送。
+
+<br>
+
+### 9.4 状态回传与失败处理
+
+- 原生发送档位操作后，共享 Controller 立即更新目标强度并通过产品快照同步到面板；UI 以该目标值即时反馈，正常链路不等待授权或提交回执才改变档位。`controlStatus` 记录后台执行进度，仅在等待明显变长时提示处理中。
+- 9.3.3 的同通道禁用仅等待这次 Flutter 目标状态同步回执，不等待 `controlStatus == granted`。明确授权失败后的强度修正继续由共享 Controller 统一发布，不由原生锁状态决定。
+- `intensity` 是用户目标值，不是硬件确认值；Bridge 调用完成、Controller 接受动作或目标档位变化均不证明外设已执行。正常成功保持目标展示，明确失败后由共享 Controller 先修正强度和结果，再通过快照统一更新各入口，Android 不自行选择回滚值。
+- 首次 `requesting → rejected / unavailable` 与已授权后的失权 / 提交失败都必须收敛。当前 Controller 已无有效输出授权时通道强度归零，不自动恢复旧输出；临时等待不按失败清零，旧请求失败不能覆盖后续有效操作。Device 拒绝原因不能一律压成“未连接”。
+- coordinator 仅在开关开启、账号、开启代次及精确连接仍有效时分发原生控制。断连后立即拒绝原连接操作，重连使用新的 `connectionSessionId`；同账号、同连接下重新开启也须拒绝上一开启代次操作。
+- `PlatformException`、`MissingPluginException`、非法返回值等由 Bridge 转换为 coordinator 可识别的命令失败，不能吞掉异常后按成功继续流程。原因区分权限拒绝、Activity 不可用、窗口操作失败、账号失效、参数非法和平台不支持，UI 映射为简短提示。
+- `Future<void>` 成功完成只表示对应窗口命令执行完成，不表示硬件执行成功；平台拒绝或执行失败以异常结果通知 coordinator。权限检查失败不继续开启，显示 / 退后台失败进入关闭清理，不能将阶段设为 `on`。
+- 清理失败或默认 5 秒超时后进入 `cleanupFailed`，立即关闭业务开关并拒绝控制操作；向用户提供“重试清理 / 重启 App / 暂不处理”，关闭提示等同暂不处理。成功清理或完整重启前不接受新开启，但不阻塞其他功能；账号退出的设备清理继续执行。
+- 开启失败或授权取消时关闭并清理浮窗，清理完成后恢复关闭状态，不自动重试开启。用户返回 App 后再次退后台同样不恢复浮窗，需要重新点击开启。
+- iOS 不展示此入口，不模拟悬浮窗口成功。账号退出时窗口清理失败也必须继续设备安全停止和断连。
+
+<br>
+
+### 9.5 应用与账号清理及验收
+
+登录后通过 `activateSessionControl()` 建立当前账号的悬浮控制上下文；无遗留清理阻塞时初始为 `off`，同进程内仍有清理失败时保留 `cleanupFailed`。退出 / 切换账号时，`BleOutputSessionParticipant` 调用 `terminateSessionControl()`：先撤销账号代际，再关闭并清理浮窗，最后继续设备安全停止和断连。浮窗清理失败不能中断后续设备清理，也不能通过换账号绕过唯一窗口的清理阻塞。
+
+重试使用原生仍持有的待清理窗口及其账号 / 开启代次，即使该账号已退出也只允许移除匹配的遗留视图，不恢复旧账号控制资格。Activity 重建继续使用应用级唯一管理对象及其失败状态；真正的进程重启重新初始化为 `off`，失败状态不写用户库或本地偏好。
+
+普通返回 App 或原生“打开 App”均关闭窗口；系统设置返回只在 `awaitingSystemPermission` 继续此次用户手动开启的授权流程，返回未授权则回到 `off`，不重弹说明。`awaitingPermissionConfirmation` 的前台恢复只保持待确认，不自动跳转或开启。页面切换或销毁不控制窗口开关，应用级生命周期向 coordinator 转发事件。
+
+验收覆盖：双向字段序列化与非法参数拒绝、ONE / MIO 产品和能力通道、显示前完整快照、附着后立即补同步及 `activating` 期间持续同步、重复开启抑制、开启与关闭串行、返回 App 关闭且退后台不恢复、手动重新开启、授权重复通知及取消、单产品 / 全部断连保留区块与禁用控制、连接中 / 断开中状态、重连替换身份且强度不恢复、账号退出以及平台缺失。档位状态以 Flutter 回传为准，旧账号和旧设备连接的操作不得产生设备输出。
+
+启动补同步验收须分别延迟窗口显示回执和退后台回执，在两段等待期间触发产品连接、断开、会话替换及强度更新。附着前不调用同步；附着后首个补同步读取发送时最新投影，等待退后台时继续发送后续变化。已开始显示后入口产品断连、全部断连均保留区块并完成正常启动，不触发旧的断连取消规则；同步失败、窗口失效、账号变化或用户返回仍按既定关闭规则处理。
+
+唯一性与代次验收还须覆盖：同对象连续开启、同代次重复显示、视图移除失败、旧代次显示 / 同步 / 隐藏 / 退后台晚到、旧点击及返回 App 操作晚到。断言任意时刻只有一套浮标 / 面板视图，同账号同连接下重新开启后旧消息仍被拒绝；只有当前代次可以交互，关闭确认前不能重新附着。
+
+失效发现验收覆盖：后台无用户操作时撤销权限、预期视图被异常移除、窗口操作异常、默认 2 秒检查的启停与单任务约束、主动展开 / 收起和关闭不误报，以及旧代次失效事件不影响新浮窗。失效后本代次立即不可交互，清理失败进入恢复选择，不直接清零设备目标强度。
+
+启动竞态验收覆盖：显示成功但尚未实际退后台、首次实际后台与命令结果分别先到、命令完成前已返回前台、完成后返回前台、未进入后台即超时，以及取消后后台 / 显示 / 命令结果晚到。只有完成条件均成立且未返回时进入 `on`，已取消代次不因迟到结果复活、不重发退后台请求。
+
+连续点击验收覆盖：同通道快速双击只发一条操作、不排队补发；完成回执后再次点击从最新档位推进；其他通道及普通快照不提前解锁；拒绝且展示值未变也有回执；同步不等待 BLE 授权；失败 / 超时关闭而不重发；关闭、断连、重新开启后的旧回执不影响当前交互。
+
+同步新鲜度验收须阻塞发送队列，在档位请求入队后更新另一个通道 / 产品，再放行强制响应；断言响应包含执行时的最新完整状态、不覆盖后来更新。另覆盖排队期间账号 / 开启代次结束，以及读取后因异步等待而需要重新读取投影的情况。
+
+清理恢复验收覆盖：重试成功、重试失败及超时、重复点击合并、暂不处理及关闭提示、不选择任何操作、稍后从入口重新展示选择、切换账号 / Activity 重建不解除阻塞，以及完整进程重启后无残留浮窗且可手动重新开启。不得强制重试、强制重启或恢复旧窗口缓存。
+
+<br>
+
+### 9.6 接口数据模型
+
+#### 9.6.1 悬浮控制状态模型 `BackgroundDeviceControlUiState`
+
+`BackgroundDeviceControlUiState` 是 Controller 应用层的不可变状态模型，由 `BackgroundControlCoordinator` 更新，通过 `backgroundControlCoordinatorProvider` 发布。它表达全局悬浮控制的生命周期，供 Flutter 展示入口、权限等待和处理进度；本模型是 Flutter 内部状态，不直接序列化为 Android 桥接消息。
+
+**字段与派生属性**
+
+| 字段 / 属性 | 类型与语义 |
+| --- | --- |
+| `phase` | `BackgroundControlPhase`，唯一存储的阶段值，初始为 `off` |
+| `isSwitchOn` | boolean，只在 `phase == on` 时为 true |
+| `needsPermissionExplanation` | boolean，只在 `phase == awaitingPermissionConfirmation` 时为 true；UI 宿主还须校验展示请求未消费，不能仅凭 true 重复弹窗 |
+| `awaitingOverlayGrant` | boolean，只在 `phase == awaitingSystemPermission` 时为 true，表示正在打开系统设置或等待返回查询授权结果 |
+| `isPermissionPending` | boolean，上述两个权限阶段任一为 true，用于入口卡片统一展示等待授权并防止重复开启 |
+| `isBusy` | boolean，在 `activating` 或 `closing` 时为 true，用于展示进度和抑制重复操作 |
+| `hasCleanupFailure` | boolean，只在 `phase == cleanupFailed` 时为 true；显示可关闭的恢复选择，不展示无限进度，禁止重新开启但允许用户重试清理 |
+
+```dart
+enum BackgroundControlPhase {
+  off,
+  awaitingPermissionConfirmation,
+  awaitingSystemPermission,
+  activating,
+  on,
+  closing,
+  cleanupFailed,
+}
+
+class BackgroundDeviceControlUiState {
+  const BackgroundDeviceControlUiState({
+    this.phase = BackgroundControlPhase.off,
+  });
+
+  final BackgroundControlPhase phase;
+
+  bool get isSwitchOn => phase == BackgroundControlPhase.on;
+  bool get needsPermissionExplanation =>
+      phase == BackgroundControlPhase.awaitingPermissionConfirmation;
+  bool get awaitingOverlayGrant =>
+      phase == BackgroundControlPhase.awaitingSystemPermission;
+  bool get isPermissionPending =>
+      needsPermissionExplanation || awaitingOverlayGrant;
+  bool get isBusy =>
+      phase == BackgroundControlPhase.activating ||
+      phase == BackgroundControlPhase.closing;
+  bool get hasCleanupFailure =>
+      phase == BackgroundControlPhase.cleanupFailed;
+}
+```
+
+说明确认与等待系统授权是两个独立阶段，`isPermissionPending` 仅用于统一展示等待，不作为弹出说明或查询系统授权的触发条件。说明请求按账号及开启代次只消费一次，确认后同步进入系统授权阶段再打开设置，防止恢复前台时重复展示。派生属性只读，消费者不能独立设置开关或等待状态。
+
+**消费方与数据边界**
+
+| 消费方 | 使用方式 |
+| --- | --- |
+| `ControllerProductPage` | 将全局阶段与本产品连接状态归约成入口卡片展示数据；未连接提示由本产品事实决定 |
+| 权限 UI 展示宿主 | 仅在说明确认阶段领取一次展示请求，回传带账号 / 开启代次的确认 / 取消；系统授权阶段不弹说明，宿主实际销毁时通知取消仍绑定的权限流程 |
+| Resonance 中的悬浮入口（如提供） | 订阅同一份全局阶段；预设选择、强度和输出结果通过共享产品控制接口消费 |
+| Android 悬浮窗 | 接收 9.1 的产品快照和窗口命令，不直接读取此 Flutter 状态模型 |
+
+本模型不包含产品预设、通道强度、设备连接事实或输出授权结果；这些数据由产品控制状态与 2.16 产品投影提供。账号 lease、开启代次、待授权产品及精确连接信息、退后台请求及实际后台 / 随后返回事实、桥接订阅和在途任务属于 coordinator 的内部流程数据，不作为 UI 可写字段暴露。错误提示由 coordinator 发布展示反馈，不把错误文案或系统权限是否已授予作为开关真值。
+
+**生命周期约束**
+
+- 冷启动或无遗留清理阻塞时登录初始为 `off`，只有用户主动开启并成功完成窗口显示及退后台流程后进入 `on`。
+- 普通返回 App、点击“打开 App”或用户关闭时，先进入 `closing` 并立即使 `isSwitchOn` 为 false，完成浮窗清理后回到 `off`；设备强度保持，之后退后台不自动恢复。
+- 授权取消、开启失败或账号终止均清除等待授权状态；清理完成后为 `off`。重新开启须由用户发起，不能由状态订阅或页面重建自动触发。
+- 说明确认仅在 `awaitingPermissionConfirmation` 且账号 / 开启代次匹配时有效；进入 `awaitingSystemPermission` 后的重复确认或弹窗关闭回调被忽略。设置调用失败或返回未授权进入 `off`，不得因仍未授权再次自动进入说明确认阶段。
+- 权限说明宿主在上述任一权限等待阶段实际销毁，且通知匹配本次账号 / 开启代次时，取消开启并回到 `off`，两个权限派生属性均为 false；迟到的确认、设置返回及授权查询结果不得改变此结论。普通页面卸载和确认后的弹窗关闭不触发此规则。
+- 清理失败 / 超时进入 `cleanupFailed`，`isSwitchOn`、`isBusy` 均为 false，用户可重试、重启或暂不处理；手动重试进入 `closing`，成功后进入 `off`，失败则返回 `cleanupFailed`。
+- 状态只存内存。页面创建、销毁、Activity 重建、消费者变化或同进程切换账号均不解除遗留清理阻塞；其他账号数据仍正常切换，清理只持有原生遗留视图的身份。完整进程重启后以 `off` 初始化，不恢复失败标记或原生窗口。
+- 验收覆盖所有阶段的派生属性一致性、双入口同步、权限等待防重复开启、返回 App 关闭、手动重新开启，以及账号变化后的状态清除。
+
+<br>
+
+#### 9.6.2 产品区块模型 `BackgroundControlProduct`
+
+`BackgroundControlProduct` 是 Controller 应用层的不可变产品展示模型，可表达已连接、未连接及连接过渡状态。由 `backgroundControlProductsProvider` 组合产品连接视图、Device 公开事实和对应 Controller 状态生成；coordinator 按本次窗口成员集合选取条目，包装为 9.1 的产品快照传给 Android。
+
+| 字段 | 类型 / 来源 | 语义与约束 |
+| --- | --- | --- |
+| `productId` | `OmaoProductId`，来自受支持产品配置；在线目标须与 Device 确认产品一致 | 标识 ONE / MIO；桥接使用稳定值 `omao_one` / `omao_mio`，不能根据名称或卡片入口猜测设备产品 |
+| `displayName` | 非空字符串，产品展示配置 | 区块标题，只用于展示，不作为设备身份或控制路由 |
+| `connectionStatus` | `DeviceConnectionStatus`，来自本产品 Controller 连接视图 | `disconnected`、`connecting`、`disconnecting`、`connected`；前三种均禁用控制，不能仅凭旧 runtime 或旧强度推断在线 |
+| `logicalDeviceId` | 可空字符串，来自当前 Device runtime | 已连接时标识当前逻辑设备，非已连接状态为空，不保留旧目标 |
+| `connectionSessionId` | 可空正整数，来自同一 Device runtime | 与 `logicalDeviceId` 成对存在并组成当前精确连接身份；非已连接状态为空，所有有效控制均须匹配当前会话 |
+| `canControl` | boolean，由目标及能力可用性归约 | 表示设备具备发起操作的前置条件，不代表输出已授权或提交成功 |
+| `disabledReason` | 可空类型化不可用原因，来自连接视图、Device 目标、上下文及状态关联结果 | `canControl == true` 时为空，为 false 时必须说明原因；覆盖连接未就绪、上下文加载 / 失败、目标暂不可用、产品冲突及控制状态尚未对齐等情况 |
+| `channels` | 不可变 `List<BackgroundControlChannel>` | 仅在已连接且能力确认后提供已确认支持的通道，ONE 按摇摆、震动排列，MIO 仅震动；非已连接或能力无法确认时固定为空，区块只展示连接状态及不可用原因，不显示通道按键 |
+
+**身份与可用性规则**
+
+- 同一条目的产品、设备和会话必须来自一致的当前连接事实；不能将 ONE 预设状态或旧连接强度拼接到 MIO / 新连接条目。
+- 候选按统一产品展示顺序排列，包含受支持产品的当前连接状态；coordinator 首帧仅选择已连接产品，开始显示后只增加本次成员，不因断连删除。离线条目用于展示连接状态，不能以历史 binding 或上次窗口缓存补齐在线资格。
+- 已展示产品断连、连接中或断开中均保留原尺寸区块，`canControl == false`、控制身份均为空且 `channels` 为空；只显示产品标题和连接状态，不保留旧通道、旧档位或禁用按钮。重连后在原区块关联新精确会话，能力确认后才恢复对应按键，不恢复旧输出。
+- 仍连接但上下文加载、目标暂不可用时保留区块并展示原因；不可操作不等于已断连。只有已连接、当前精确身份有效且能力 / 目标满足条件时，`canControl` 才可为 true。
+- `canControl` 不检查其他来源 owner 身份来预测仲裁。控制申请被拒绝属于通道的 `controlStatus` / `controlReason`，不能直接改写为产品未连接或永久不可操作。
+- 模型不包含 target、grant、申请句柄、播放器、Repository 或可写控制对象；产品列表及通道列表只读，语义相同的数据不产生额外窗口同步。
+
+<br>
+
+#### 9.6.3 通道展示模型 `BackgroundControlChannel`
+
+`BackgroundControlChannel` 是产品区块内部的不可变通道展示模型。它组合当前通道强度、档位和对应设备的预设控制结果，用于 Flutter / Android 一致展示；预设波形、播放时序和输出授权仍由 Controller / Device 管理。
+
+| 字段 | 类型 / 来源 | 语义与约束 |
+| --- | --- | --- |
+| `channel` | `WaveformChannel`，来自已确认设备能力 | `swing` 或 `vibration`；同一产品内不重复，MIO 不包含 `swing` |
+| `intensity` | 0–100 整数，来自该产品当前连接会话的共享 Controller 目标强度 | 用户当前设定值，操作后立即更新并同步展示，不等待异步授权；不作为外设已执行的遥测证明，失败时读取共享状态修正后的值，不使用旧 session 缓存 |
+| `level` | `BackgroundStrengthLevel`，由 `intensity` 派生 | `off` / `weak` / `medium` / `strong`；只读派生，不与强度分别维护 |
+| `controlStatus` | `PresetControlStatus`，从该精确 target 的共享 `PresetControlState` 投影 | `idle`、`requesting`、`granted`、`preempted`、`rejected`、`unavailable`，分别表示未请求、等待授权、已授权、失权、申请拒绝和控制不可用 |
+| `controlReason` | 可空类型化控制原因，来自 Controller / Device 的公开结果 | 携带授权拒绝、授权撤销或提交失败原因；等待及正常授权不附带过期错误，不暴露原始异常或底层句柄 |
+
+**强度、档位与控制结果**
+
+| Controller 强度 | 展示档位 | 用户点击档位时的目标强度 |
+| --- | --- | --- |
+| `0` | `off`（关） | `0` |
+| `1–33` | `weak`（弱） | `33` |
+| `34–66` | `medium`（中） | `66` |
+| `67–100` | `strong`（强） | `100` |
+
+- ONE 的摇摆和震动分别投影本通道强度；MIO 只投影单路震动。选中预设由产品控制状态维护，本模型不传递完整波形、槽位、关键帧或播放器。
+- 非已连接产品没有可关联的当前控制会话，产品模型的 `channels` 为空，不创建零强度或 `unavailable` 的通道占位，也不显示禁用按钮。已连接但能力无法确认时同样不创建通道条目；实际断连后的强度清零、停止生产及授权清理由共享 Controller / Device 负责。
+- 同一设备的多个通道共享该精确 target 的预设授权结果，将结果放入各通道用于展示不代表每个通道独立申请或持有 grant。
+- `requesting` 记录后台等待，目标强度与档位已立即展示；正常短暂等待不强制显示进度，等待明显变长时再提示。`granted` 表示 Device 已授权，不能宣称外设已实际动作。
+- 原生同通道同步禁用是 9.3.3 的短暂交互状态，不由 `controlStatus` 派生；Flutter 目标状态同步完成即可恢复点击，不必等待授权完成。
+- 明确失权、拒绝或提交失败时，投影读取共享 Controller 已修正的目标强度及原因；首次申请被拒绝也必须完成这一收敛。投影和原生 UI 不根据失败自行猜测回滚强度，不把尚未收敛的旧目标值称为“实际状态”。
+- `disabledReason` 回答“当前产品为什么不具备操作前置条件”，`controlReason` 回答“控制申请或输出为什么失败”。两者分开表达，不将剧情独占等输出拒绝转换为“当前产品未连接”。
+- 桥接将枚举转换为稳定字符串、原因转换为类型化原因码；`controlStatus` / `controlReason` 不携带 grant 或其他业务来源的内部状态。Android 按快照展示，不自行取得授权或修改 Controller 状态。
+
+**组合与验收**
+
+```text
+List<BackgroundControlProduct>
+  ├─ ONE：产品身份 + 连接状态 + 可空精确连接 + 可用性
+  │        └─ channels：swing、vibration
+  └─ MIO：产品身份 + 连接状态 + 可空精确连接 + 可用性
+           └─ channels：vibration
+```
+
+两个模型都属于只读内存投影，不保存连接事实、不持久化，也不增加数据库表或迁移。验收覆盖产品与通道集合、强度边界映射、连接状态与可空身份一致性、上下文加载及暂不可用、授权等待 / 拒绝 / 失权 / 输出失败，以及断连保留已展示区块、重连不恢复旧强度和列表不可变性。
+
+交互一致性验收须覆盖：授权结果尚未返回时各入口已展示同一目标强度；正常成功不额外阻塞档位反馈；首次申请被拒绝且无有效授权时共享强度归零；失权 / 提交失败由共享状态纠正后统一同步；临时等待不误清零，旧失败不回滚后续有效操作，任何入口都不自行推测硬件“实际强度”。
+
+<br>
+
+#### 9.6.4 窗口快照 `BackgroundControlSnapshot`
+
+`BackgroundControlSnapshot` 是 Flutter 发送给 Android 的完整窗口展示数据。coordinator 在显示或同步任务实际执行发送时，校验预期账号和开启代次，读取最新 `backgroundControlProductsProvider`，按本次窗口成员集合选出条目并组合为不可变快照，交给 Bridge 序列化；Android 先校验代次，再根据快照整体更新唯一浮窗。成员集合仅保存产品标识，条目的连接状态及控制字段每次都来自最新投影。
+
+| 字段 | 类型 / 来源 | 语义与约束 |
+| --- | --- | --- |
+| `sessionGeneration` | 整数，来自当前有效账号 `SessionLease` | 原生校验账号代际，失效代际的显示和同步请求被拒绝；不传递 lease 对象 |
+| `activationGeneration` | 正整数，来自 coordinator 的开启代次 | 同一账号内每次新的手动开启递增，不因对象复用而复用旧值；同步只接受当前有效代次 |
+| `products` | 不可变 `List<BackgroundControlProduct>`，由 coordinator 按本次成员集合选择 2.16 投影条目 | 首帧包含全部当前已连接、受支持产品；此后补入新增连接，已展示产品断连保留条目并更新状态，使用统一产品顺序，不按入口裁剪 |
+
+**构造与传输约束**
+
+- `showFloatingWindow` 和 `syncFloatingUi` 使用相同快照模型。快照完整替换展示数据，不依赖原生将零散字段与旧缓存拼接；显示首帧就包含本次产品、通道、强度和可用性。
+- 条目的 `channels` 为空是有效状态，表示不展示通道按键，不表示删除产品区块。Android 应清除该区块此前的通道视图及点击动作，保留原尺寸区块、标题和连接状态 / 不可用原因，不能沿用旧按钮或按产品类型补齐占位按钮。
+- 显示前 `products` 必须非空且由当前已连接产品初始化；显示请求发出后成员只增不减。部分或全部产品断开时仍发送本次成员的完整列表，更新连接状态、清空无效身份并禁用控制，不以空列表代表全部断连。窗口关闭后清空成员，下一次开启不带入此前离线区块。
+- 显示请求在途时只记录变化，附着成功后立即补发最新完整快照，再请求退后台；此后 `activating` / `on` 同样持续同步。首帧发出后的连接、断开和强度变化均由最新投影补齐，不因进入 `on` 才开始监听或同步。
+- 快照在构造后不可修改，序列化不能保留可变业务对象引用。产品、通道、档位和控制结果须匹配各自的精确连接会话，账号变化后重新构造。
+- 快照构造发生在发送任务出队并完成前置等待之后，不在点击或任务入队时冻结。读取投影到发出 Bridge 调用之间不引入异步等待；若必须等待，发送前重新校验并读取。不可变性保证本次传输内容稳定，不代表允许排队发送过时内容。
+- 快照不包含悬浮控制阶段、入口卡片文案、操作回调、grant、波形内容或原生视图引用。原生只负责展示和发送用户操作，不能将快照当作输出授权。
+- Bridge 将产品、通道、档位和控制状态枚举转换为稳定字符串，将类型化原因转换为原因码；字段缺失、非法枚举、越界强度或强度与档位不一致时拒绝消息。
+- 窗口命令串行执行；快照包含账号代际、开启代次及产品数据，全局只有一个可复用浮窗对象。关闭后清空展示缓存，用户重新开启使用新代次和新的完整快照；旧快照不能更新或重新显示当前浮窗。
+
+验收覆盖首帧数据完整、附着后立即补同步、`activating` 期间持续同步、双产品排序、部分 / 全部断连保留区块、重连替换精确会话、连接状态与可空身份一致性、不可变列表、序列化字段校验，以及同对象重新开启时代次递增、旧快照拒绝和原生缓存清除。
+
+<br>
+
+#### 9.6.5 原生操作模型 `BackgroundControlNativeAction`
+
+`BackgroundControlNativeAction` 是 Bridge 向 coordinator 发布的不可变原生事件模型。采用互斥的强类型分支表达档位操作、返回 App、权限通知、窗口失效和应用前后台事实，每个分支只携带本事件所需的数据；不使用一组可任意组合的 nullable 字段表示所有事件。
+
+| 分支 | 原生方法 | 数据与处理语义 |
+| --- | --- | --- |
+| `channelLevel` | `onChannelLevelChanged` | 携带下表全部控制字段；coordinator 处理目标强度后入队强制响应任务，实际发送时读取最新投影，应用快照后才完成本次回执；原生期间禁用同通道，不等待 BLE 授权 |
+| `openApp` | `onOpenAppFromFloating` | 携带 `sessionGeneration`、`activationGeneration`；原生在拉起 App 前校验，Flutter 再次校验后与应用恢复事件归并，关闭并清理浮窗，保留设备强度 |
+| `overlayPermissionGranted` | `onOverlayPermissionGranted` | 无设备或通道字段；只在 `awaitingSystemPermission` 重新查询，不直接代表授权成功，说明确认阶段不消费为开启或重弹请求 |
+| `windowInvalidated` | `onFloatingWindowInvalidated` | 携带 `sessionGeneration`、`activationGeneration`、`reason`；`reason` 为 `BackgroundControlWindowInvalidationReason`，稳定值为 `permissionRevoked` / `windowDetached` / `windowOperationFailed`，匹配代次立即禁止交互并关闭清理 |
+| `hostVisibilityChanged` | `onFloatingHostVisibilityChanged` | 携带 `sessionGeneration`、`activationGeneration`、`visibility`；`visibility` 为 `BackgroundControlHostVisibility`，稳定值为 `background` / `foreground`，表达应用整体真实状态，不表示退后台请求本身 |
+
+`channelLevel` 分支字段如下：
+
+| 字段 | Flutter 类型 | 语义与约束 |
+| --- | --- | --- |
+| `sessionGeneration` | `int` | 产生操作时的账号代际，必须匹配当前有效账号 |
+| `activationGeneration` | 正整数 | 产生操作时的开启代次，必须匹配当前有效开启；相同账号和连接也不能接受上一代操作 |
+| `productId` | `OmaoProductId` | 目标产品，必须与当前精确设备连接及面板区块一致 |
+| `logicalDeviceId` | 非空 `String` | 用户操作对应的逻辑设备 |
+| `connectionSessionId` | 正整数 | 用户操作对应的设备连接会话，重连后旧值不能使用 |
+| `channel` | `WaveformChannel` | 只能操作当前产品已确认支持且正在展示的通道 |
+| `intensity` | `int` | 本次目标强度，限定为 `0 / 33 / 66 / 100`；目标值为 0 也必须通过同一身份校验 |
+
+- 原生在点击时捕获账号、开启代次、产品及连接身份；Bridge 只做字段解码和结构校验，coordinator 在分发前重新复核实时状态，二者不能从复用对象读取最新代次或连接来覆盖消息中的值。
+- 账号失效、开启代次不匹配、开关关闭、产品不在本次成员集合、连接状态非 `connected`、精确连接替换、通道不支持或参数非法时不分发控制。离线展示模型可无连接身份，档位操作则必须携带非空当前身份；保留区块不能使旧回调重新有效。权限通知只在 `awaitingSystemPermission` 触发复核，其他阶段不恢复开启或展示说明。
+- 事件只表达用户操作或系统通知，不携带输出 grant，也不表示设备已接受或实际执行。Controller / Device 的结果经产品投影和窗口快照返回。
+- 模型不保存原生 Activity、视图或 MethodChannel 引用，不写数据库、不重放已处理的档位操作。重复授权通知由 coordinator 按阶段合并，原生返回 App 与应用恢复事件不会重复开启或恢复浮窗。
+- `channelLevel` 的调用上下文由 Bridge 关联异步处理和完成回执，不作为操作模型字段。原生每通道只保留一个在途调用，普通事件流通知不能替代这次请求的同步完成确认。
+- 窗口失效、前后台事实的身份在原生观察时捕获，旧代次事件直接丢弃。主动窗口替换不生成失效事件，事件订阅不启动第二份检查任务。窗口失效在 `activating` 阶段也生效；观察到后台后返回前台时，即使退后台方法未完成，也立即取消开启。
+
+验收覆盖各分支必填字段、非法字段拒绝、稳定枚举转换、旧账号 / 旧连接拒绝、旧开启代次拒绝、关闭期间拒绝档位操作、旧返回 App 操作不拉起应用、权限通知的阶段处理，以及窗口失效原因、前后台事件顺序与启动取消后的迟到结果处理。
+
+<br>
+
+#### 9.6.6 入口卡片展示模型 `BackgroundControlCardViewModel`
+
+`BackgroundControlCardViewModel` 是 Flutter UI 层的不可变展示模型。由 `ControllerProductPage` 组合本产品连接 / 可用性与全局 `BackgroundDeviceControlUiState` 生成，传给 `ControllerBackgroundControlCard`。它不序列化给 Android，也不作为另一份全局开关状态保存。
+
+| 字段 | 类型 / 来源 | 语义与约束 |
+| --- | --- | --- |
+| `cardId` | 稳定 `String`，由父级显式指定 | `one` / `mio`，用于 Key、无障碍和测试标识；不用于解析产品、设备或控制目标 |
+| `viewState` | `BackgroundControlCardViewState` | `off`、`on`、`awaitingPermission`、`activating`、`closing`、`unavailable` 中的一种，是唯一的展示阶段值 |
+| `statusText` | 非空 `String`，由父级映射展示文案 | 当前说明、处理中或不可用原因；全局清理失败优先展示恢复提示，无该失败且本产品未连接时显示“当前产品未连接”，不包含底层异常 |
+
+开关状态、处理中及可交互性由 `viewState` 派生：`on` 时开关为开启，`activating` / `closing` 展示进度，只有 `off` / `on` 可触发切换；`unavailable` 只允许说明区域提示原因。卡片的 `awaitingPermission` 合并全局两个权限阶段用于展示，不能作为弹出说明的依据；确认 / 取消由应用级权限 UI 处理。帮助入口在各阶段均可用。
+
+**父级归约规则**
+
+| 本产品事实与全局阶段 | 卡片展示 |
+| --- | --- |
+| 全局 `cleanupFailed`，任意产品连接状态 | 优先展示 `unavailable` 和“悬浮窗清理失败”；点击说明区域提供重试 / 重启 / 暂不处理，不产生开启请求 |
+| 本产品未连接，且无全局清理失败 | `unavailable`，提示“当前产品未连接”；即使其他产品已开启也不显示为本产品可切换 |
+| 本产品已连接，全局 `awaitingPermissionConfirmation` 或 `awaitingSystemPermission` | 统一映射为卡片 `awaitingPermission`，文案区分等待确认与等待系统授权，不触发说明弹窗 |
+| 本产品已连接，全局开启中 / 关闭中 | 展示相应阶段，抑制重复切换 |
+| 本产品已连接，全局已开启 | `on`；即使设备输出暂不可用，也允许用户关闭全局浮窗 |
+| 本产品已连接，全局关闭且具备开启前置条件 | `off`，允许提交开启请求，由 coordinator 再次校验 |
+| 本产品已连接，全局关闭但目标或能力暂不可用 | `unavailable`，展示具体原因，不误报未连接、不预测其他 owner 的仲裁结果 |
+
+- 模型只包含展示值，`onSwitchTap`、`onUnavailableTap`、`onHelpTap` 由父级单独传入，不作为模型字段、桥接数据或持久化内容。
+- 清理失败的恢复选择由应用级 UI 宿主展示，卡片的 `onUnavailableTap` 可在用户暂不处理后重新打开选择；无需设备已连接，不把恢复操作绑定到失效账号的控制权限。
+- 产品、设备连接和全局阶段均以各自事实来源为准；卡片模型不持有 grant、窗口控制对象或账号 lease，不生成原生控制操作。
+- 点击后不先行修改 `viewState`。父级根据 coordinator 返回状态重新归约；重建、主题变化、页面切换和模型重新生成都不产生权限或窗口副作用。
+- 系统权限已授予不直接映射为 `on`；返回 App 清理浮窗后，全局回到 `off`，卡片按本产品可用性显示关闭或不可用。重新退后台不会由模型触发恢复。
+
+验收覆盖全部展示状态、归约优先级、ONE / MIO 独立不可用提示与全局开关同步、暂不可用时仍可关闭已开启浮窗，以及回调边界、状态只读和重建无副作用。
+
+<br>
+<br>

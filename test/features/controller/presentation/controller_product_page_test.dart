@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/controller/application/models/mio_controller_preset.dart';
-import 'package:omao_app/features/controller/application/providers/background_device_control_providers.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/mio_controller_preset_providers.dart';
@@ -209,7 +208,9 @@ void main() {
   );
 }
 
-const _mioProductPage = ControllerProductPage(product: ControllerProduct.omaoMio);
+const _mioProductPage = ControllerProductPage(
+  product: ControllerProduct.omaoMio,
+);
 
 Future<TestAppHarness> _mountMioPage(WidgetTester tester) async {
   final harness = TestAppHarness(
@@ -255,19 +256,12 @@ Widget _mioPage(Override mioCandidates) => ProviderScope(
 List<Override> _mioPageOverrides(Override mioCandidates) => [
   mioCandidates,
   controllerConnectionFlowProvider.overrideWith(_IdleConnectionFlow.new),
-  backgroundDeviceControlProvider.overrideWith(_IdleBackgroundControl.new),
 ];
 
 class _IdleConnectionFlow extends ControllerConnectionFlowController {
   @override
   ControllerConnectionFlowState build() =>
       const ControllerConnectionFlowState();
-}
-
-class _IdleBackgroundControl extends BackgroundDeviceControlNotifier {
-  @override
-  BackgroundDeviceControlUiState build() =>
-      const BackgroundDeviceControlUiState();
 }
 
 MioControllerPresetCandidates _mioCandidates() {

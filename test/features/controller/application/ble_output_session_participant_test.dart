@@ -4,6 +4,30 @@ import 'package:omao_app/features/controller/application/providers/background_de
 
 void main() {
   test(
+    'controller.background-cleanup.multi-failure.preserves-ble-safety-stop',
+    () async {
+      final lifecycle = SessionLifecycle();
+      addTearDown(lifecycle.dispose);
+      lifecycle.beginSession('user-1');
+      final termination = lifecycle.beginTermination(
+        SessionTerminationReason.userLogout,
+      );
+      final calls = <String>[];
+      final participant = BleOutputSessionParticipant(
+        stopBackgroundControl: () async {
+          calls.add('multi');
+          throw StateError('window cleanup failed');
+        },
+        stopCoreBle: (_) async {
+          calls.add('safety');
+        },
+      );
+      await participant.terminateSession(termination);
+      expect(calls, ['multi', 'safety']);
+    },
+  );
+
+  test(
     'BLE output cleanup continues to core safety stop after earlier errors',
     () async {
       final lifecycle = SessionLifecycle();
