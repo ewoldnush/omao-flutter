@@ -181,7 +181,7 @@ internal class MultiProductFloatingWindow(
         val products = snapshot.products.sortedBy { if (it.productId == "omao_one") 0 else 1 }
         for ((index, product) in products.withIndex()) {
             body.addView(productBlock(product, index == 0, index == products.lastIndex),
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                LinearLayout.LayoutParams(dp(236), LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         var blockHeight = 0
         for (index in 0 until body.childCount) {
@@ -198,19 +198,25 @@ internal class MultiProductFloatingWindow(
                 val limit = (resources.displayMetrics.heightPixels * 0.6).toInt()
                 super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
             }
-        }.apply { addView(body); isFillViewport = false }
+        }.apply {
+            addView(body, ViewGroup.LayoutParams(dp(236), ViewGroup.LayoutParams.WRAP_CONTENT))
+            isFillViewport = false
+        }
         val viewportWidth = minOf(dp(236), context.resources.displayMetrics.widthPixels)
         val horizontal = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(scroll, ViewGroup.LayoutParams(dp(236), ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         root.addView(horizontal, LinearLayout.LayoutParams(viewportWidth, LinearLayout.LayoutParams.WRAP_CONTENT))
-        root.post {
-            if (attached && expanded && interactive) {
-                params.x = params.x.coerceIn(0, (context.resources.displayMetrics.widthPixels - root.width).coerceAtLeast(0))
-                params.y = params.y.coerceIn(0, (context.resources.displayMetrics.heightPixels - root.height).coerceAtLeast(0))
-                updatePosition()
-            }
+        if (attached && interactive) {
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(viewportWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(context.resources.displayMetrics.heightPixels, View.MeasureSpec.AT_MOST),
+            )
+            params.width = viewportWidth
+            params.x = params.x.coerceIn(0, (context.resources.displayMetrics.widthPixels - root.measuredWidth).coerceAtLeast(0))
+            params.y = params.y.coerceIn(0, (context.resources.displayMetrics.heightPixels - root.measuredHeight).coerceAtLeast(0))
+            updatePosition()
         }
     }
 
@@ -232,7 +238,6 @@ internal class MultiProductFloatingWindow(
         item.findViewById<TextView>(R.id.view_title).apply {
             text = product.displayName
             maxLines = 1
-            maxWidth = dp(120)
             setOnTouchListener(::onDrag)
         }
         item.findViewById<View>(R.id.iv_status).setBackgroundResource(
@@ -348,6 +353,7 @@ internal class MultiProductFloatingWindow(
 
     private fun collapse() {
         expanded = false
+        params.width = WindowManager.LayoutParams.WRAP_CONTENT
         render()
         root.measure(
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
