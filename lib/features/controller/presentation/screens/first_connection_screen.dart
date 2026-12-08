@@ -196,6 +196,15 @@ class _ControllerConnectDevicePageState
                       fontWeight: FontWeight.w500,
                     ),
                   ),
+                  const Text(
+                    '如果曾经连接过，可以右滑编辑配置哦～',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: _bodyTextColor,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
                   const SizedBox(height: 70),
                   const Align(
                     alignment: Alignment.centerLeft,
