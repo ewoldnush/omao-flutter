@@ -48,6 +48,8 @@ internal class MultiProductFloatingWindow(
     private val attachTimeout = Runnable { finishAttach(false) }
     private val requestingSince = mutableMapOf<BackgroundControlSession.ChannelKey, Long>()
     private var expanded = false
+    private var snappedLeft = false
+    private var floatingY = 0
     private var interactive = true
     private var downX = 0f
     private var downY = 0f
@@ -162,9 +164,15 @@ internal class MultiProductFloatingWindow(
         if (!expanded) {
             val button = ImageView(context).apply {
                 scaleType = ImageView.ScaleType.FIT_XY
-                setImageResource(if (params.x == 0) R.mipmap.icon_view_left else R.mipmap.icon_view_right)
+                setImageResource(if (snappedLeft) R.mipmap.icon_view_left else R.mipmap.icon_view_right)
                 setOnTouchListener(::onDrag)
-                setOnClickListener { if (interactive && canInteract()) { expanded = true; render() } }
+                setOnClickListener {
+                    if (interactive && canInteract()) {
+                        floatingY = params.y
+                        expanded = true
+                        render()
+                    }
+                }
             }
             root.addView(button)
             return
@@ -256,7 +264,7 @@ internal class MultiProductFloatingWindow(
         }
         item.findViewById<View>(R.id.ll_back).apply {
             visibility = if (showCollapse) View.VISIBLE else View.INVISIBLE
-            setOnClickListener { if (interactive && canInteract()) { expanded = false; render() } }
+            setOnClickListener { if (interactive && canInteract()) collapse() }
         }
         val swing = item.findViewById<TextView>(R.id.tv_swing_status)
         val vibration = item.findViewById<TextView>(R.id.tv_vibration_status)
@@ -338,6 +346,19 @@ internal class MultiProductFloatingWindow(
         }
     }
 
+    private fun collapse() {
+        expanded = false
+        render()
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val metrics = context.resources.displayMetrics
+        params.x = if (snappedLeft) 0 else (metrics.widthPixels - root.measuredWidth).coerceAtLeast(0)
+        params.y = floatingY.coerceIn(0, (metrics.heightPixels - root.measuredHeight).coerceAtLeast(0))
+        if (attached) updatePosition()
+    }
+
     private fun onDrag(view: View, event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -358,10 +379,11 @@ internal class MultiProductFloatingWindow(
             MotionEvent.ACTION_UP -> {
                 if (!dragging) view.performClick()
                 else if (!expanded && attached) {
-                    params.x = if (params.x + root.width / 2 < context.resources.displayMetrics.widthPixels / 2) 0
+                    snappedLeft = params.x + root.width / 2 < context.resources.displayMetrics.widthPixels / 2
+                    params.x = if (snappedLeft) 0
                     else (context.resources.displayMetrics.widthPixels - root.width).coerceAtLeast(0)
                     updatePosition()
-                    (view as? ImageView)?.setImageResource(if (params.x == 0) R.mipmap.icon_view_left else R.mipmap.icon_view_right)
+                    (view as? ImageView)?.setImageResource(if (snappedLeft) R.mipmap.icon_view_left else R.mipmap.icon_view_right)
                 }
                 return true
             }
