@@ -410,7 +410,7 @@ stateDiagram-v2
 
 **目标设计：控制事实回传。** `transitioning` 表示该 exact target 的交接正在进行，区别于断连、输出失效和安全停止失败。持有 grant 的业务即使暂时无法通过 target 可用性投影重新取得 target，也须继续订阅原 grant 的 exact target 状态；不得以投影暂时缺失推断 grant 已撤销或已获批。Device 发布递增 revision 和当前 grant 标识；业务依据匹配结果停止自身生产者并更新 UI，不向其他业务发停止或接管命令。`granted` 是授权事实，不证明外设已实际动作。
 
-**新旧 owner 的接管职责：**新 owner 发起申请后，由 Device Policy 决定是否允许接管。允许时，Device 先关闭旧 grant 提交闸门并发布交接状态，再负责安全停止；停止成功并重新核对申请、session 和 Policy 后，由 Device 签发新 grant。旧 owner 从 Device 状态流发现自己的 grant 进入交接、被撤销、不可用或标识不再匹配时，只停止本地计时器、帧生产和输出绑定并丢弃旧 grant；不得为了给新 owner 让位主动 `releaseOutput` 或再次向外设发送停止。提交拒绝是漏通知或竞态下的最后防线，同样要求停止旧生产者。
+**新旧 owner 的接管职责：**新 owner 发起申请后，由 Device Policy 决定是否允许接管。允许时，Device 先关闭旧 grant 提交闸门并发布交接状态，再负责安全停止；停止成功并重新核对申请、session 和 Policy 后，由 Device 签发新 grant。旧 owner 从 Device 状态流发现自己的 grant 进入交接、被撤销、不可用或标识不再匹配时，只停止本地计时器、帧生产和输出绑定并丢弃旧 grant；不得为了给新 owner 让位主动 `releaseOutput` 或再次向外设发送停止。其中 grantRevoked / targetUnavailable 的提交拒绝是漏通知或竞态下的最后防线，同样要求停止旧生产者；invalidFrame / unsupportedChannel 仅拒绝当前帧，不表示授权撤销，见共同控制约束。
 
 这是接管场景的约束：旧 owner 因自身用户操作或业务结束而主动停止时，仍须释放自己有效的 grant，Device 负责释放所需的安全停止；当前有效 owner 暂停输出但保留授权时，可按契约提交 idle。idle 已在途时 Device 必须将其与接管停止排序，确保旧停止不能影响新 grant。业务可以请求释放或 idle，实际安全停止及新 grant 的签发均由 Device 统一负责。
 
@@ -1217,9 +1217,13 @@ Future<void> disconnect(String logicalDeviceId);
 - 授权是 **业务来源级** 的：`preset`、`resonance`、`story` 等来源由 `DeviceOutputOwner` 明确标识。Device 按统一策略完成停止、清空和交接；Feature 不能自行抢占、静默复用其他来源的 grant。
 - `DeviceSignalOutput` 只接收 `DeviceSignalFrame` 这一逻辑模型。Device 校验通道能力、0..100 的值域与当前授权，再映射为 Profile 对应协议；不支持的通道或失效授权以类型化结果返回。
 - 多设备场景下，业务对作用域内每个 exact session 分别调用 `requestOutput`，不得把一个设备的 grant 用于另一个 target。底层授权粒度是 exact session，业务作用域由各来源的产品规则决定；例如 Story 的目标选择不必与多设备同步共鸣相同。
-- Device 不把多个 target 合成为一个全局 grant，也不提供批量仲裁或新的全局输出器。每个申请独立经过 `DeviceOutputArbitrationPolicy`；业务只清理受影响 target 的生产者和 grant。ready 集合变化不能凭旧意图自动恢复正强度，新 target 的申请须遵守各来源的明确用户操作规则。
+- Device 不把多个 target 合成为一个全局 grant，也不提供批量仲裁或新的全局输出器。每个申请独立经过 `DeviceOutputArbitrationPolicy`；业务只清理受影响 target 的生产者和 grant。ready 集合变化不能凭旧意图自动恢复正强度，新 target 的申请须遵守各来源的显式业务启动/准备协议。
 - 对全局 `preset`，用户在某产品/频道显式开启的强度只投影为该产品相应通道的正值；同一业务作用域内其余设备（或未开启通道）必须在获得自己的 grant 后显式保持全部支持通道为 `0`，不得因先前 owner、缓存帧或另一产品的强度而继续输出。ONE 与 MIO 的 Profile 编码可以不同，但不改变这一作用域和零值约束。
-- 授权撤销、释放、target 失效或提交被拒绝，是该 grant 所绑定生产者的终态事件：Feature 必须立刻解除该 target 的输出绑定、停止定时器/播放器登记并丢弃 grant，**不得**在页面返回、Provider 重建、模式对账、连接恢复或读取缓存强度时自动重新申请或重放正值。重新开始输出只能来自新的明确用户启动动作，并重新按当前业务作用域申请授权。
+- **授权/目标终态与安全失败**：授权撤销、释放、target 失效，或 submit / submitIdle 返回 grantRevoked、targetUnavailable、safetyStopFailed，是该 grant 所绑定生产者的终态事件。Feature 必须立刻解除对应 target 的输出绑定、停止定时器/播放器登记并丢弃 grant，**不得**在页面返回、Provider 重建、模式对账、连接恢复或读取缓存强度时自动重新申请或重放正值。重新开始输出须遵守来源定义的显式业务启动/准备协议，并重新按当前业务作用域处理授权；safetyStopFailed 还须满足新物理连接 session 的恢复条件。
+- **上层启动命令的责任边界**：来源自己的 UI/协议层定义业务启动命令。对 Unity 集成，播放/停止/重播属于 Unity 内部选择，Bridge 只转换 Unity 请求，不识别用户意图或用户操作；Device 不验证交互来源。Story 业务不读取或申请授权；应用组合层 UnityDeviceBridge 在有效 visit 内执行下述关闭态资源准备，bluetoothToggle(true) 只打开已准备的播放闸门，false 停止信号但可保留仍有效授权。协议状态同步、缓存强度和普通信号不能当成新播放命令。
+- **UnityDeviceBridge 的关闭态准备作用域**：为了保证对 Story/Unity 发布 ready 时已有设备与授权，Bridge 在新 visit 或 Device 确认的新物理连接 session 上可按现有 requestOutput 申请一次空闲输出资源；初始播放始终关闭，准备获批并完成首包确认前不发布 ready，也不发送非零帧。这是该集成来源的显式准备操作，允许在连接恢复后准备新 session，不能解释为恢复旧 grant/生产者或自动续播。准备申请仍受相同 Device Policy、停止交接与安全锁约束；同 visit 同 session 被拒绝或撤销后不靠刷新、开关或信号循环重申。此为上一条终态后禁止旧意图自动重申规则的明确来源限定，其他 Feature 的启动/恢复规则与 Device 代码、公共接口均不改变。
+- **Story 占用与退出释放的产品语义**：story 高于 preset/resonance；关闭态准备也会通过现有 Policy 停止并交接其他来源，Story grant 有效期间其他来源不能取得同设备控制权。Unity 关闭播放只 idle，继续保留 grant；退出 Story 或进入失败回滚时，Bridge 同步关闭旧路由、取消准备，并立即对各设备独立发起 releaseOutput，不等待 Unity 回包或旧输出 Future 才开始释放。物理停止/交接仍须由 Device 确认，安全锁不因 Story 优先级或退出而解除；其他来源按各自启动流程重新申请，不恢复旧 grant/旧波形。此处仅明确 Bridge 产品和生命周期责任，不改变 Device 仲裁、停止逻辑或接口。
+- **单帧拒绝不等于授权撤销**：invalidFrame / unsupportedChannel 在当前 target 与 grant 校验通过后拒绝当前帧，不撤销 grant，不取消此前已接受的帧、延迟任务及截止时间；Feature 丢弃错误帧并记录原因，下一条合法帧可沿用仍有效的 grant，无需重新申请。不得自动把错误帧修改后循环重发，也不得将本次拒绝当成设备已停机。需要停止当前输出时须独立调用 submitIdle 并处理其结果。若同时收到状态撤销，则仍按前一条终态规则清理；单帧拒绝不能覆盖授权失效事实。
 
 <br>
 <br>
@@ -1985,7 +1989,7 @@ enum DeviceOutputRevocationReason {
 }
 ```
 
-撤销是 Device 的最终事实；Feature 收到 `revoked` 状态或提交被拒绝后必须停止自身生产者，不能等待旧 grant 恢复。
+撤销是 Device 的最终事实；Feature 收到 `revoked` 状态，或 submit / submitIdle 返回 `grantRevoked` / `targetUnavailable` / `safetyStopFailed` 后，必须停止对应生产者，不能等待旧 grant 恢复。`invalidFrame` / `unsupportedChannel` 只拒绝当前帧，不属于授权撤销，按共同控制约束保留仍有效的 grant 与此前合法调度。
 
 <br>
 
@@ -3100,6 +3104,8 @@ class RuntimeConnectionDisconnected extends DeviceRuntimeEvent {
 `deviceContextRuntimeSourceProvider(logicalDeviceId)` 是 `deviceContextProvider` 的内部 Catalog 投影，不是 Feature API。它从 RuntimeCatalog 只选择解析该 ID 上下文所需的三个事实：目标 exact session 的 `connectionSessionId`、该 session 冻结的 `profileFacts`，以及该 facts 所属产品的已准入逻辑设备数。它不暴露可变连接展示状态、输出可用性、遥测，且不同产品的其他设备变化不会使其失效。
 
 该投影按语义相等比较。只有目标 session/Profile facts 改变，或同产品已准入设备数改变时，才重新计算 `deviceContextProvider`；Registry 因遥测重发同一连接快照、目标设备的名称/输出状态变化，均不得使 `FutureProvider` 重新进入 loading 或替换页面路由。产品数仍必须保留，因为它是 `conflictingDevices` 判定的输入。Feature 既不得订阅此内部组件，也不得从中取得 `profileFacts`；它只能消费 `DeviceContext`。
+
+**UnityDeviceBridge 的受限只读兼容例外（目标设计，待实施）**：现有公开 DeviceContext 不携带 connectionSessionId，不能直接证明异步能力结果的 exact-session 归属；在 Unity、Device 代码和接口均不改造的约束下，允许应用组合层 `lib/bridges/unity_device/compat/` 内单个适配器只读此现有投影，同时捕获 session 与其冻结 profileFacts.capability，再与公开 Catalog/target 和获批 grant 校验。该例外不向 Story、普通 Feature 或 Unity 开放内部组件，不读取产品数量进行准入、不重解析产品/Profile、不写 RuntimeStore、不绕过原控制接口；输出只保留 Bridge 私有的 session/能力快照。代价是这一适配器依赖 Device 内部投影、须随内部调整验证兼容性，不将其宣称为稳定公共 API；能力缺失/归属失配不得回退历史 binding。Device 事实生产、授权与停止逻辑及公共接口均不改变，完整流程见 [UnityBridge 能力兼容路径](./UnityBridge剧情通信.md#能力与-exact-sessionbridge-内部只读兼容路径)。
 
 
 <br>

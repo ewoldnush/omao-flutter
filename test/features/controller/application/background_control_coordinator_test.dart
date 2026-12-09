@@ -26,6 +26,99 @@ void main() {
   });
 
   test(
+    'controller.background-window.invalidation.reports-and-recovers',
+    () async {
+      final transport = BackgroundDeviceControlBridge();
+      addTearDown(transport.dispose);
+      final bridge = BackgroundControlBridge(transport);
+      final failures = <BackgroundControlFailure>[];
+      var hides = 0;
+      late BackgroundControlCoordinator coordinator;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'isOverlayPermissionGranted':
+          case 'showFloatingWindow':
+          case 'syncFloatingUi':
+            return true;
+          case 'moveAppToBackground':
+            coordinator.applicationBackgrounded();
+            return null;
+          case 'hideFloatingWindow':
+            hides++;
+            return null;
+        }
+        return null;
+      });
+      final products = [
+        BackgroundControlProduct(
+          productId: OmaoProductId.omaoMio,
+          displayName: 'MIO',
+          connectionStatus: DeviceConnectionStatus.connected,
+          logicalDeviceId: 'mio',
+          connectionSessionId: 1,
+          canControl: true,
+          channels: [],
+        ),
+      ];
+      coordinator = BackgroundControlCoordinator(
+        bridge: bridge,
+        createSession:
+            (activation) => BackgroundControlWindowSession(
+              sessionGeneration: 1,
+              activationGeneration: activation,
+              initialProducts: products,
+              readProducts: () => products,
+              isLeaseCurrent: () => true,
+              applyIntensity: (_) => true,
+              bridge: bridge,
+            ),
+        isLeaseCurrent: () => true,
+        onState: (_) {},
+        onFailure: failures.add,
+      );
+      addTearDown(coordinator.dispose);
+      Future<bool> invalidate(int activation, String reason) async {
+        final result = Completer<bool>();
+        await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(
+            MethodCall('onFloatingWindowInvalidated', {
+              'sessionGeneration': 1,
+              'activationGeneration': activation,
+              'reason': reason,
+            }),
+          ),
+          (reply) =>
+              result.complete(channel.codec.decodeEnvelope(reply!) as bool),
+        );
+        return result.future;
+      }
+
+      final cases = [
+        ('permissionRevoked', BackgroundControlFailure.permissionRevoked),
+        ('windowDetached', BackgroundControlFailure.windowUnavailable),
+        ('windowOperationFailed', BackgroundControlFailure.synchronization),
+      ];
+      for (final (reason, expected) in cases) {
+        await coordinator.requestEnable();
+        expect(coordinator.state.phase, BackgroundControlPhase.on);
+        final activation = coordinator.activationGeneration!;
+        expect(await invalidate(activation + 1, reason), isFalse);
+        expect(coordinator.state.phase, BackgroundControlPhase.on);
+        expect(await invalidate(activation, reason), isTrue);
+        expect(coordinator.state.phase, BackgroundControlPhase.off);
+        expect(failures.last, expected);
+      }
+      expect(failures, hasLength(3));
+      expect(hides, 3);
+      await coordinator.requestEnable();
+      expect(coordinator.state.phase, BackgroundControlPhase.on);
+      await coordinator.close();
+    },
+  );
+
+
+  test(
     'controller.background-coordinator.lifecycle.background-then-foreground-closes',
     () async {
       final transport = BackgroundDeviceControlBridge();

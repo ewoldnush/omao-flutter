@@ -43,3 +43,16 @@
 
 说明：四个音频 bridge 与导出服务均通过可选的平台能力判断注入覆盖移动端 channel 分支；默认实现仍使用 `dart:io Platform`，不改变正常运行时的平台分支。所有“缺插件降级”项均以测试固定用户可见结果，不能把裸插件异常当作通过。
 
+### Android 多产品悬浮窗外部验收
+
+以下原生实现和系统窗口不属于 `flutter test` 范围。现有 Kotlin 测试覆盖会话身份、附着保护、进程可见性和失效辅助逻辑，不等于完成窗口及跨端验收；下列 ⏸️ 项需 Android 原生集成测试或设备验收，所需外部 fixture 数据：无。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `core.platform.overlay.layout.displays-each-product` | 分别展示 ONE、MIO 及双产品；核对名称、连接状态、各自支持的通道和四档、离线禁用及长名称显示，MIO 区块尺寸符合内容且无截断。 | Android 原生 UI / 真机 | ⏸️ | `android/app/src/main/kotlin/com/erotouch/omao/MultiProductFloatingWindow.kt` |
+| `core.platform.overlay.attachment.stays-visible-across-resize` | 单双产品切换及断连导致窗口尺寸变化时，验证附着状态、拖动后位置、屏幕边缘可见性与尺寸更新，不能出现窗口丢失或越界。 | Android 原生 UI / 真机 | ⏸️ | 同上 |
+| `core.platform.overlay.action.acknowledges-exact-channel` | 点击 ONE/MIO 各通道档位经 MethodChannel 往返；同通道等待回执时防重复、其他通道可操作；旧会话迟到回执不能解锁或改写新会话。 | Android 原生 + Flutter 集成 / 真机 | ⏸️ | `android/app/src/main/kotlin/com/erotouch/omao/BackgroundControlHost.kt` |
+| `core.platform.overlay.lifecycle.invalidates-detached-window` | 窗口附着失败、意外脱离、权限撤销和 WindowManager 操作失败均按当前身份失效并释放，迟到事件不影响新窗口。 | Android 原生集成 / 真机 | ⏸️ | 同上 |
+| `core.platform.overlay.lifecycle.handles-background-and-return` | 应用进入后台后窗口可交互；点击打开 App 或系统返回前台时，正确关闭当前窗口并保留设备强度；权限页返回与普通前台恢复区分。 | Android 系统集成 / 真机 | ⏸️ | 同上 |
+| `core.platform.overlay.account.invalidates-old-generation` | 有窗口时退出或切换账号，原生窗口和点击锁释放；旧账号/开启代次的 show、sync 和点击回执不能污染新账号窗口。 | Android 原生 + Flutter 集成 / 真机 | ⏸️ | 同上 |
+

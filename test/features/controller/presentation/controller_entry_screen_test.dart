@@ -20,6 +20,51 @@ import 'package:omao_app/features/device/application/control/device_control_targ
 import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
 
 void main() {
+  testWidgets(
+    'controller.connect-device.history-hint.visible-in-both-entries',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      Future<void> showEntry(List<ControllerProduct> history) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey(history.length),
+            overrides: [
+              connectedControllerProductsProvider.overrideWith(
+                (ref) async => history,
+              ),
+              controllerProductPageBuilderProvider.overrideWithValue(
+                (_, product) => Text(product.name),
+              ),
+            ],
+            child: const MaterialApp(home: ControllerEntryScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      const hint = '如果曾经连接过，可以右滑编辑配置哦～';
+      await showEntry(const []);
+      expect(find.byType(FirstConnectionScreen), findsOneWidget);
+      expect(find.text(hint), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier('controller.first-connection.start'),
+        findsOneWidget,
+      );
+
+      await showEntry(const [ControllerProduct.omaoOne]);
+      expect(find.byType(ControllerScreen), findsOneWidget);
+      expect(find.text(hint), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier('controller.first-connection.start'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('controller.entry.history-without-runtime-opens-connect-device', (
     tester,
   ) async {

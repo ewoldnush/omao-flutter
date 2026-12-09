@@ -89,7 +89,7 @@
 | `core.network.auth-interceptor.new-session-can-force-logout-after-an-earlier-force-logout` | 已处理过旧会话强退后，新会话仍可因新的 `401`/`1020` 触发一次强制退出 | Client + fake HTTP / token storage | ✅ | 同上 |
 | `core.network.auth-interceptor.preserves-captured-credentials-over-current-storage` | 本地 token 已切换为 B 时，请求级冻结凭据仍只发送 A 的 token | Client + fake HTTP / token storage | ✅ | 同上 |
 | `core.network.auth-interceptor.public-recovery-request-does-not-inherit-current-token` | 未登录找回密码请求不继承当前已登录账号的 token/Cookie | Client + fake HTTP | ✅ | 同上 |
-| `auth.login.provider-updates-session` | 首次成功登录后显式开启共鸣、后台控制和播放器 gate | Provider + Riverpod harness | ✅ | `test/features/auth/application/auth_state_test.dart` |
+| `auth.login.provider-updates-session` | 成功登录后断言用户状态、用户存储切换、账号会话激活和播放器激活；悬浮控制改为按需创建，不在此用例中断言。 | Provider + Riverpod harness | ✅ | `test/features/auth/application/auth_state_test.dart` |
 | `auth.force-logout.ignores-a-stale-session-generation` | 认证层收到非当前 generation 的强退请求时，保留当前登录态且不执行 participant 终止 | Provider + Riverpod harness | ✅ | 同上 |
 | `auth.security-operation.freezes-credentials-and-blocks-login` | 改密等安全操作冻结 A 凭据；操作完成前 B 登录必须排队 | Provider + Riverpod harness | ✅ | 同上 |
 | `auth.security-operation.rejects-request-after-session-ends` | 安全操作跨 await 后若会话已终止，禁止继续构造/发送请求 | Provider + Riverpod harness | ✅ | 同上 |

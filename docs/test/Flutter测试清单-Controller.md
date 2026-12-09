@@ -292,6 +292,29 @@
 | `controller.favorite-slot.remove-save-reopen-compacts-page.swing` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` |
 | `controller.favorite-slot.remove-save-reopen-compacts-page.vibration` | 摇摆与震动配置页移除页内中间槽位、保存并重新进入后，剩余槽位位置压缩并持久化，页面可正常读取 | Widget + 内存 Drift + fake API | ✅ | 同上 |
 
+### 2.3.1 多产品悬浮控制待补充合同
+
+本节记录 `4b90a8b4a5a8185bac1d973d2b3921a97b06d6da` 之后的变更所需的补充合同。已有的单组件或局部链路覆盖见上表；⬜ 项的文件路径是计划新增或扩展位置，不代表已实现或已通过。全部用例所需外部 fixture 数据：无。Android 原生窗口及系统行为另见 Platform 清单，不计入 `flutter test` 覆盖。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 |
+|---|---|---|---|---|
+| `controller.background-session.dispatch.routes-each-product` | 验证会话工厂向替身 ONE 和 MIO 控制器分派各通道动作并同步最新快照。 | Provider + Session + mock channel | ✅ | `test/features/controller/application/background_control_window_session_integration_test.dart` |
+| `controller.background-session.action.applies-each-product-channel` | 当前账号、开启代次和连接会话有效时，分别将 ONE 摇摆、ONE 震动和 MIO 震动事件分派至真实 Controller 状态操作；断言强度、回执和最新快照。 | Provider + Session + mock channel | ✅ | `test/features/controller/application/background_control_real_output_test.dart` |
+| `controller.background-session.action.rejects-invalid-session-and-channel` | 覆盖旧账号、旧开启代次、已关闭窗口、过期设备会话、离线产品及不支持频道；无操作可改写强度，同一有效窗口内的拒绝操作同步最新快照。已有 Session 与 mock channel 测试，仍需真实 Provider 控制状态接线。 | Provider + Session + mock channel | 🟡 | `test/features/controller/application/background_control_window_session_test.dart` |
+| `controller.background-session.action.failure-resyncs-current-state` | 目标 Controller 拒绝档位或同步平台失败时，断言失败回执和快照行为，不将失败伪装成成功，其他产品状态保持不变。已有 Session 与 mock channel 测试，仍需真实 Provider 与另一产品状态断言。 | Provider + Session + mock channel | 🟡 | 同上 |
+| `controller.background-session.reconnect.rejects-stale-action` | 窗口成员离线时快照不含旧身份；重连后拒绝旧连接会话、接受新连接会话，并同步新身份。 | Session + mock channel | ✅ | 同上 |
+| `controller.background-output.action.reaches-exact-device` | 经模拟原生事件、解码、会话、真实产品 Controller 和 Device 输出边界，以可记录设备适配器断言 ONE 双通道及 MIO 单通道发往各自精确会话，ONE 输出时 MIO 不产生帧。 | Feature 流程 + fake adapter + mock channel | ✅ | `test/features/controller/application/background_control_real_output_test.dart` |
+| `controller.background-output.disconnects.clear-active-intensity` | 双产品连接、MIO 强度非零时先意外断开 ONE 再断开 MIO；断言无未处理异常、MIO 授权撤销且强度归零、离线快照保留成员，旧事件不可发信。已有真实 Controller 与 Device 输出测试，但断连事件和设备投影由测试注入，仍需覆盖 BLE Registry 到运行时目录的完整链路。 | Feature 流程 + fake adapter + mock channel | 🟡 | 同上 |
+| `controller.background-output.reconnect.rejects-old-session-actions` | 双产品悬浮期间注入目标失效和重连：离线快照不含旧身份，重连使用新会话；旧档位回调被拒绝，新回调经真实 Controller 和 Device 控制输出至新会话。 | Feature 流程 + fake adapter + mock channel | ✅ | `test/features/controller/application/background_control_real_output_test.dart` |
+| `controller.background-window.products.sync-membership-through-owner` | 通过真实 owner 和产品投影开启窗口，替身设备目录中 ONE 断开且 MIO 连接后，断言快照稳定排序、离线成员保留、新成员加入及其通道和强度同步。 | Provider + Coordinator + mock channel | ✅ | `test/features/controller/application/background_control_owner_integration_test.dart` |
+| `controller.background-window.activation.connects-entry-and-permission` | 从 ONE 和 MIO 两种入口分别开启，覆盖已授权、授权后返回、取消和入口会话变更；断言原生 show/sync/退后台次序、代次一致及两张卡片共享状态。已有真实卡片、宿主与协调器联测，入口组件由测试装配，仍需页面实际接线及取消、会话变化联测。 | Widget + Provider + mock channel | 🟡 | `test/features/controller/presentation/background_control_ui_host_integration_test.dart` |
+| `controller.background-window.navigation.retains-global-owner` | 悬浮开启或权限等待期间切换产品页、退出控制页再返回；全局宿主与窗口不因页面销毁重复创建或提前清理，卡片恢复当前状态。已验证宿主和协调器跨路由保持，仍需实际产品页及卡片恢复联测。 | Widget + Provider + mock channel | 🟡 | `test/features/controller/presentation/background_control_ui_host_integration_test.dart` |
+| `controller.background-window.lifecycle.closes-on-actual-foreground` | 通过应用级生命周期与原生可见性事件覆盖后台、前台和权限设置返回；仅本次有效开启被关闭，重复或过期事件不关闭新窗口。已覆盖应用返回前台及旧窗口可见性事件，权限设置返回仍需应用级联测。 | Widget + Provider + mock channel | 🟡 | `test/features/controller/presentation/background_control_ui_host_integration_test.dart` |
+| `controller.background-window.cleanup.blocks-new-account-until-retry` | 活跃窗口退出、强退或切换账号时断言撤销旧代次、关闭输出及清理顺序；清理失败阻塞新开启，重试成功后新账号可开启且旧事件不能控制。已验证会话切换、失败重试与旧窗口事件隔离，仍需覆盖真实 Auth 与 Device 停止顺序。 | Auth + Provider + Device + mock channel | 🟡 | `test/features/controller/application/background_control_account_integration_test.dart` |
+| `controller.background-window.invalidation.reports-and-recovers` | 模拟权限撤销、窗口脱离和原生操作失败事件；断言匹配窗口失效、过期事件无副作用，并可在条件恢复后重新开启。应用级可见反馈另由下项验证。 | Coordinator + mock channel | ✅ | `test/features/controller/application/background_control_coordinator_test.dart` |
+| `controller.background-host.invalidation.shows-current-failure` | 真实 owner 接收当前窗口权限撤销事件后关闭窗口，应用级宿主显示权限关闭提示。 | Widget + Provider + mock channel | ✅ | `test/features/controller/presentation/background_control_ui_host_integration_test.dart` |
+| `controller.connect-device.history-hint.visible-in-both-entries` | 无连接历史的首次连接页和有历史的新增设备页均显示右滑编辑配置提示，受限高度仍显示连接入口；滚动行为由 `controller.connect-device.initial-content.scrolls` 覆盖。 | Widget + 路由 | ✅ | `test/features/controller/presentation/controller_entry_screen_test.dart` |
+
 ### 2.4 远程常用配置同步
 
 本节仅覆盖常用槽位的远程配置拉取、比较、确认和上传；未被常用槽引用的自定义波形库不在本期远程同步范围。所有 API 用例使用可录制 fake HTTP，断言 method、endpoint 与 payload；持久化用例使用独立内存 Drift 或临时用户存储，不访问真实网络或真实时间。
