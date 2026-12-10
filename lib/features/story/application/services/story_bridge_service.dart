@@ -28,6 +28,7 @@ class StoryBridgeService {
     invalidateStoryProgress,
     required void Function(String storyId) invalidateStoryCheckpoints,
     Future<void> Function()? onAfterUnityShown,
+    void Function()? onNextStoryAccepted,
     void Function(bool visible)? onUnitySurfaceVisibilityChanged,
     SessionLifecycle? sessionLifecycle,
     bool listenToUnityMessages = true,
@@ -43,6 +44,7 @@ class StoryBridgeService {
        _invalidateStoryProgress = invalidateStoryProgress,
        _invalidateStoryCheckpoints = invalidateStoryCheckpoints,
        _onAfterUnityShown = onAfterUnityShown,
+       _onNextStoryAccepted = onNextStoryAccepted,
        _onUnitySurfaceVisibilityChanged = onUnitySurfaceVisibilityChanged,
        _sessionLifecycle = sessionLifecycle,
        instanceId = ++_nextInstanceId {
@@ -73,6 +75,7 @@ class StoryBridgeService {
   _invalidateStoryProgress;
   final void Function(String storyId) _invalidateStoryCheckpoints;
   final Future<void> Function()? _onAfterUnityShown;
+  final void Function()? _onNextStoryAccepted;
   final void Function(bool visible)? _onUnitySurfaceVisibilityChanged;
   final SessionLifecycle? _sessionLifecycle;
 
@@ -258,6 +261,7 @@ class StoryBridgeService {
   Future<void> exitScene({
     bool notifyUnity = true,
     bool releaseStoryControl = true,
+    bool Function()? canFinishExit,
   }) {
     if (!notifyUnity && releaseStoryControl && !_storyControlActive) {
       AppLogger().warning(
@@ -274,6 +278,7 @@ class StoryBridgeService {
     exit = _exitScene(
       notifyUnity: notifyUnity,
       releaseStoryControl: releaseStoryControl,
+      canFinishExit: canFinishExit,
     ).whenComplete(() {
       if (identical(_exitInFlight, exit)) {
         _exitInFlight = null;
@@ -286,7 +291,9 @@ class StoryBridgeService {
   Future<void> _exitScene({
     required bool notifyUnity,
     required bool releaseStoryControl,
+    bool Function()? canFinishExit,
   }) async {
+    if (canFinishExit != null && !canFinishExit()) return;
     AppLogger().info(
       '[BT-Sync] exitScene service=$instanceId visit=$_unityVisitCount '
       'notifyUnity=$notifyUnity '
@@ -307,7 +314,7 @@ class StoryBridgeService {
     if (!notifyUnity) {
       // `requestExit` is sent after Android has already returned Flutter to
       // the foreground, so Flutter overlays may be shown again now.
-      _onUnitySurfaceVisibilityChanged?.call(false);
+      if (canFinishExit == null || canFinishExit()) _onUnitySurfaceVisibilityChanged?.call(false);
       return;
     }
 
@@ -316,9 +323,11 @@ class StoryBridgeService {
         const UnityMessage(type: FlutterToUnityMessages.exitScene),
       );
     } finally {
-      await _showFlutter();
-      // Keep Unity marked visible if the native surface switch itself fails.
-      _onUnitySurfaceVisibilityChanged?.call(false);
+      if (canFinishExit == null || canFinishExit()) {
+        await _showFlutter();
+        // Keep Unity marked visible if the native surface switch itself fails.
+        if (canFinishExit == null || canFinishExit()) _onUnitySurfaceVisibilityChanged?.call(false);
+      }
     }
   }
 
@@ -1086,6 +1095,7 @@ class StoryBridgeService {
     }
 
     final next = entries[idx + 1];
+    _onNextStoryAccepted?.call();
     AppLogger().info(
       '[Story] requestNextStory: transitioning '
       '$currentStoryId → ${next.storyId} (unityId=${next.unityStoryId})',

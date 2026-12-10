@@ -161,6 +161,7 @@ void main() {
       });
 
       await container.read(storyControlLeaseCoordinatorProvider).acquire();
+      await _flush();
       final replacement = DeviceOutputGrant.internal(
         id: DeviceOutputGrantId(),
         target: target,
@@ -231,6 +232,7 @@ void main() {
         ),
       );
       await acquire;
+      await _flush();
 
       final state = container.read(storyControlStateProvider);
       expect(state.status, StoryControlStatus.unavailable);
@@ -285,6 +287,37 @@ void main() {
     lifecycle.completeTermination(termination);
 
     expect(coordinator.currentLease, isNull);
+  });
+
+  test('story.control.late-grant.releases-old-without-touching-new-visit', () async {
+    const target = DeviceSignalControlTarget(logicalDeviceId: 'one', connectionSessionId: 1);
+    final lifecycle = SessionLifecycle()..beginSession('story-user');
+    final actions = _StoryRecordingActions();
+    final oldResult = Completer<DeviceOutputGrantResult>();
+    actions.pendingResult = oldResult;
+    final container = ProviderContainer(overrides: [
+      sessionLifecycleProvider.overrideWithValue(lifecycle),
+      deviceConnectionRuntimeCatalogProvider.overrideWithValue(
+        _StoryRuntimeCatalog([_readyStoryDevice('one', OmaoProductId.omaoOne)])),
+      deviceTargetProvider('one').overrideWithValue(const DeviceTargetAvailable(
+        target: target, product: OmaoProductId.omaoOne)),
+      deviceControlActionsProvider.overrideWithValue(actions),
+    ]);
+    addTearDown(() { container.dispose(); lifecycle.dispose(); });
+    final coordinator = container.read(storyControlLeaseCoordinatorProvider);
+    final first = await coordinator.acquire();
+    expect(await coordinator.release(first!.token, reason: 'exit'), isTrue);
+    actions.pendingResult = null;
+    final second = await coordinator.acquire();
+    await _flush();
+    final current = actions.grants.single;
+    final old = DeviceOutputGrant.internal(id: DeviceOutputGrantId(), target: target,
+      owner: DeviceOutputOwner.story, output: _StoryRecordingOutput());
+    oldResult.complete(DeviceOutputGranted(old));
+    await _flush();
+    expect(actions.released, [old]);
+    expect(container.read(storyControlStateProvider).grantId, same(current.id));
+    expect(coordinator.currentLease?.token, second!.token);
   });
 
   test(
@@ -1023,6 +1056,7 @@ class _StoryRuntimeCatalog implements DeviceConnectionRuntimeCatalog {
 class _StoryRecordingActions implements DeviceControlActions {
   final acquisitions = <(DeviceSignalControlTarget, DeviceOutputOwner)>[];
   final grants = <DeviceOutputGrant>[];
+  final released = <DeviceOutputGrant>[];
   final _states = <String, StreamController<DeviceOutputControlState>>{};
   Completer<DeviceOutputGrantResult>? pendingResult;
 
@@ -1082,7 +1116,7 @@ class _StoryRecordingActions implements DeviceControlActions {
   }
 
   @override
-  Future<void> releaseOutput(DeviceOutputGrant grant) async {}
+  Future<void> releaseOutput(DeviceOutputGrant grant) async { released.add(grant); }
 }
 
 final class _TestOutputRequest implements DeviceOutputRequest {

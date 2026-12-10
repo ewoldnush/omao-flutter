@@ -3,6 +3,13 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:omao_app/bridges/unity_device/compat/device_session_capability_adapter.dart';
+import 'package:omao_app/bridges/unity_device/device_cleanup_tracker.dart';
+import 'package:omao_app/bridges/unity_device/device_output_dispatch.dart' as unity;
+import 'package:omao_app/bridges/unity_device/device_output_executor.dart';
+import 'package:omao_app/bridges/unity_device/device_output_sequencer.dart';
+import 'package:omao_app/bridges/unity_device/unity_output_binding.dart';
+import 'package:omao_app/bridges/unity_device/unity_signal.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
 import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
 import 'package:omao_app/core/bluetooth/ble_output_stop_registry.dart';
@@ -16,6 +23,68 @@ import 'package:omao_app/features/device/application/control/device_output_contr
 import 'package:omao_app/features/device/application/control/device_target_provider.dart';
 
 void main() {
+  test('bridge.device-manager.idle-barrier.blocks-later-submit', () async {
+    final stopStarted = Completer<void>();
+    final stopResult = Completer<DeviceOutputStopResult>();
+    final firstSubmitted = Completer<void>();
+    final secondSubmitted = Completer<void>();
+    final thirdSubmitted = Completer<void>();
+    final frames = <DeviceSignalFrame>[];
+    final manager = _createManager(adapterFactory: _RecordingAdapterFactory(
+      stop: (_, reason) {
+        if (!stopStarted.isCompleted) stopStarted.complete();
+        return stopResult.future;
+      },
+      onSubmit: (_, frame) async {
+        frames.add(frame);
+        if (frames.length == 1 && !firstSubmitted.isCompleted) firstSubmitted.complete();
+        if (frames.length == 2 && !secondSubmitted.isCompleted) secondSubmitted.complete();
+        if (frames.length == 3 && !thirdSubmitted.isCompleted) thirdSubmitted.complete();
+        return const DeviceOutputAdapterSubmitted();
+      },
+    ));
+    final target = _target(session: 1);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final grant = (await _requestOutput(manager, target: target, owner: DeviceOutputOwner.story)
+        as DeviceOutputGranted).grant;
+    final executor = DeviceOutputExecutor(grant: grant, capability: UnityDeviceCapabilitySnapshot(
+      logicalDeviceId: target.logicalDeviceId, connectionSessionId: target.connectionSessionId,
+      capabilityVersion: 1, supportedChannels: const {WaveformChannel.swing},
+    ));
+    final binding = UnityOutputBinding(playbackGeneration: 1, grant: grant);
+    final tracker = DeviceCleanupTracker(actions: _ManagerBridgeActions(manager),
+      nowMs: () => 0, onChanged: () {});
+    final sequencer = DeviceOutputSequencer(executor: executor, cleanupTracker: tracker,
+      nowMs: () => 0, scheduleTimer: (_, __) => _DormantTimer(),
+      isCurrent: (_) => manager.stateOf(target).isActive(grant),
+      onResult: (_, __) {}, onIdleRequired: (_) {}, onFailure: (error, _) => fail('$error'));
+    addTearDown(() { sequencer.dispose(); tracker.dispose(); });
+    unity.DeviceOutputBranch branch(int swing) {
+      const receivedAt = 0;
+      return unity.DeviceOutputDispatch.capture(
+        signal: UnitySignal.parse({'swing': swing}, receivedAt)!,
+        snapshot: UnityOutputBindingSnapshot(dartReceivedAtMs: receivedAt, bindings: [binding]),
+        executors: {grant.id: executor}, isCurrent: (_) => true,
+      ).branches.single;
+    }
+    sequencer.enqueue(branch(10));
+    await firstSubmitted.future;
+    expect(frames, hasLength(1));
+    sequencer.enqueue(branch(15));
+    await secondSubmitted.future;
+    expect(stopStarted.isCompleted, isFalse);
+    sequencer.enqueue(branch(0));
+    sequencer.enqueue(branch(20));
+    await stopStarted.future;
+    await _flush();
+    expect(frames, hasLength(2));
+    stopResult.complete(const DeviceOutputStopSucceeded());
+    await thirdSubmitted.future;
+    expect(frames.map((frame) => frame.levelOf(WaveformChannel.swing)), [10, 15, 20]);
+    expect(frames.every((frame) => frame.durationMs == null && frame.delayMs == 0), isTrue);
+    expect(manager.stateOf(target).isActive(grant), isTrue);
+  });
+
   test('device.output-api.exposes-cancellable-request-only', () {
     final actions =
         File(
@@ -2275,6 +2344,37 @@ DeviceSignalControlTarget _target({required int session}) =>
       logicalDeviceId: 'device',
       connectionSessionId: session,
     );
+
+final class _DormantTimer implements Timer {
+  bool _active = true;
+  @override
+  bool get isActive => _active;
+  @override
+  int get tick => 0;
+  @override
+  void cancel() { _active = false; }
+}
+
+final class _ManagerBridgeActions implements DeviceControlActions {
+  _ManagerBridgeActions(this.manager);
+  final DeviceControlManager manager;
+
+  @override
+  DeviceOutputRequest requestOutput({required String logicalDeviceId,
+      required int connectionSessionId, required DeviceOutputOwner owner, required String requestId}) =>
+      manager.requestOutput(target: DeviceSignalControlTarget(
+        logicalDeviceId: logicalDeviceId, connectionSessionId: connectionSessionId,
+      ), owner: owner, requestId: requestId);
+
+  @override
+  Future<void> releaseOutput(DeviceOutputGrant grant) => manager.releaseOutput(grant);
+
+  @override
+  Stream<DeviceOutputControlState> watchOutputState({required String logicalDeviceId,
+      required int connectionSessionId}) => manager.watch(DeviceSignalControlTarget(
+        logicalDeviceId: logicalDeviceId, connectionSessionId: connectionSessionId,
+      ));
+}
 
 BleDeviceOutputTarget _bleTarget(int session) => BleDeviceOutputTarget(
   logicalDeviceId: 'device',

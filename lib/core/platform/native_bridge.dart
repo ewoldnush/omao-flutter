@@ -1,10 +1,43 @@
 import 'package:flutter/services.dart';
 
 import '../logging/app_logger.dart';
+import 'unity_host_protocol.dart';
+
+export 'unity_host_protocol.dart' show UnityHostHandshake;
 
 /// MethodChannel bridge for native platform communication.
 class NativeBridge {
   static const _channel = MethodChannel('com.omao/native');
+
+  /// Reserves a host cycle before Unity is started. The returned token is
+  /// host-generated and must be checked against the local entry operation.
+  Future<UnityHostHandshake> beginUnityVisit(String entryOperationId) async {
+    final request = UnityHostEntryRequest(entryOperationId);
+    final result = await _channel.invokeMapMethod<String, dynamic>(
+      'beginUnityVisit',
+      request.toMap(),
+    );
+    if (result == null) {
+      throw const FormatException('Invalid Unity host handshake');
+    }
+    return UnityHostHandshake.fromMap(
+      result,
+      expectedEntryOperationId: request.entryOperationId,
+    );
+  }
+
+  Future<void> cancelUnityVisit(String entryOperationId) =>
+      _channel.invokeMethod<void>(
+        'cancelUnityVisit',
+        UnityHostEntryRequest(entryOperationId).toMap(),
+      );
+
+  /// Displays the exact host cycle reserved by [beginUnityVisit].
+  Future<void> showUnityVisit(String entryOperationId) =>
+      _channel.invokeMethod<void>(
+        'showUnityVisit',
+        UnityHostEntryRequest(entryOperationId).toMap(),
+      );
 
   Future<void> switchToUnity() async {
     await _channel.invokeMethod('switchToUnity');

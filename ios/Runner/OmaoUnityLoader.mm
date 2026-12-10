@@ -112,11 +112,33 @@ extern "C" void OmaoUnitySendMessage(
   SEL selector = NSSelectorFromString(@"sendMessageToGOWithName:functionName:message:");
   if (![framework respondsToSelector:selector]) return;
   ((void (*)(id, SEL, const char *, const char *, const char *))objc_msgSend)(
-      framework,
-      selector,
-      goName,
-      functionName,
-      message);
+      framework, selector, goName, functionName, message);
+}
+
+extern "C" BOOL OmaoUnityTrySendMessage(
+    id framework,
+    const char *goName,
+    const char *functionName,
+    const char *message) {
+  if (!OmaoUnityCanSendMessage(framework) || goName == nullptr || functionName == nullptr || message == nullptr) return NO;
+  SEL selector = NSSelectorFromString(@"sendMessageToGOWithName:functionName:message:");
+  @try {
+    ((void (*)(id, SEL, const char *, const char *, const char *))objc_msgSend)(
+        framework,
+        selector,
+        goName,
+        functionName,
+        message);
+    return YES;
+  } @catch (NSException *exception) {
+    return NO;
+  }
+}
+
+extern "C" BOOL OmaoUnityCanSendMessage(id framework) {
+  if (framework == nil) return NO;
+  SEL selector = NSSelectorFromString(@"sendMessageToGOWithName:functionName:message:");
+  return [framework respondsToSelector:selector];
 }
 
 // 用 os_log 的 %{public}s 把 cstr 打出来，profile/release 下不会被 redact。

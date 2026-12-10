@@ -38,7 +38,10 @@ object UnityChannelHost {
     private var unityInitialized = false
     private var unityVisible = false
     private var lastFlutterMessageJson: String? = null
-    private var nextUnityVisit = 0L
+    private val visitRegistry = UnityVisitRegistry()
+    private val availability = UnityAvailabilityState()
+    private var availabilityToken: Long? = null
+    private var availabilityAttempt: Long = 0
     private var activeUnityVisit: Long? = null
     private var readyUnityVisit: Long? = null
     private var readyUnityActivityRef: WeakReference<UnityPlayerHostActivity>? = null
@@ -54,6 +57,8 @@ object UnityChannelHost {
     fun attach(messenger: BinaryMessenger, activity: Activity) {
         hostActivityRef = WeakReference(activity)
         attachChannels(messenger)
+        emitHostState()
+        pumpAvailability()
         if (BuildConfig.DEBUG) Log.d(tag, "attach hostActivity=${activity.hashCode()}")
     }
 
@@ -82,6 +87,8 @@ object UnityChannelHost {
         } else {
             if (BuildConfig.DEBUG) Log.d(tag, "ensureFlutterChannelAttached: re-attaching without host activity ref")
             attachChannels(engine.dartExecutor.binaryMessenger)
+            emitHostState()
+            pumpAvailability()
         }
 
         val attached = unityChannel != null
@@ -99,6 +106,7 @@ object UnityChannelHost {
     }
 
     fun detach() {
+        emitHostState(forceUnavailable = true)
         nativeChannel?.setMethodCallHandler(null)
         unityChannel?.setMethodCallHandler(null)
         nativeChannel = null
@@ -123,6 +131,7 @@ object UnityChannelHost {
         unityVisible = true
         flutterToUnityRelay = relay
         ensureFlutterChannelAttached()
+        emitHostState()
     }
 
     fun onUnityActivityResumed(activity: UnityPlayerHostActivity) {
@@ -141,6 +150,8 @@ object UnityChannelHost {
             readyUnityVisit = activeVisit
             flushPendingFlutterMessages()
         }
+        emitHostState()
+        pumpAvailability()
     }
 
     fun onUnityActivityPaused(activity: UnityPlayerHostActivity) {
@@ -152,6 +163,7 @@ object UnityChannelHost {
         val currentActivity = unityActivityRef?.get()
         if (currentActivity === activity) {
             unityVisible = false
+            emitHostState()
         }
     }
 
@@ -200,16 +212,71 @@ object UnityChannelHost {
     @JvmStatic
     fun onUnityMessage(json: String) {
         if (BuildConfig.DEBUG) Log.d(tag, "onUnityMessage type=${messageType(json)} length=${json.length}")
-        if (isRequestExitMessage(json)) {
-            requestReturnToFlutter()
+        availability.captureAndEnqueue { ingress ->
+            if (isRequestExitMessage(json) && (ingress.token != null || ingress.legacy)) {
+                requestReturnToFlutter(ingress.token)
+            }
+            forwardUnityMessage(json, ingress)
         }
-        forwardUnityMessage(json)
     }
 
     fun getLastFlutterMessageJson(): String? = lastFlutterMessageJson
 
     private fun handleNativeMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "beginUnityVisit" -> {
+                val entry = call.argument<String>("entryOperationId")
+                if (entry.isNullOrBlank()) {
+                    result.error("invalid_arguments", "entryOperationId is required", null)
+                } else {
+                    mainHandler.post {
+                        val visit = visitRegistry.begin(entry)
+                        if (visit == null) {
+                            result.error("stale_entry", "Invalid or retired Unity entry", null)
+                            return@post
+                        }
+                        if (availabilityToken != visit.token) {
+                            availability.begin(visit.token)
+                            availabilityToken = visit.token
+                        }
+                        result.success(mapOf(
+                            "entryOperationId" to entry,
+                            "hostVisitToken" to visit.token,
+                            "canRelay" to (activeUnityVisit == visit.token &&
+                                unityVisible && readyUnityVisit == visit.token &&
+                                flutterToUnityRelay != null),
+                        ))
+                    }
+                }
+            }
+            "cancelUnityVisit" -> {
+                val entry = call.argument<String>("entryOperationId")
+                mainHandler.post {
+                    if (entry != null) {
+                        val pending = visitRegistry.pendingVisit()
+                        val active = visitRegistry.activeVisit()
+                        when (visitRegistry.cancel(entry)) {
+                            UnityVisitRegistry.Cancellation.ACTIVE -> {
+                                emitHostState(forceUnavailable = true, visitOverride = active)
+                                requestReturnToFlutter()
+                            }
+                            UnityVisitRegistry.Cancellation.PENDING -> {
+                                if (pending != null) availability.end(pending.token)
+                            }
+                            UnityVisitRegistry.Cancellation.NONE -> Unit
+                        }
+                    }
+                    result.success(null)
+                }
+            }
+            "showUnityVisit" -> {
+                val entry = call.argument<String>("entryOperationId")
+                if (entry.isNullOrBlank()) {
+                    result.error("invalid_arguments", "entryOperationId is required", null)
+                } else {
+                    launchUnity(result, entry)
+                }
+            }
             "switchToUnity" -> launchUnity(result)
             "switchToFlutter" -> dismissUnity(result)
             "initUnityEngine" -> initUnityEngine(result)
@@ -253,11 +320,12 @@ object UnityChannelHost {
                 flushPendingFlutterMessages()
                 result.success(null)
             }
+            "submitUnityState" -> submitUnityState(call, result)
             else -> result.notImplemented()
         }
     }
 
-    private fun launchUnity(result: MethodChannel.Result) {
+    private fun launchUnity(result: MethodChannel.Result, entryOperationId: String? = null) {
         val hostActivity = hostActivityRef?.get()
         if (hostActivity == null) {
             result.error(
@@ -271,8 +339,23 @@ object UnityChannelHost {
         mainHandler.post {
             try {
                 ensureFlutterChannelAttached()
-                val visit = ++nextUnityVisit
+                val visit = if (entryOperationId == null) {
+                    visitRegistry.nextLegacyToken()
+                } else {
+                    val reserved = visitRegistry.activate(entryOperationId)
+                    if (reserved == null) {
+                        result.error("stale_entry", "Unity entry is no longer pending", null)
+                        return@post
+                    }
+                    reserved.token
+                }
+                if (activeUnityVisit == visit) {
+                    result.success(null)
+                    return@post
+                }
                 activeUnityVisit = visit
+                if (entryOperationId == null) availability.activateLegacyIngress()
+                else availability.activateIngress(visit)
                 readyUnityVisit = null
                 pendingFlutterMessages.clear()
                 if (BuildConfig.DEBUG) Log.d(tag, "launchUnity visit=$visit")
@@ -282,8 +365,17 @@ object UnityChannelHost {
                 }
                 hostActivity.startActivity(intent)
                 unityVisible = true
+                emitHostState()
+                pumpAvailability()
                 result.success(null)
             } catch (error: Throwable) {
+                if (entryOperationId == null) availability.closeIngress()
+                if (entryOperationId != null) {
+                    val cancellation = visitRegistry.cancel(entryOperationId)
+                    if (cancellation == UnityVisitRegistry.Cancellation.ACTIVE) {
+                        invalidateUnityVisit(reason = "launch-failed")
+                    }
+                }
                 Log.e(tag, "Failed to launch Unity activity", error)
                 result.error(
                     "launch_unity_failed",
@@ -309,13 +401,17 @@ object UnityChannelHost {
 
     private fun destroyUnity(result: MethodChannel.Result) {
         mainHandler.post {
+            availability.closeIngress()
             if (BuildConfig.DEBUG) Log.d(tag, "destroyUnity")
+            emitHostState(forceUnavailable = true)
+            availabilityToken?.let { availability.end(it) }
             unityInitialized = false
             unityVisible = false
             flutterToUnityRelay = null
             unityActivityRef?.get()?.destroyUnityAndFinish()
             unityActivityRef = null
             readyUnityActivityRef = null
+            visitRegistry.clear()
             activeUnityVisit = null
             readyUnityVisit = null
             pendingFlutterMessages.clear()
@@ -371,9 +467,104 @@ object UnityChannelHost {
         }
     }
 
-    private fun requestReturnToFlutter() {
+    private fun emitHostState(
+        forceUnavailable: Boolean = false,
+        visitOverride: UnityVisitRegistry.Visit? = null,
+    ) {
+        val visit = visitOverride ?: visitRegistry.activeVisit() ?: return
+        unityChannel?.invokeMethod("onUnityHostEvent", UnityHostEventFactory.hostState(
+            visit, !forceUnavailable && activeUnityVisit == visit.token && unityVisible &&
+                readyUnityVisit == visit.token && flutterToUnityRelay != null,
+        ))
+    }
+
+    private fun submitUnityState(call: MethodCall, result: MethodChannel.Result) {
+        val args = call.arguments as? Map<*, *>
+        val token = wireInteger(args?.get("hostVisitToken"))
+        val revision = wireInteger(args?.get("availabilityRevision"))
+        val attempt = wireInteger(args?.get("attemptId"))
+        val closed = wireInteger(args?.get("closedSyncGeneration"))
+        val gate = wireInteger(args?.get("gateGeneration"))
+        val canStart = args?.get("canAcceptStart") as? Boolean
+        val resync = args?.get("resync") as? Boolean ?: false
+        val stateJson = args?.get("bluetoothState").toJsonString()
+        val toggleJson = args?.get("bluetoothToggle").toJsonString()
+        val statePayload = (args?.get("bluetoothState") as? Map<*, *>)?.get("data") as? Map<*, *>
+        val togglePayload = (args?.get("bluetoothToggle") as? Map<*, *>)?.get("data") as? Map<*, *>
+        val enabled = togglePayload?.get("enabled") as? Boolean
+        if (token == null || token < 0 || revision == null || revision < 0 ||
+            attempt == null || attempt < 0 || closed == null || closed < 0 ||
+            gate == null || gate < 0 || canStart == null ||
+            (args?.containsKey("resync") == true && args?.get("resync") !is Boolean) ||
+            stateJson == null || toggleJson == null ||
+            statePayload?.get("connected") !is Boolean || enabled == null ||
+            messageType(stateJson) != "bluetoothState" || messageType(toggleJson) != "bluetoothToggle") {
+            result.error("invalid_arguments", "Invalid Unity state envelope", null)
+            return
+        }
+        mainHandler.post {
+            val snapshot = UnityAvailabilityState.Snapshot(
+                token, revision, closed, gate, canStart, enabled, stateJson, toggleJson,
+            )
+            val status = availability.register(snapshot, resync)
+            if (status == UnityAvailabilityState.Registration.QUEUED) availabilityAttempt = attempt
+            val wireStatus = when (status) {
+                UnityAvailabilityState.Registration.QUEUED -> "queued"
+                UnityAvailabilityState.Registration.STALE -> "stale"
+                UnityAvailabilityState.Registration.DROPPED -> "dropped"
+                UnityAvailabilityState.Registration.CONFLICT -> "failed"
+            }
+            result.success(mapOf("hostVisitToken" to token, "availabilityRevision" to revision,
+                "attemptId" to attempt, "status" to wireStatus))
+            if (status == UnityAvailabilityState.Registration.QUEUED) {
+                val visit = visitRegistry.activeVisit()
+                if (!resync && visit != null && visit.token == token && availability.wasRelayed(snapshot)) {
+                    emitRelayResult(visit, snapshot, attempt, true)
+                } else {
+                    pumpAvailability()
+                }
+            }
+        }
+    }
+
+    private fun wireInteger(value: Any?): Long? = when (value) {
+        is Int -> value.toLong()
+        is Long -> value
+        else -> null
+    }
+
+    private fun pumpAvailability() {
+        val visit = visitRegistry.activeVisit() ?: return
+        if (visit.token != activeUnityVisit || !availability.ownsHost(visit.token) ||
+            !unityVisible || readyUnityVisit != visit.token) return
+        val relay = flutterToUnityRelay ?: return
+        val attempt = availabilityAttempt
+        val outcome = UnityAvailabilityPump.run(availability, true, relay) ?: return
+        val snapshot = outcome.snapshot
+        emitRelayResult(visit, snapshot, attempt, outcome.success)
+        if (outcome.success) mainHandler.post { pumpAvailability() }
+    }
+
+    private fun emitRelayResult(
+        visit: UnityVisitRegistry.Visit,
+        snapshot: UnityAvailabilityState.Snapshot,
+        attempt: Long,
+        success: Boolean,
+    ) {
+        unityChannel?.invokeMethod("onUnityHostEvent", UnityHostEventFactory.relayResult(
+            visit, snapshot, attempt, success,
+        ))
+    }
+
+    private fun requestReturnToFlutter(expectedToken: Long? = null) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { requestReturnToFlutter(expectedToken) }
+            return
+        }
+        if (expectedToken != null && activeUnityVisit != expectedToken) return
         invalidateUnityVisit(reason = "return-to-flutter")
         mainHandler.post {
+            if (activeUnityVisit != null) return@post
             val activity = unityActivityRef?.get()
             if (BuildConfig.DEBUG) Log.d(
                 tag,
@@ -385,6 +576,10 @@ object UnityChannelHost {
     }
 
     private fun forwardUnityMessage(json: String) {
+        availability.captureAndEnqueue { forwardUnityMessage(json, it) }
+    }
+
+    private fun forwardUnityMessage(json: String, ingress: UnityAvailabilityState.Ingress) {
         mainHandler.post {
             if (!ensureFlutterChannelAttached()) {
                 Log.w(tag, "Dropped Unity message because Flutter channel is not attached")
@@ -392,9 +587,12 @@ object UnityChannelHost {
             }
             val channel = unityChannel ?: return@post
             val type = messageType(json)
+            val deviceMessage = type == "bluetoothToggle" || type == "bluetoothSignal" || type == "bluetoothSignalEnded"
+            if (deviceMessage && ingress.token == null && !ingress.legacy) return@post
             if (type == "unityReady") {
                 val activity = unityActivityRef?.get()
-                if (activity != null && activeUnityVisit != null) {
+                if (activity != null && activeUnityVisit != null &&
+                    (ingress.legacy || ingress.token == activeUnityVisit)) {
                     readyUnityActivityRef = WeakReference(activity)
                     readyUnityVisit = activeUnityVisit
                     if (BuildConfig.DEBUG) Log.d(
@@ -403,6 +601,8 @@ object UnityChannelHost {
                             "pending=${pendingFlutterMessages.size}",
                     )
                     flushPendingFlutterMessages()
+                    emitHostState()
+                    pumpAvailability()
                 } else {
                     Log.w(
                         tag,
@@ -414,12 +614,18 @@ object UnityChannelHost {
                 tag,
                 "forwardUnityMessage type=$type visit=$activeUnityVisit readyVisit=$readyUnityVisit",
             )
-            channel.invokeMethod("onUnityMessage", json)
+            val evidence = ingress.evidence()
+            if (evidence != null) channel.invokeMethod("onUnityIngress", mapOf("json" to json, "evidence" to evidence))
+            else channel.invokeMethod("onUnityMessage", json)
         }
     }
 
     private fun invalidateUnityVisit(reason: String) {
         val visit = activeUnityVisit
+        availability.closeIngress()
+        emitHostState(forceUnavailable = true)
+        if (visit != null) availability.end(visit)
+        visitRegistry.endActive(visit)
         if (BuildConfig.DEBUG) Log.d(
             tag,
             "invalidateUnityVisit reason=$reason visit=$visit " +
@@ -454,7 +660,7 @@ object UnityChannelHost {
 
     private fun mapToJson(map: Map<*, *>): JSONObject {
         val json = JSONObject()
-        for ((key, value) in map) {
+        for ((key, value) in map.entries.sortedBy { it.key?.toString() ?: "" }) {
             json.put(key?.toString() ?: continue, wrapJsonValue(value))
         }
         return json

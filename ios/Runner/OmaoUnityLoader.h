@@ -25,6 +25,8 @@ void OmaoUnityShowWindow(id framework);
 void OmaoUnityHideWindow(id framework);
 void OmaoUnityUnloadApplication(id framework);
 void OmaoUnitySendMessage(id framework, const char *goName, const char *functionName, const char *message);
+BOOL OmaoUnityTrySendMessage(id framework, const char *goName, const char *functionName, const char *message);
+BOOL OmaoUnityCanSendMessage(id framework);
 
 // 在 UnityFramework bundle 加载后、Unity 运行前调用。
 // 把 Runner 侧的 onUnityMessage / OmaoDiagLog 函数指针注册到 UnityFramework，

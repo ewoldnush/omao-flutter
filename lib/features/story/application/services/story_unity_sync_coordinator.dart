@@ -3,6 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../bridges/unity_device/story_unity_device_bridge.dart';
+import '../../../../bridges/unity_device/unity_device_bridge.dart'
+    show storyUnityDeviceBridgeProvider;
+
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/unity_bridge.dart';
 import '../../../../core/platform/unity_message.dart';
@@ -22,11 +26,13 @@ class StoryUnitySyncCoordinator {
     required UnityBridge unityBridge,
     required StoryBridgeService? storyBridgeService,
     required StoryControlLeaseCoordinator storyControlLeaseCoordinator,
+    StoryUnityDeviceBridge? unityDeviceBridge,
     required SessionLifecycle sessionLifecycle,
     required StoryUnityPendingMessageBuffer pendingBuffer,
     this.onRequestExit,
   }) : _storyBridgeService = storyBridgeService,
        _storyControlLeaseCoordinator = storyControlLeaseCoordinator,
+       _unityDeviceBridge = unityDeviceBridge,
        _sessionLifecycle = sessionLifecycle,
        _pendingBuffer = pendingBuffer,
        instanceId = ++_nextInstanceId {
@@ -52,6 +58,7 @@ class StoryUnitySyncCoordinator {
   final int instanceId;
   final StoryBridgeService? _storyBridgeService;
   final StoryControlLeaseCoordinator _storyControlLeaseCoordinator;
+  final StoryUnityDeviceBridge? _unityDeviceBridge;
   final SessionLifecycle _sessionLifecycle;
   final StoryUnityPendingMessageBuffer _pendingBuffer;
   final VoidCallback? onRequestExit;
@@ -79,6 +86,15 @@ class StoryUnitySyncCoordinator {
 
     if (message.type == UnityToFlutterMessages.requestExit) {
       final service = _storyBridgeService;
+      final lease = _storyControlLeaseCoordinator.currentLease;
+      if (lease != null) {
+        _unityDeviceBridge?.endVisit(
+          UnityDeviceVisit(
+            sessionGeneration: lease.sessionGeneration,
+            token: lease.token,
+          ),
+        );
+      }
       AppLogger().info(
         '[StorySync] requestExit dispatch instance=$instanceId '
         'hasService=${service != null} '
@@ -105,6 +121,7 @@ class StoryUnitySyncCoordinator {
           await service.exitScene(
             notifyUnity: false,
             releaseStoryControl: false,
+            canFinishExit: () => _storyControlLeaseCoordinator.currentLease == null,
           );
         }
       } catch (error, stackTrace) {
@@ -115,7 +132,9 @@ class StoryUnitySyncCoordinator {
           stackTrace: stackTrace,
         );
       } finally {
-        if (!_disposed) onRequestExit?.call();
+        if (!_disposed && _storyControlLeaseCoordinator.currentLease == null) {
+          onRequestExit?.call();
+        }
       }
       return;
     }
@@ -229,6 +248,7 @@ final storyUnitySyncCoordinatorProvider = Provider<StoryUnitySyncCoordinator>((
     storyControlLeaseCoordinator: ref.read(
       storyControlLeaseCoordinatorProvider,
     ),
+    unityDeviceBridge: ref.read(storyUnityDeviceBridgeProvider),
     sessionLifecycle: ref.watch(sessionLifecycleProvider),
     pendingBuffer: ref.watch(storyUnityPendingMessageBufferProvider),
     onRequestExit: () {

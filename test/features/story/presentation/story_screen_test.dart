@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:omao_app/bridges/unity_device/unity_device_bridge.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/platform/unity_bridge.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
@@ -222,6 +223,7 @@ void main() {
 
   testWidgets('story.control.exit-paths.release-durable-lease', (tester) async {
     final unityBridge = _FakeUnityBridge();
+    final deviceBridge = UnityDeviceBridge(clock: StopwatchUnityDeviceClock());
     final manager = _FakeBleConnectionManager();
     var exitCalls = 0;
     final sentMessages = <UnityMessage>[];
@@ -249,6 +251,7 @@ void main() {
       unityBridge: unityBridge,
       storyBridgeService: service,
       storyControlLeaseCoordinator: controlLeaseCoordinator,
+      unityDeviceBridge: deviceBridge,
       sessionLifecycle: lifecycle,
       pendingBuffer: StoryUnityPendingMessageBuffer(),
       onRequestExit: () {
@@ -293,6 +296,7 @@ void main() {
             container = ProviderContainer(
               overrides: [
                 unityBridgeProvider.overrideWithValue(unityBridge),
+                unityDeviceBridgeProvider.overrideWithValue(deviceBridge),
                 storyBridgeServiceProvider.overrideWithValue(service),
                 storyUnitySyncCoordinatorProvider.overrideWithValue(
                   coordinator,
@@ -311,6 +315,11 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.byType(StoryScreen), findsOneWidget);
+    expect(
+      deviceBridge.visit?.token,
+      controlLeaseCoordinator.currentLease?.token,
+    );
+    expect(deviceBridge.shown, isTrue);
 
     unityBridge.emit(
       const UnityMessage(type: UnityToFlutterMessages.requestExit),
@@ -319,6 +328,7 @@ void main() {
     await tester.pump();
 
     expect(find.byType(StoryScreen), findsNothing);
+    expect(deviceBridge.visit, isNull);
     expect(exitCalls, 1);
 
     // Late traffic after disposal must not re-open or mutate the exited page.
@@ -420,6 +430,7 @@ void main() {
               container = ProviderContainer(
                 overrides: [
                   unityBridgeProvider.overrideWithValue(unityBridge),
+                  sessionLifecycleProvider.overrideWithValue(lifecycle),
                   storyBridgeServiceProvider.overrideWithValue(service),
                   storyUnitySyncCoordinatorProvider.overrideWithValue(
                     coordinator,

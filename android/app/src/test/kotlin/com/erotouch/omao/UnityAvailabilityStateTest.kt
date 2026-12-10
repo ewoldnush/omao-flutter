@@ -1,0 +1,284 @@
+package com.erotouch.omao
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+class UnityAvailabilityStateTest {
+    @Test
+    fun ingressKeepsReceiptEvidenceAcrossGateChangesAndHostReplacement() {
+        val state = UnityAvailabilityState()
+        assertNull(state.captureIngress().evidence())
+        state.begin(1)
+        assertNull(state.captureIngress().evidence()) // reserved is not shown
+        state.activateIngress(1)
+        val beforeState = state.captureIngress()
+        assertEquals(false, beforeState.evidence()?.get("allowedAtIngress"))
+        assertNull(beforeState.evidence()?.get("gateGeneration"))
+        val closed = snapshot(1)
+        state.register(closed)
+        val attempt = state.takeNext()!!
+        val beforeRelay = state.captureIngress()
+        state.complete(attempt, true)
+        state.register(snapshot(2, true))
+        val afterRelay = state.captureIngress()
+        assertEquals(false, beforeRelay.evidence()?.get("allowedAtIngress"))
+        assertNull(beforeRelay.evidence()?.get("relayedRevision"))
+        assertEquals(true, afterRelay.evidence()?.get("allowedAtIngress"))
+        assertEquals(1L, afterRelay.evidence()?.get("relayedRevision"))
+        assertTrue(beforeRelay.sequence < afterRelay.sequence)
+        state.end(1)
+        state.begin(2)
+        state.activateIngress(2)
+        assertEquals(1L, afterRelay.evidence()?.get("hostVisitToken"))
+        assertEquals(2L, state.captureIngress().evidence()?.get("hostVisitToken"))
+        state.closeIngress()
+        assertNull(state.captureIngress().evidence())
+        assertEquals(true, afterRelay.evidence()?.get("allowedAtIngress"))
+    }
+    @Test
+    fun delayedPumpRelaysOnlyLatestStateAfterHostBecomesAvailable() {
+        val state = UnityAvailabilityState()
+        val calls = mutableListOf<String>()
+        state.begin(1)
+        state.register(snapshot(1, true))
+        assertNull(UnityAvailabilityPump.run(state, false) { calls.add(it) })
+        state.register(snapshot(2))
+        val outcome = UnityAvailabilityPump.run(state, true) { calls.add(it) }!!
+        assertEquals(snapshot(2), outcome.snapshot)
+        assertTrue(outcome.success)
+        assertEquals(listOf("false", "state"), calls)
+        assertNull(UnityAvailabilityPump.run(state, true) { calls.add(it) })
+    }
+    @Test
+    fun gateRequiresCompletedCloseForMatchingSynchronizationGeneration() {
+        val state = UnityAvailabilityState()
+        state.begin(1)
+        val closed = snapshot(1)
+        state.register(closed)
+        val inFlight = state.takeNext()!!
+        val opened = snapshot(2, true)
+        state.register(opened)
+        assertEquals(false, state.gateSnapshot(1)?.allowed)
+        state.complete(inFlight, true)
+        assertEquals(true, state.gateSnapshot(1)?.allowed)
+        assertEquals(1L, state.gateSnapshot(1)?.relayedRevision)
+        state.register(snapshot(3, true).copy(closedSyncGeneration = 2))
+        assertEquals(false, state.gateSnapshot(1)?.allowed)
+        assertNull(state.gateSnapshot(1)?.relayedRevision)
+        assertEquals(UnityAvailabilityState.Registration.CONFLICT,
+            state.register(snapshot(4, true).copy(closedSyncGeneration = 1)))
+    }
+    @Test
+    fun hostEventsRetainOriginalVisitAndRelayIdentity() {
+        val visit = UnityVisitRegistry.Visit("1:2:3", 1)
+        assertEquals(mapOf("type" to "hostState", "entryOperationId" to "1:2:3",
+            "hostVisitToken" to 1L, "canRelay" to false),
+            UnityHostEventFactory.hostState(visit, false))
+        assertEquals(mapOf("type" to "relayFailed", "entryOperationId" to "1:2:3",
+            "hostVisitToken" to 1L, "availabilityRevision" to 4L,
+            "attemptId" to 5L, "closedSyncGeneration" to 1L),
+            UnityHostEventFactory.relayResult(visit, snapshot(4), 5, false))
+    }
+    @Test
+    fun relayUsesRequiredOrderForEnablingAndClosing() {
+        val calls = mutableListOf<String>()
+        assertTrue(UnityAvailabilityRelay.send(true, "state", "toggle") { calls.add(it) })
+        assertEquals(listOf("state", "toggle"), calls)
+        calls.clear()
+        assertTrue(UnityAvailabilityRelay.send(false, "state", "toggle") { calls.add(it) })
+        assertEquals(listOf("toggle", "state"), calls)
+    }
+
+    @Test
+    fun relayFailureNeverReportsCompleteStatePair() {
+        val calls = mutableListOf<String>()
+        assertFalse(UnityAvailabilityRelay.send(false, "state", "toggle") {
+            calls.add(it)
+            if (it == "state") error("second call failed")
+        })
+        assertEquals(listOf("toggle", "state"), calls)
+        calls.clear()
+        assertFalse(UnityAvailabilityRelay.send(true, "state", "toggle") {
+            calls.add(it)
+            error("first call failed")
+        })
+        assertEquals(listOf("state"), calls)
+    }
+    private fun snapshot(revision: Long, enabled: Boolean = false) =
+        UnityAvailabilityState.Snapshot(
+            hostVisitToken = 1,
+            revision = revision,
+            closedSyncGeneration = 1,
+            gateGeneration = 1,
+            canAcceptStart = enabled,
+            enabled = enabled,
+            bluetoothState = "state",
+            bluetoothToggle = if (enabled) "true" else "false",
+        )
+
+    @Test
+    fun latestRevisionReplacesPendingAndRejectsLateOlderState() {
+        val state = UnityAvailabilityState()
+        state.begin(1)
+        assertEquals(UnityAvailabilityState.Registration.QUEUED, state.register(snapshot(1, true)))
+        assertEquals(UnityAvailabilityState.Registration.QUEUED, state.register(snapshot(2)))
+        assertEquals(UnityAvailabilityState.Registration.STALE, state.register(snapshot(1, true)))
+        assertEquals(snapshot(2), state.takeNext())
+        assertNull(state.takeNext())
+    }
+
+    @Test
+    fun sameRevisionCannotChangeItsGateOrPayload() {
+        val state = UnityAvailabilityState()
+        state.begin(1)
+        assertEquals(UnityAvailabilityState.Registration.QUEUED, state.register(snapshot(1)))
+        assertEquals(UnityAvailabilityState.Registration.CONFLICT, state.register(snapshot(1, true)))
+        assertEquals(snapshot(1), state.takeNext())
+    }
+
+    @Test
+    fun oldInFlightMustFinishBeforeNewVisitCanRelay() {
+        val state = UnityAvailabilityState()
+        state.begin(1)
+        state.register(snapshot(1))
+        val old = state.takeNext()!!
+        state.end(1)
+        state.begin(2)
+        val next = snapshot(1).copy(hostVisitToken = 2)
+        state.register(next)
+        assertNull(state.takeNext())
+        state.complete(old, true)
+        assertEquals(next, state.takeNext())
+    }
+
+    @Test
+    fun relayedRevisionIsIdempotentUntilExplicitResync() {
+        val state = UnityAvailabilityState()
+        val value = snapshot(1)
+        state.begin(1)
+        state.register(value)
+        val sent = state.takeNext()!!
+        state.complete(sent, true)
+        assertEquals(true, state.wasRelayed(value))
+        state.register(value)
+        assertNull(state.takeNext())
+        state.register(value, resync = true)
+        assertEquals(value, state.takeNext())
+    }
+
+    @Test
+    fun failedOldRelayCannotReplaceNewerPendingState() {
+        val state = UnityAvailabilityState()
+        state.begin(1)
+        state.register(snapshot(1))
+        val old = state.takeNext()!!
+        state.register(snapshot(2))
+        state.complete(old, false)
+        assertEquals(snapshot(2), state.takeNext())
+    }
+
+    @Test
+    fun repeatedResyncWhileRelayingCoalescesToOneFollowup() {
+        val state = UnityAvailabilityState()
+        val value = snapshot(1)
+        state.begin(1)
+        state.register(value)
+        val first = state.takeNext()!!
+        state.register(value, resync = true)
+        state.register(value, resync = true)
+        assertNull(state.takeNext())
+        state.complete(first, true)
+        val followup = state.takeNext()!!
+        assertEquals(value, followup)
+        state.complete(followup, true)
+        assertNull(state.takeNext())
+    }
+
+    @Test
+    fun failedCurrentRelayRemainsPendingWithoutChangingEvidence() {
+        val state = UnityAvailabilityState()
+        val value = snapshot(1)
+        state.begin(1)
+        state.register(value)
+        val attempt = state.takeNext()!!
+        state.complete(attempt, false)
+        assertEquals(false, state.wasRelayed(value))
+        assertEquals(value, state.takeNext())
+    }
+
+    @Test
+    fun inactiveOrDifferentHostCannotRegisterState() {
+        val state = UnityAvailabilityState()
+        assertEquals(UnityAvailabilityState.Registration.DROPPED, state.register(snapshot(1)))
+        state.begin(2)
+        assertEquals(UnityAvailabilityState.Registration.DROPPED, state.register(snapshot(1)))
+        assertNull(state.takeNext())
+        state.end(2)
+        assertEquals(UnityAvailabilityState.Registration.DROPPED, state.register(snapshot(1)))
+    }
+
+    @Test
+    fun sameRevisionRejectsCloseGenerationAndGateChanges() {
+        val state = UnityAvailabilityState()
+        val value = snapshot(1)
+        state.begin(1)
+        state.register(value)
+        assertEquals(UnityAvailabilityState.Registration.CONFLICT,
+            state.register(value.copy(closedSyncGeneration = 2)))
+        assertEquals(UnityAvailabilityState.Registration.CONFLICT,
+            state.register(value.copy(gateGeneration = 2)))
+        assertEquals(value, state.takeNext())
+    }
+
+    @Test
+    fun oldHostTerminationDoesNotClearNewPendingState() {
+        val state = UnityAvailabilityState()
+        state.begin(1)
+        state.register(snapshot(1))
+        val old = state.takeNext()!!
+        state.begin(2)
+        assertFalse(state.ownsHost(1))
+        assertTrue(state.ownsHost(2))
+        val next = snapshot(1).copy(hostVisitToken = 2)
+        state.register(next)
+        state.end(1)
+        state.complete(old, true)
+        assertEquals(next, state.takeNext())
+    }
+
+    @Test
+    fun manyUpdatesWhileRelayBlockedKeepOnlyLatestPending() {
+        val state = UnityAvailabilityState()
+        state.begin(1)
+        state.register(snapshot(1))
+        val old = state.takeNext()!!
+        for (revision in 2L..1000L) state.register(snapshot(revision))
+        assertNull(state.takeNext())
+        state.complete(old, true)
+        val latest = state.takeNext()!!
+        assertEquals(snapshot(1000), latest)
+        state.complete(latest, true)
+        assertNull(state.takeNext())
+        assertEquals(UnityAvailabilityState.Registration.STALE, state.register(snapshot(999)))
+    }
+
+    @Test
+    fun duplicateOldCompletionCannotFinishIdenticalResyncAttempt() {
+        val state = UnityAvailabilityState()
+        val value = snapshot(1)
+        state.begin(1)
+        state.register(value)
+        val first = state.takeNext()!!
+        state.complete(first, true)
+        state.register(value, resync = true)
+        val second = state.takeNext()!!
+        state.complete(first, false)
+        assertNull(state.takeNext())
+        state.complete(second, true)
+        assertNull(state.takeNext())
+        assertTrue(state.wasRelayed(value))
+    }
+}

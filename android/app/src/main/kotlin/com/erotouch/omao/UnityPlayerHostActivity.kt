@@ -224,17 +224,18 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
     }
 
     private fun relayFlutterMessageToUnity(json: String) {
-        runOnUiThread {
-            try {
-                UnityPlayer.UnitySendMessage(
-                    flutterBridgeGameObject,
-                    flutterBridgeMethod,
-                    json,
-                )
-            } catch (error: Throwable) {
-                Log.e(tag, "Failed to forward Flutter message into Unity", error)
-                throw error
-            }
+        check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            "Unity relay must execute on the main thread"
+        }
+        try {
+            UnityPlayer.UnitySendMessage(
+                flutterBridgeGameObject,
+                flutterBridgeMethod,
+                json,
+            )
+        } catch (error: Throwable) {
+            Log.e(tag, "Failed to forward Flutter message into Unity", error)
+            throw error
         }
     }
 

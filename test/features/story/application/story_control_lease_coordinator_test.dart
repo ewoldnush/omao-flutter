@@ -1,10 +1,68 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/bridges/unity_device/unity_device_bridge.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
 import 'package:omao_app/features/story/application/services/story_control_lease_coordinator.dart';
 
 void main() {
+  test('story.control.entry.registers-before-device-wait', () async {
+    final lifecycle = SessionLifecycle()..beginSession('story-user');
+    final ready = Completer<void>();
+    final entered = Completer<void>();
+    final clock = _Clock()..elapsedMilliseconds = 42;
+    final bridge = UnityDeviceBridge(clock: clock);
+    final coordinator = StoryControlLeaseCoordinator(
+      sessionLifecycle: lifecycle,
+      enterStoryControl: () {
+        entered.complete();
+        return ready.future;
+      },
+      exitStoryControl: () {},
+    );
+    addTearDown(() async {
+      if (!ready.isCompleted) ready.complete();
+      await coordinator.dispose();
+      lifecycle.dispose();
+    });
+    final acquiring = coordinator.acquire(
+      onRegistered: (lease) {
+        expect(bridge.beginVisit(UnityDeviceVisit(
+          sessionGeneration: lease.sessionGeneration,
+          token: lease.token,
+        )), isTrue);
+      },
+    );
+    await entered.future;
+    expect(bridge.visit?.token, coordinator.currentLease?.token);
+    expect(bridge.startupDeadlineMs, 30042);
+    clock.elapsedMilliseconds = 5000;
+    ready.complete();
+    final lease = await acquiring;
+    expect(lease?.token, bridge.visit?.token);
+    expect(bridge.startupDeadlineMs, 30042);
+  });
+
+  test('story.control.entry.failure-rejects-before-device-work', () async {
+    final lifecycle = SessionLifecycle()..beginSession('story-user');
+    var enterCalls = 0;
+    final coordinator = StoryControlLeaseCoordinator(
+      sessionLifecycle: lifecycle,
+      enterStoryControl: () => enterCalls++,
+      exitStoryControl: () {},
+    );
+    addTearDown(() async {
+      await coordinator.dispose();
+      lifecycle.dispose();
+    });
+    await expectLater(
+      coordinator.acquire(onRegistered: (_) => throw StateError('stale')),
+      throwsStateError,
+    );
+    expect(enterCalls, 0);
+    expect(coordinator.currentLease, isNull);
+  });
+
   test('story.control.acquire.enters-exclusive-story-mode', () async {
     final lifecycle = SessionLifecycle()..beginSession('story-user');
     var enterCalls = 0;
@@ -159,12 +217,48 @@ void main() {
     final exit = coordinator.releaseCurrent(
       reason: 'flutter-exit-during-enter',
     );
-    entered.complete();
-
-    expect((await acquire)?.phase, StoryControlPhase.entering);
     expect(await exit, isTrue);
     expect(coordinator.currentLease, isNull);
     expect(exitCalls, 1);
+    entered.complete();
+
+    expect((await acquire)?.phase, StoryControlPhase.entering);
+    expect(coordinator.currentLease, isNull);
+    expect(exitCalls, 1);
+  });
+
+  test('story.control.release.pending-device-work-does-not-block-next-visit', () async {
+    final lifecycle = SessionLifecycle()..beginSession('story-user');
+    final entering = Completer<void>();
+    final cleaning = Completer<void>();
+    final registered = <int>[];
+    final released = <int>[];
+    final coordinator = StoryControlLeaseCoordinator(
+      sessionLifecycle: lifecycle,
+      enterStoryControl: () => entering.future,
+      exitStoryControl: () => cleaning.future,
+      onLeaseRegistered: (lease) => registered.add(lease.token),
+      onLeaseReleased: (lease) => released.add(lease.token),
+    );
+    addTearDown(() async {
+      if (!entering.isCompleted) entering.complete();
+      if (!cleaning.isCompleted) cleaning.complete();
+      await coordinator.dispose();
+      lifecycle.dispose();
+    });
+    final first = await coordinator.acquire();
+    expect(first, isNotNull);
+    expect(await coordinator.release(first!.token, reason: 'exit'), isTrue);
+    expect(released, [first.token]);
+    final second = await coordinator.acquire();
+    expect(second, isNotNull);
+    expect(second!.token, isNot(first.token));
+    expect(registered, [first.token, second.token]);
+    expect(await coordinator.release(first.token, reason: 'late-exit'), isFalse);
+    entering.complete();
+    cleaning.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(coordinator.currentLease?.token, second.token);
   });
 
   test('story.control.enter.failure-clears-lease-and-recovers', () async {
@@ -293,7 +387,7 @@ void main() {
       );
       entered.complete();
 
-      expect(await acquire, isNull);
+      expect(await acquire, isNotNull);
       await Future<void>.delayed(Duration.zero);
       lifecycle.completeTermination(termination);
       expect(coordinator.currentLease, isNull);
@@ -321,6 +415,11 @@ void main() {
 
     expect(exitCalls, 0);
   });
+}
+
+class _Clock implements UnityDeviceClock {
+  @override
+  int elapsedMilliseconds = 0;
 }
 
 class _Harness {

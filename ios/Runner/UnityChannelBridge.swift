@@ -1,5 +1,6 @@
 import Flutter
 import Foundation
+import CoreFoundation
 import UIKit
 
 @_cdecl("onUnityMessage")
@@ -9,6 +10,326 @@ public func onUnityMessage(_ jsonPointer: UnsafePointer<CChar>?) {
   "[onUnityMessage_C_ENTRY] called".withCString { OmaoDiagLog($0) }
   guard let jsonPointer else { return }
   UnityChannelBridge.dispatchUnityMessage(String(cString: jsonPointer))
+}
+
+/// Main-queue-only entry state. The watermark prevents a retired operation
+/// from being reissued without keeping an unbounded set of old identities.
+final class UnityVisitRegistry {
+  struct Visit: Equatable {
+    let entryOperationId: String
+    let token: Int64
+  }
+
+  enum Cancellation { case none, pending, active }
+
+  private var nextToken: Int64 = 0
+  private var latestEntryGeneration: Int64 = 0
+  private(set) var pending: Visit?
+  private(set) var active: Visit?
+
+  private func generation(_ entry: String) -> Int64? {
+    let parts = entry.split(separator: ":", omittingEmptySubsequences: false)
+    guard parts.count == 3,
+          let session = Int64(parts[0]), session > 0,
+          let visit = Int64(parts[1]), visit > 0,
+          let generation = Int64(parts[2]), generation > 0 else { return nil }
+    return generation
+  }
+
+  func begin(_ entry: String) -> Visit? {
+    guard let generation = generation(entry) else { return nil }
+    if let pending, pending.entryOperationId == entry { return pending }
+    if let active, active.entryOperationId == entry { return active }
+    guard generation > latestEntryGeneration else { return nil }
+    latestEntryGeneration = generation
+    nextToken += 1
+    let visit = Visit(entryOperationId: entry, token: nextToken)
+    pending = visit
+    return visit
+  }
+
+  func activate(_ entry: String) -> Visit? {
+    if let active, active.entryOperationId == entry { return active }
+    guard let next = pending, next.entryOperationId == entry else { return nil }
+    pending = nil
+    active = next
+    return next
+  }
+
+  func cancel(_ entry: String) -> Cancellation {
+    guard let generation = generation(entry) else { return .none }
+    latestEntryGeneration = max(latestEntryGeneration, generation)
+    if pending?.entryOperationId == entry {
+      pending = nil
+      return .pending
+    }
+    if active?.entryOperationId == entry {
+      active = nil
+      return .active
+    }
+    return .none
+  }
+
+  func clearActive() { active = nil }
+  func clear() { pending = nil; active = nil }
+}
+
+/// Main-queue-owned version gate with one in-flight and one latest pending state.
+final class UnityAvailabilityState {
+  final class Snapshot: Equatable {
+    let hostVisitToken: Int64
+    let revision: Int64
+    let closedSyncGeneration: Int64
+    let gateGeneration: Int64
+    let canAcceptStart: Bool
+    let enabled: Bool
+    let bluetoothState: String
+    let bluetoothToggle: String
+
+    init(hostVisitToken: Int64, revision: Int64, closedSyncGeneration: Int64,
+         gateGeneration: Int64, canAcceptStart: Bool, enabled: Bool,
+         bluetoothState: String, bluetoothToggle: String) {
+      self.hostVisitToken = hostVisitToken
+      self.revision = revision
+      self.closedSyncGeneration = closedSyncGeneration
+      self.gateGeneration = gateGeneration
+      self.canAcceptStart = canAcceptStart
+      self.enabled = enabled
+      self.bluetoothState = bluetoothState
+      self.bluetoothToggle = bluetoothToggle
+    }
+
+    static func == (lhs: Snapshot, rhs: Snapshot) -> Bool {
+      lhs.hostVisitToken == rhs.hostVisitToken && lhs.revision == rhs.revision &&
+        lhs.closedSyncGeneration == rhs.closedSyncGeneration &&
+        lhs.gateGeneration == rhs.gateGeneration && lhs.canAcceptStart == rhs.canAcceptStart &&
+        lhs.enabled == rhs.enabled && lhs.bluetoothState == rhs.bluetoothState &&
+        lhs.bluetoothToggle == rhs.bluetoothToggle
+    }
+
+    func copyForAttempt() -> Snapshot {
+      Snapshot(hostVisitToken: hostVisitToken, revision: revision,
+        closedSyncGeneration: closedSyncGeneration, gateGeneration: gateGeneration,
+        canAcceptStart: canAcceptStart, enabled: enabled,
+        bluetoothState: bluetoothState, bluetoothToggle: bluetoothToggle)
+    }
+  }
+
+  enum Registration { case queued, stale, dropped, conflict }
+  private var hostToken: Int64?
+  private var latest: Snapshot?
+  private var pending: Snapshot?
+  private var inFlight: Snapshot?
+  private var relayedRevision: Int64?
+  private var closedRelayGeneration: Int64?
+  private var closedRelayRevision: Int64?
+  private let ingressLock = NSRecursiveLock()
+  private var activeIngressToken: Int64?
+  private var legacyIngress = false
+  private var ingressSequence: Int64 = 0
+
+  struct Ingress {
+    let sequence: Int64
+    let token: Int64?
+    let gate: GateSnapshot?
+    let legacy: Bool
+    var evidence: [String: Any]? {
+      guard let token else { return nil }
+      return ["ingressSequence": sequence, "hostVisitToken": token,
+        "gateGeneration": gate.map { $0.gateGeneration as Any } ?? NSNull(),
+        "allowedAtIngress": gate?.allowed ?? false,
+        "closedSyncGeneration": gate.map { $0.closedSyncGeneration as Any } ?? NSNull(),
+        "relayedRevision": gate?.relayedRevision.map { $0 as Any } ?? NSNull()]
+    }
+  }
+
+  func activateIngress(_ token: Int64) {
+    ingressLock.lock(); defer { ingressLock.unlock() }
+    activeIngressToken = hostToken == token ? token : nil
+    legacyIngress = false
+  }
+  func activateLegacyIngress() {
+    ingressLock.lock(); defer { ingressLock.unlock() }
+    activeIngressToken = nil; legacyIngress = true
+  }
+  func closeIngress() {
+    ingressLock.lock(); defer { ingressLock.unlock() }
+    activeIngressToken = nil; legacyIngress = false
+  }
+  func captureIngress() -> Ingress {
+    ingressLock.lock(); defer { ingressLock.unlock() }
+    ingressSequence += 1
+    let token = activeIngressToken
+    return Ingress(sequence: ingressSequence, token: token,
+      gate: token.flatMap { gateSnapshot($0) }, legacy: legacyIngress)
+  }
+  func captureAndEnqueue(_ enqueue: (Ingress) -> Void) {
+    ingressLock.lock(); defer { ingressLock.unlock() }
+    enqueue(captureIngress())
+  }
+
+  func ownsHost(_ token: Int64) -> Bool { hostToken == token }
+
+  struct GateSnapshot {
+    let hostVisitToken: Int64
+    let gateGeneration: Int64
+    let allowed: Bool
+    let closedSyncGeneration: Int64
+    let relayedRevision: Int64?
+  }
+
+  func begin(_ token: Int64) {
+    ingressLock.lock(); defer { ingressLock.unlock() }
+    hostToken = token
+    activeIngressToken = nil
+    legacyIngress = false
+    latest = nil
+    pending = nil
+    relayedRevision = nil
+    closedRelayGeneration = nil
+    closedRelayRevision = nil
+  }
+
+  func end(_ token: Int64) {
+    ingressLock.lock(); defer { ingressLock.unlock() }
+    guard hostToken == token else { return }
+    if activeIngressToken == token { activeIngressToken = nil }
+    hostToken = nil
+    latest = nil
+    pending = nil
+    relayedRevision = nil
+    closedRelayGeneration = nil
+    closedRelayRevision = nil
+  }
+
+  func register(_ snapshot: Snapshot, resync: Bool = false) -> Registration {
+    ingressLock.lock(); defer { ingressLock.unlock() }
+    guard snapshot.hostVisitToken == hostToken else { return .dropped }
+    if let latest {
+      if snapshot.revision < latest.revision { return .stale }
+      if snapshot.revision > latest.revision &&
+          (snapshot.closedSyncGeneration < latest.closedSyncGeneration ||
+            snapshot.gateGeneration < latest.gateGeneration) { return .conflict }
+      if snapshot.revision == latest.revision && snapshot != latest { return .conflict }
+      if snapshot.revision == latest.revision {
+        if inFlight == snapshot {
+          if resync { pending = snapshot }
+          return .queued
+        }
+        if pending == snapshot { return .queued }
+        if relayedRevision == snapshot.revision && !resync { return .queued }
+      }
+    }
+    latest = snapshot
+    pending = snapshot
+    return .queued
+  }
+
+  func takeNext() -> Snapshot? {
+    guard inFlight == nil, let next = pending else { return nil }
+    guard next.hostVisitToken == hostToken, latest == next else {
+      pending = nil
+      return nil
+    }
+    pending = nil
+    let attempt = next.copyForAttempt()
+    inFlight = attempt
+    return attempt
+  }
+
+  func wasRelayed(_ snapshot: Snapshot) -> Bool {
+    hostToken == snapshot.hostVisitToken && latest == snapshot &&
+      relayedRevision == snapshot.revision
+  }
+
+  func gateSnapshot(_ token: Int64) -> GateSnapshot? {
+    ingressLock.lock(); defer { ingressLock.unlock() }
+    guard let state = latest, hostToken == token, state.hostVisitToken == token else { return nil }
+    let proof = closedRelayGeneration == state.closedSyncGeneration ? closedRelayRevision : nil
+    return GateSnapshot(hostVisitToken: token, gateGeneration: state.gateGeneration,
+      allowed: state.canAcceptStart && proof != nil,
+      closedSyncGeneration: state.closedSyncGeneration, relayedRevision: proof)
+  }
+
+  func complete(_ snapshot: Snapshot, success: Bool) {
+    ingressLock.lock(); defer { ingressLock.unlock() }
+    guard inFlight === snapshot else { return }
+    inFlight = nil
+    if success && !snapshot.enabled && hostToken == snapshot.hostVisitToken &&
+        latest?.closedSyncGeneration == snapshot.closedSyncGeneration {
+      closedRelayGeneration = snapshot.closedSyncGeneration
+      closedRelayRevision = max(closedRelayRevision ?? snapshot.revision, snapshot.revision)
+    }
+    guard hostToken == snapshot.hostVisitToken, latest == snapshot else { return }
+    if success {
+      relayedRevision = snapshot.revision
+    } else if pending == nil {
+      pending = snapshot
+    }
+  }
+}
+
+enum UnityAvailabilityRelay {
+  static func send(enabled: Bool, state: String, toggle: String, relay: (String) -> Bool) -> Bool {
+    let first = enabled ? state : toggle
+    let second = enabled ? toggle : state
+    return relay(first) && relay(second)
+  }
+}
+
+enum UnityAvailabilityPump {
+  struct Result {
+    let snapshot: UnityAvailabilityState.Snapshot
+    let success: Bool
+  }
+
+  static func run(
+    state: UnityAvailabilityState, canRelay: Bool, relay: (String) -> Bool
+  ) -> Result? {
+    guard canRelay, let snapshot = state.takeNext() else { return nil }
+    let success = UnityAvailabilityRelay.send(
+      enabled: snapshot.enabled, state: snapshot.bluetoothState, toggle: snapshot.bluetoothToggle,
+      relay: relay
+    )
+    state.complete(snapshot, success: success)
+    return Result(snapshot: snapshot, success: success)
+  }
+}
+
+enum UnityHostEventFactory {
+  static func hostState(visit: UnityVisitRegistry.Visit, canRelay: Bool) -> [String: Any] {
+    ["type": "hostState", "entryOperationId": visit.entryOperationId,
+     "hostVisitToken": visit.token, "canRelay": canRelay]
+  }
+
+  static func relayResult(
+    visit: UnityVisitRegistry.Visit, snapshot: UnityAvailabilityState.Snapshot,
+    attempt: Int64, success: Bool
+  ) -> [String: Any] {
+    ["type": success ? "relayCompleted" : "relayFailed", "entryOperationId": visit.entryOperationId,
+     "hostVisitToken": snapshot.hostVisitToken, "availabilityRevision": snapshot.revision,
+     "attemptId": attempt, "closedSyncGeneration": snapshot.closedSyncGeneration]
+  }
+}
+
+@objcMembers
+final class UnityFrameworkLifecycleListener: NSObject {
+  @nonobjc private let onEnd: (Int64) -> Void
+  private let generation: Int64
+
+  @nonobjc init(generation: Int64, onEnd: @escaping (Int64) -> Void) {
+    self.onEnd = onEnd
+    self.generation = generation
+    super.init()
+  }
+
+  func unityDidUnload(_ notification: Notification!) {
+    onEnd(generation)
+  }
+
+  func unityDidQuit(_ notification: Notification!) {
+    onEnd(generation)
+  }
 }
 
 @objcMembers
@@ -22,6 +343,8 @@ final class UnityChannelBridge: NSObject {
   private var unityChannel: FlutterMethodChannel?
   private var flutterWindow: UIWindow?
   private var unityFramework: AnyObject?
+  @nonobjc private var lifecycleListener: UnityFrameworkLifecycleListener?
+  private var frameworkGeneration: Int64 = 0
 
   private(set) var isUnityInitialized = false
   private(set) var isUnityVisible = false
@@ -30,6 +353,12 @@ final class UnityChannelBridge: NSObject {
   private var pendingFlutterMessageJSONs: [String] = []
   private var fallbackFlushWorkItem: DispatchWorkItem?
   private var fallbackFlushAttempt = 0
+  @nonobjc private let visitRegistry = UnityVisitRegistry()
+  @nonobjc private let availability = UnityAvailabilityState()
+  private var availabilityToken: Int64?
+  private var availabilityAttempt: Int64 = 0
+  @nonobjc private var appInactiveObserver: NSObjectProtocol?
+  @nonobjc private var appActiveObserver: NSObjectProtocol?
 
   private override init() {}
 
@@ -39,6 +368,17 @@ final class UnityChannelBridge: NSObject {
 
   func attach(to messenger: FlutterBinaryMessenger, window: UIWindow?) {
     self.flutterWindow = window
+    if appInactiveObserver == nil {
+      appInactiveObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+      ) { [weak self] _ in self?.emitHostState(forceUnavailable: true) }
+      appActiveObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.emitHostState()
+        self?.pumpAvailability()
+      }
+    }
     nativeChannel = FlutterMethodChannel(name: nativeChannelName, binaryMessenger: messenger)
     unityChannel = FlutterMethodChannel(name: unityChannelName, binaryMessenger: messenger)
 
@@ -48,9 +388,16 @@ final class UnityChannelBridge: NSObject {
     unityChannel?.setMethodCallHandler { [weak self] call, result in
       self?.handleUnityMethodCall(call, result: result)
     }
+    emitHostState()
+    pumpAvailability()
   }
 
   func detach() {
+    emitHostState(forceUnavailable: true)
+    if let appInactiveObserver { NotificationCenter.default.removeObserver(appInactiveObserver) }
+    if let appActiveObserver { NotificationCenter.default.removeObserver(appActiveObserver) }
+    appInactiveObserver = nil
+    appActiveObserver = nil
     nativeChannel?.setMethodCallHandler(nil)
     unityChannel?.setMethodCallHandler(nil)
     nativeChannel = nil
@@ -66,7 +413,16 @@ final class UnityChannelBridge: NSObject {
     shared.dispatchUnityMessage(json)
   }
 
-  func unityDidUnload(_ notification: Notification!) {
+  @nonobjc fileprivate func handleFrameworkEnd(generation: Int64) {
+    if !Thread.isMainThread {
+      DispatchQueue.main.async { [weak self] in self?.handleFrameworkEnd(generation: generation) }
+      return
+    }
+    guard generation == frameworkGeneration else { return }
+    availability.closeIngress()
+    emitHostState(forceUnavailable: true)
+    if let active = visitRegistry.active { availability.end(active.token) }
+    visitRegistry.clearActive()
     isUnityInitialized = false
     isUnityVisible = false
     isUnityBridgeReady = false
@@ -74,44 +430,39 @@ final class UnityChannelBridge: NSObject {
     fallbackFlushWorkItem?.cancel()
     fallbackFlushWorkItem = nil
     fallbackFlushAttempt = 0
-    if let unityFramework {
-      OmaoUnityUnregisterFrameworkListener(unityFramework, self)
+    if let unityFramework, let lifecycleListener {
+      OmaoUnityUnregisterFrameworkListener(unityFramework, lifecycleListener)
     }
-    unityFramework = nil
-    showFlutterWindow()
-  }
-
-  func unityDidQuit(_ notification: Notification!) {
-    isUnityInitialized = false
-    isUnityVisible = false
-    isUnityBridgeReady = false
-    pendingFlutterMessageJSONs.removeAll()
-    fallbackFlushWorkItem?.cancel()
-    fallbackFlushWorkItem = nil
-    fallbackFlushAttempt = 0
-    if let unityFramework {
-      OmaoUnityUnregisterFrameworkListener(unityFramework, self)
-    }
+    lifecycleListener = nil
     unityFramework = nil
     showFlutterWindow()
   }
 
   private func dispatchUnityMessage(_ json: String) {
-    DispatchQueue.main.async { [weak self] in
+    availability.captureAndEnqueue { ingress in
+      DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       let type = self.messageType(from: json) ?? "<unknown>"
+      let deviceMessage = type == "bluetoothToggle" || type == "bluetoothSignal" || type == "bluetoothSignalEnded"
+      if deviceMessage && ingress.token == nil && !ingress.legacy { return }
       // 排查 Unity → Flutter 链路丢包用。走 OmaoDiagLog（os_log %{public}s）
       // 才不会被 profile/release 的 os_log redact 成 <private>。
       "[UnityChannelBridge] dispatch from Unity type=\(type) jsonLen=\(json.utf8.count)"
         .withCString { OmaoDiagLog($0) }
-      if type == "unityReady" {
+      if type == "unityReady" && (ingress.legacy || ingress.token == self.visitRegistry.active?.token && ingress.token != nil) {
         self.isUnityBridgeReady = true
         self.fallbackFlushAttempt = 0
         self.fallbackFlushWorkItem?.cancel()
         self.fallbackFlushWorkItem = nil
         self.flushPendingFlutterMessages(reason: "unityReady")
+        self.emitHostState()
+        self.pumpAvailability()
       }
-      if type == "requestExit" {
+      if type == "requestExit" && (ingress.legacy || ingress.token == self.visitRegistry.active?.token && ingress.token != nil) {
+        self.availability.closeIngress()
+        self.emitHostState(forceUnavailable: true)
+        if let active = self.visitRegistry.active { self.availability.end(active.token) }
+        self.visitRegistry.clearActive()
         self.showFlutterWindow(hideUnity: true)
         self.isUnityVisible = false
       }
@@ -123,7 +474,11 @@ final class UnityChannelBridge: NSObject {
           .withCString { OmaoDiagLog($0) }
         return
       }
-      channel.invokeMethod("onUnityMessage", arguments: json) { result in
+      let method = ingress.evidence == nil ? "onUnityMessage" : "onUnityIngress"
+      let arguments: Any
+      if let evidence = ingress.evidence { arguments = ["json": json, "evidence": evidence] }
+      else { arguments = json }
+      channel.invokeMethod(method, arguments: arguments) { result in
         // FlutterResult 三种典型返回：
         //   - FlutterError                 → Flutter 侧 handler 抛错
         //   - FlutterMethodNotImplemented  → Flutter 侧没 setMethodCallHandler
@@ -142,13 +497,78 @@ final class UnityChannelBridge: NSObject {
         }
       }
     }
+    }
   }
 
   private func handleNativeMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       switch call.method {
+      case "beginUnityVisit":
+        guard let arguments = call.arguments as? [String: Any],
+              let entry = arguments["entryOperationId"] as? String,
+              !entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+          result(FlutterError(code: "invalid_arguments", message: "entryOperationId is required", details: nil))
+          return
+        }
+        guard let visit = self.visitRegistry.begin(entry) else {
+          result(FlutterError(code: "stale_entry", message: "Invalid or retired Unity entry", details: nil))
+          return
+        }
+        if self.availabilityToken != visit.token {
+          self.availability.begin(visit.token)
+          self.availabilityToken = visit.token
+        }
+        let canRelay = self.visitRegistry.active == visit && self.isUnityVisible &&
+          self.isUnityBridgeReady && OmaoUnityCanSendMessage(self.unityFramework) &&
+          UIApplication.shared.applicationState == .active
+        result(["entryOperationId": entry, "hostVisitToken": visit.token, "canRelay": canRelay])
+      case "cancelUnityVisit":
+        if let arguments = call.arguments as? [String: Any],
+           let entry = arguments["entryOperationId"] as? String {
+          let pending = self.visitRegistry.pending
+          let active = self.visitRegistry.active
+          switch self.visitRegistry.cancel(entry) {
+          case .active:
+            self.emitHostState(forceUnavailable: true, visitOverride: active)
+            if let active { self.availability.end(active.token) }
+            self.showFlutterWindow(hideUnity: true)
+            self.isUnityVisible = false
+          case .pending:
+            if let pending { self.availability.end(pending.token) }
+          case .none: break
+          }
+        }
+        result(nil)
+      case "showUnityVisit":
+        guard let arguments = call.arguments as? [String: Any],
+              let entry = arguments["entryOperationId"] as? String else {
+          result(FlutterError(code: "invalid_arguments", message: "entryOperationId is required", details: nil))
+          return
+        }
+        let wasActive = self.visitRegistry.active?.entryOperationId == entry
+        guard let activated = self.visitRegistry.activate(entry) else {
+          result(FlutterError(code: "stale_entry", message: "Unity entry is no longer pending", details: nil))
+          return
+        }
+        self.availability.activateIngress(activated.token)
+        if !wasActive {
+          self.pendingFlutterMessageJSONs.removeAll()
+        }
+        self.initUnityIfNeeded()
+        if let unityFramework = self.unityFramework {
+          OmaoUnityPause(unityFramework, false)
+          OmaoUnityShowWindow(unityFramework)
+        }
+        self.isUnityVisible = true
+        self.emitHostState()
+        self.pumpAvailability()
+        self.scheduleFallbackFlush()
+        self.flushPendingFlutterMessages(reason: "showUnityVisit")
+        result(nil)
       case "switchToUnity":
+        self.visitRegistry.clear()
+        self.availability.activateLegacyIngress()
         self.initUnityIfNeeded()
         if let unityFramework = self.unityFramework {
           OmaoUnityPause(unityFramework, false)
@@ -159,6 +579,10 @@ final class UnityChannelBridge: NSObject {
         self.flushPendingFlutterMessages(reason: "switchToUnity")
         result(nil)
       case "switchToFlutter":
+        self.availability.closeIngress()
+        self.emitHostState(forceUnavailable: true)
+        if let active = self.visitRegistry.active { self.availability.end(active.token) }
+        self.visitRegistry.clearActive()
         self.showFlutterWindow(hideUnity: true)
         self.isUnityVisible = false
         result(nil)
@@ -170,6 +594,10 @@ final class UnityChannelBridge: NSObject {
         self.isUnityVisible = false
         result(nil)
       case "destroyUnityEngine":
+        self.availability.closeIngress()
+        self.emitHostState(forceUnavailable: true)
+        if let token = self.availabilityToken { self.availability.end(token) }
+        self.visitRegistry.clear()
         if let unityFramework = self.unityFramework {
           OmaoUnityUnloadApplication(unityFramework)
         }
@@ -189,6 +617,11 @@ final class UnityChannelBridge: NSObject {
 
   private func handleUnityMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "submitUnityState":
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.submitUnityState(call.arguments, result: result)
+      }
     case "sendToUnity":
       guard let json = makeJSONString(from: call.arguments) else {
         result(
@@ -216,6 +649,99 @@ final class UnityChannelBridge: NSObject {
     }
   }
 
+  @nonobjc private func emitHostState(
+    forceUnavailable: Bool = false,
+    visitOverride: UnityVisitRegistry.Visit? = nil
+  ) {
+    guard let visit = visitOverride ?? visitRegistry.active else { return }
+    unityChannel?.invokeMethod("onUnityHostEvent", arguments: UnityHostEventFactory.hostState(
+      visit: visit, canRelay: !forceUnavailable && isUnityVisible && isUnityBridgeReady &&
+        OmaoUnityCanSendMessage(unityFramework) && UIApplication.shared.applicationState == .active
+    ))
+  }
+
+  private func submitUnityState(_ arguments: Any?, result: @escaping FlutterResult) {
+    guard let args = arguments as? [String: Any],
+          let token = wireInteger(args["hostVisitToken"]), token >= 0,
+          let revision = wireInteger(args["availabilityRevision"]), revision >= 0,
+          let attempt = wireInteger(args["attemptId"]), attempt >= 0,
+          let closed = wireInteger(args["closedSyncGeneration"]), closed >= 0,
+          let gate = wireInteger(args["gateGeneration"]), gate >= 0,
+          let canStart = args["canAcceptStart"] as? Bool,
+          args["resync"] == nil || args["resync"] is Bool,
+          let stateMap = args["bluetoothState"] as? [String: Any],
+          let stateData = stateMap["data"] as? [String: Any],
+          stateData["connected"] is Bool,
+          let toggleMap = args["bluetoothToggle"] as? [String: Any],
+          let toggleData = toggleMap["data"] as? [String: Any],
+          let enabled = toggleData["enabled"] as? Bool,
+          let state = makeJSONString(from: args["bluetoothState"]),
+          let toggle = makeJSONString(from: args["bluetoothToggle"]),
+          messageType(from: state) == "bluetoothState",
+          messageType(from: toggle) == "bluetoothToggle" else {
+      result(FlutterError(code: "invalid_arguments", message: "Invalid Unity state envelope", details: nil))
+      return
+    }
+    let snapshot = UnityAvailabilityState.Snapshot(
+      hostVisitToken: token, revision: revision, closedSyncGeneration: closed,
+      gateGeneration: gate, canAcceptStart: canStart,
+      enabled: enabled,
+      bluetoothState: state, bluetoothToggle: toggle
+    )
+    let resync = args["resync"] as? Bool ?? false
+    let status = availability.register(snapshot, resync: resync)
+    if status == .queued { availabilityAttempt = attempt }
+    let wireStatus: String
+    switch status {
+    case .queued: wireStatus = "queued"
+    case .stale: wireStatus = "stale"
+    case .dropped: wireStatus = "dropped"
+    case .conflict: wireStatus = "failed"
+    }
+    result(["hostVisitToken": token, "availabilityRevision": revision,
+            "attemptId": attempt, "status": wireStatus])
+    if status == .queued {
+      if !resync, let visit = visitRegistry.active, visit.token == token,
+         availability.wasRelayed(snapshot) {
+        emitRelayResult(visit: visit, snapshot: snapshot, attempt: attempt, success: true)
+      } else {
+        pumpAvailability()
+      }
+    }
+  }
+
+  private func wireInteger(_ value: Any?) -> Int64? {
+    guard let number = value as? NSNumber,
+          CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+    let type = String(cString: number.objCType)
+    guard ["c", "s", "i", "l", "q"].contains(type) else { return nil }
+    return number.int64Value
+  }
+
+  private func pumpAvailability() {
+    guard let visit = visitRegistry.active, availability.ownsHost(visit.token),
+          isUnityVisible, isUnityBridgeReady,
+          UIApplication.shared.applicationState == .active,
+          let framework = unityFramework, OmaoUnityCanSendMessage(framework) else { return }
+    let attempt = availabilityAttempt
+    guard let outcome = UnityAvailabilityPump.run(state: availability, canRelay: true, relay: { message in
+      OmaoUnityTrySendMessage(framework, "FlutterBridge", "OnFlutterMessage", message)
+    }) else { return }
+    emitRelayResult(visit: visit, snapshot: outcome.snapshot, attempt: attempt, success: outcome.success)
+    if outcome.success { DispatchQueue.main.async { [weak self] in self?.pumpAvailability() } }
+  }
+
+  @nonobjc private func emitRelayResult(
+    visit: UnityVisitRegistry.Visit,
+    snapshot: UnityAvailabilityState.Snapshot,
+    attempt: Int64,
+    success: Bool
+  ) {
+    unityChannel?.invokeMethod("onUnityHostEvent", arguments: UnityHostEventFactory.relayResult(
+      visit: visit, snapshot: snapshot, attempt: attempt, success: success
+    ))
+  }
+
   private func initUnityIfNeeded(restoreFlutterWindowAfterInit: Bool = false) {
     if isUnityInitialized, unityFramework != nil {
       if restoreFlutterWindowAfterInit && !isUnityVisible {
@@ -229,7 +755,12 @@ final class UnityChannelBridge: NSObject {
     unityFramework = framework
     OmaoUnitySetDataBundleId(framework, nil)
     OmaoRegisterBridgeCallbacks()
-    OmaoUnityRegisterFrameworkListener(framework, self)
+    frameworkGeneration += 1
+    let listener = UnityFrameworkLifecycleListener(generation: frameworkGeneration) { [weak self] generation in
+      self?.handleFrameworkEnd(generation: generation)
+    }
+    lifecycleListener = listener
+    OmaoUnityRegisterFrameworkListener(framework, listener)
 
     let argc = CommandLine.argc
     let argv = CommandLine.unsafeArgv
@@ -325,7 +856,7 @@ final class UnityChannelBridge: NSObject {
     }
 
     do {
-      let data = try JSONSerialization.data(withJSONObject: object)
+      let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
       return String(data: data, encoding: .utf8)
     } catch {
       return nil

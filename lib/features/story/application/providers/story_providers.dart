@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import '../../../../bridges/unity_device/story_unity_device_bridge.dart';
+import '../../../../bridges/unity_device/unity_device_bridge.dart'
+    show storyUnityDeviceBridgeProvider;
 import '../../../../core/logging/app_logger.dart';
 import '../../domain/models/story_progress.dart';
 import '../../domain/models/story_checkpoint.dart';
@@ -93,6 +96,7 @@ final storyControlLeaseCoordinatorProvider =
       final actions = ref.read(deviceControlActionsProvider);
       final output = ref.read(storyDeviceSignalOutputProvider);
       final stateNotifier = ref.read(storyControlStateProvider.notifier);
+      final deviceBridge = ref.read(storyUnityDeviceBridgeProvider);
       DeviceOutputGrant? grant;
       DeviceOutputRequest? request;
       StreamSubscription<DeviceOutputControlState>? stateSubscription;
@@ -145,12 +149,26 @@ final storyControlLeaseCoordinatorProvider =
 
       final coordinator = StoryControlLeaseCoordinator(
         sessionLifecycle: ref.read(sessionLifecycleProvider),
+        onLeaseRegistered: (lease) {
+          if (!deviceBridge.beginVisit(UnityDeviceVisit(
+            sessionGeneration: lease.sessionGeneration, token: lease.token,
+          ))) throw StateError('Story visit is no longer current');
+        },
+        onLeaseReleased: (lease) {
+          deviceBridge.endVisit(UnityDeviceVisit(
+            sessionGeneration: lease.sessionGeneration, token: lease.token,
+          ));
+        },
         enterStoryControl: () async {
           final availability = ref.read(storyOutputTargetProvider);
           if (availability is! DeviceTargetAvailable) return;
           final generation = ++requestGeneration;
           final previousRequest = request;
-          if (previousRequest != null) await previousRequest.cancel();
+          if (previousRequest != null) {
+            unawaited(previousRequest.cancel().then<void>((_) {}, onError: (Object error, StackTrace stack) {
+              AppLogger().error('[StoryOutput] request cancellation failed', error: error, stackTrace: stack);
+            }));
+          }
           final target = availability.target;
           stateNotifier.state = StoryControlState(
             target: target,
@@ -191,17 +209,22 @@ final storyControlLeaseCoordinatorProvider =
             );
           }
         },
-        exitStoryControl: () async {
+        exitStoryControl: () {
           requestGeneration++;
           final pending = request;
           request = null;
-          if (pending != null) await pending.cancel();
-          await stopObserving();
+          final subscription = stateSubscription;
+          stateSubscription = null;
           final held = grant;
           grant = null;
           stateNotifier.state = const StoryControlState();
-          await output.deactivate();
-          if (held != null) await actions.releaseOutput(held);
+          final tasks = <Future<void>>[
+            if (pending != null) Future<void>.sync(() async { await pending.cancel(); }),
+            if (subscription != null) Future<void>.sync(subscription.cancel),
+            Future<void>.sync(output.deactivate),
+            if (held != null) Future<void>.sync(() => actions.releaseOutput(held)),
+          ];
+          return Future.wait(tasks).then<void>((_) {});
         },
       );
       ref.onDispose(() {
@@ -240,6 +263,8 @@ StoryBridgeService storyBridgeService(Ref ref) {
   final unityBridge = ref.watch(unityBridgeProvider);
   final storyRepository = ref.watch(storyRepositoryProvider);
   final storyOutput = ref.read(storyDeviceSignalOutputProvider);
+  final deviceBridge = ref.read(storyUnityDeviceBridgeProvider);
+  final leaseCoordinator = ref.read(storyControlLeaseCoordinatorProvider);
   final nativeBridge = NativeBridge();
   final pageSwitcher = PageSwitcher(nativeBridge);
   // StoryBridgeService 会跨越 Unity 切换与认证/设备校验等异步边界存活。
@@ -389,6 +414,17 @@ StoryBridgeService storyBridgeService(Ref ref) {
         (storyId) => ref.invalidate(storyCheckpointsProvider(storyId: storyId)),
     onAfterUnityShown:
         () => prepareBluetoothForUnity(reason: 'onAfterUnityShown'),
+    onNextStoryAccepted: () {
+      final lease = leaseCoordinator.currentLease;
+      if (lease != null) {
+        deviceBridge.nextStory(
+          UnityDeviceVisit(
+            sessionGeneration: lease.sessionGeneration,
+            token: lease.token,
+          ),
+        );
+      }
+    },
     onUnitySurfaceVisibilityChanged:
         (visible) => unitySurfaceVisibility.state = visible,
     sessionLifecycle: ref.watch(sessionLifecycleProvider),
