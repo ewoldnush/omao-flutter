@@ -6,9 +6,11 @@ import 'package:omao_app/bridges/unity_device/compat/device_session_capability_a
 import 'package:omao_app/bridges/unity_device/device_cleanup_tracker.dart';
 import 'package:omao_app/bridges/unity_device/device_output_executor.dart';
 import 'package:omao_app/bridges/unity_device/device_output_sequencer.dart';
+import 'package:omao_app/bridges/unity_device/unity_ready_installer.dart';
 import 'package:omao_app/bridges/unity_device/device_preparation_coordinator.dart';
 import 'package:omao_app/bridges/unity_device/unity_device_bridge.dart';
 import 'package:omao_app/bridges/unity_device/unity_device_observation.dart';
+import 'package:omao_app/bridges/unity_device/unity_device_availability_publisher.dart';
 import 'package:omao_app/core/devices/models/device_channel.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/core/platform/unity_ingress_message.dart';
@@ -35,6 +37,7 @@ final class _Actions implements DeviceControlActions {
   final requests = <_Request>[];
   _Request get request => requests.last;
   final releases = <DeviceOutputGrant>[];
+  final states = StreamController<DeviceOutputControlState>.broadcast(sync: true);
   @override
   DeviceOutputRequest requestOutput({required String logicalDeviceId,
       required int connectionSessionId, required DeviceOutputOwner owner, required String requestId}) {
@@ -46,7 +49,7 @@ final class _Actions implements DeviceControlActions {
   Future<void> releaseOutput(DeviceOutputGrant grant) async { releases.add(grant); }
   @override
   Stream<DeviceOutputControlState> watchOutputState({required String logicalDeviceId,
-      required int connectionSessionId}) => const Stream.empty();
+      required int connectionSessionId}) => states.stream;
 }
 
 final class _Output implements DeviceSignalOutput {
@@ -72,6 +75,18 @@ final class _RecordingOutput implements DeviceSignalOutput {
     stops.add(completion);
     return completion.future;
   }
+}
+
+final class _PendingSubmitOutput implements DeviceSignalOutput {
+  final submission = Completer<DeviceOutputSubmissionResult>();
+  int calls = 0;
+  @override
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) {
+    calls++;
+    return submission.future;
+  }
+  @override
+  Future<DeviceOutputSubmissionResult> submitIdle() async => const DeviceOutputSubmissionResult.accepted();
 }
 
 void main() {
@@ -102,6 +117,7 @@ void main() {
         owner: DeviceOutputOwner.story, output: _Output());
       actions.request.completion.complete(DeviceOutputGranted(grant));
       async.flushMicrotasks();
+      actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
       final executor = DeviceOutputExecutor(grant: grant, capability: capability);
       final state = DeviceOutputControlState.granted(grant, revision: 1);
       expect(bridge.installConfirmedReady(identity: identity, grant: grant, executor: executor,
@@ -174,6 +190,7 @@ void main() {
         grants.add(grant);
         actions.request.completion.complete(DeviceOutputGranted(grant));
         async.flushMicrotasks();
+        actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
         expect(preparations.confirm(identity), isTrue);
         final executor = DeviceOutputExecutor(grant: grant, capability: capability(id));
         sequencers.add(DeviceOutputSequencer(executor: executor, cleanupTracker: tracker,
@@ -226,6 +243,7 @@ void main() {
           owner: DeviceOutputOwner.story, output: _Output());
         actions.request.completion.complete(DeviceOutputGranted(grant));
         async.flushMicrotasks();
+        actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
         expect(preparations.confirm(identity), isTrue);
         final executor = DeviceOutputExecutor(grant: grant, capability: facts(id));
         sequencers.add(DeviceOutputSequencer(executor: executor, cleanupTracker: tracker,
@@ -246,6 +264,10 @@ void main() {
       expect(bridge.playbackEnabled, isFalse);
       expect(bridge.activeOutputs, isEmpty);
       expect(bridge.gateGeneration, greaterThan(staleGeneration));
+      expect(bridge.availabilityPublisher.latest!.reason, UnityAvailabilityReason.forcedClose);
+      expect(bridge.availabilityPublisher.latest!.connected, isTrue);
+      expect(bridge.availabilityPublisher.latest!.enabled, isFalse);
+      expect(bridge.availabilityPublisher.latest!.publishRequested, isTrue);
       UnityIngressMessage ingress(String type, Map<String, dynamic> data, int generation) => UnityIngressMessage(
         message: UnityMessage(type: type, data: data), dartReceivedAtMs: async.elapsed.inMilliseconds,
         nativeEvidence: UnityNativeIngressEvidence(ingressSequence: 1, hostVisitToken: 7,
@@ -298,6 +320,7 @@ void main() {
           owner: DeviceOutputOwner.story, output: output);
         actions.request.completion.complete(DeviceOutputGranted(grant));
         async.flushMicrotasks();
+        actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
         expect(preparations.confirm(identity), isTrue);
         final executor = DeviceOutputExecutor(grant: grant, capability: facts(id));
         sequencers.add(DeviceOutputSequencer(executor: executor, cleanupTracker: tracker,
@@ -395,7 +418,214 @@ void main() {
     });
   });
 
-  test('bridge.preparation.late-result.releases-exact-old-grant', () {
+  test('bridge.ingress.queued-frame.rechecks-account-and-session', () {
+    for (final change in ['account', 'session']) {
+      fakeAsync((time) {
+        final actions = _Actions();
+        var accountActive = true;
+        final capability = UnityDeviceCapabilitySnapshot(logicalDeviceId: 'a', connectionSessionId: 1,
+          capabilityVersion: 1, supportedChannels: const {WaveformChannel.swing});
+        var observations = [UnityDeviceObservation(logicalDeviceId: 'a', connectionSessionId: 1,
+          capability: capability)];
+        final bridge = UnityDeviceBridge(clock: _Clock(), isActiveSession: (_) => accountActive,
+          readDeviceObservations: () => observations);
+        final tracker = DeviceCleanupTracker(actions: actions,
+          nowMs: () => time.elapsed.inMilliseconds, onChanged: bridge.observeCleanupChanged);
+        bridge.attachCleanupTracker(tracker);
+        final preparations = DevicePreparationCoordinator(actions: actions, cleanupTracker: tracker,
+          nowMs: () => time.elapsed.inMilliseconds, onEvent: (_) {});
+        const visit = UnityDeviceVisit(sessionGeneration: 1, token: 1);
+        const target = DeviceSignalControlTarget(logicalDeviceId: 'a', connectionSessionId: 1);
+        bridge.observeDeviceChanges(observations);
+        bridge.beginVisit(visit);
+        final identity = preparations.register(visit: visit, logicalDeviceId: 'a', connectionSessionId: 1);
+        preparations.observeFacts(identity: identity, capability: capability,
+          target: const DeviceTargetAvailable(target: target, product: OmaoProductId.omaoMio));
+        final output = _RecordingOutput();
+        final grant = DeviceOutputGrant.internal(id: DeviceOutputGrantId(), target: target,
+          owner: DeviceOutputOwner.story, output: output);
+        actions.request.completion.complete(DeviceOutputGranted(grant));
+        time.flushMicrotasks();
+        final installer = UnityReadyInstaller(bridge: bridge, preparations: preparations);
+        expect(installer.watch(identity: identity, grant: grant, capability: capability), isTrue);
+        actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
+        bridge.confirmShown(visit);
+        bridge.bindHostVisit(visit: visit, hostVisitToken: 7);
+        bridge.updateIngressGate(visit: visit, canAcceptStart: true,
+          closedSyncGeneration: 1, minimumRelayRevision: 1);
+        UnityIngressMessage ingress(String type, Map<String, dynamic> data) => UnityIngressMessage(
+          message: UnityMessage(type: type, data: data), dartReceivedAtMs: time.elapsed.inMilliseconds,
+          nativeEvidence: UnityNativeIngressEvidence(ingressSequence: 1, hostVisitToken: 7,
+            gateGeneration: bridge.gateGeneration, allowedAtIngress: true,
+            closedSyncGeneration: 1, relayedRevision: 1));
+        bridge.receive(UnityIngressMessage(
+          message: const UnityMessage(type: UnityToFlutterMessages.bluetoothToggle, data: {'enabled': true}),
+          dartReceivedAtMs: time.elapsed.inMilliseconds,
+          nativeEvidence: UnityNativeIngressEvidence(ingressSequence: 0, hostVisitToken: 7,
+            gateGeneration: bridge.gateGeneration, allowedAtIngress: false,
+            closedSyncGeneration: 1, relayedRevision: 1)));
+        expect(bridge.playbackEnabled, isFalse);
+        bridge.receive(ingress(UnityToFlutterMessages.bluetoothToggle, {'enabled': true}));
+        bridge.receive(ingress(UnityToFlutterMessages.bluetoothSignal, {'swing': 10, 'delayMs': 100}));
+        expect(bridge.lastIngressSnapshot!.bindings, hasLength(1));
+        expect(bridge.lastIngressSnapshot!.dartReceivedAtMs, 0);
+        expect(output.frames, isEmpty);
+        if (change == 'account') {
+          accountActive = false;
+        } else {
+          observations = [const UnityDeviceObservation(logicalDeviceId: 'a', connectionSessionId: 2,
+            capability: null)];
+        }
+        time.elapse(const Duration(milliseconds: 100));
+        expect(output.frames, isEmpty, reason: change);
+        installer.dispose();
+        tracker.dispose();
+        unawaited(actions.states.close());
+      });
+    }
+  });
+
+  test('bridge.playback.transitioning-loss.preserves-healthy-branch', () {
+    fakeAsync((time) {
+      final actions = _Actions();
+      final bridge = UnityDeviceBridge(clock: _Clock());
+      final tracker = DeviceCleanupTracker(actions: actions,
+        nowMs: () => time.elapsed.inMilliseconds, onChanged: bridge.observeCleanupChanged);
+      bridge.attachCleanupTracker(tracker);
+      final preparations = DevicePreparationCoordinator(actions: actions, cleanupTracker: tracker,
+        nowMs: () => time.elapsed.inMilliseconds, onEvent: (_) {});
+      final installer = UnityReadyInstaller(bridge: bridge, preparations: preparations);
+      const visit = UnityDeviceVisit(sessionGeneration: 1, token: 1);
+      UnityDeviceCapabilitySnapshot capability(String id) => UnityDeviceCapabilitySnapshot(
+        logicalDeviceId: id, connectionSessionId: 1, capabilityVersion: 1,
+        supportedChannels: const {WaveformChannel.swing});
+      bridge.observeDeviceChanges([for (final id in ['a', 'b']) UnityDeviceObservation(
+        logicalDeviceId: id, connectionSessionId: 1, capability: capability(id))]);
+      bridge.beginVisit(visit);
+      bridge.confirmShown(visit);
+      bridge.bindHostVisit(visit: visit, hostVisitToken: 7);
+      final outputs = <String, _RecordingOutput>{};
+      final grants = <String, DeviceOutputGrant>{};
+      for (final id in ['a', 'b']) {
+        final target = DeviceSignalControlTarget(logicalDeviceId: id, connectionSessionId: 1);
+        final identity = preparations.register(visit: visit, logicalDeviceId: id, connectionSessionId: 1);
+        preparations.observeFacts(identity: identity, capability: capability(id),
+          target: DeviceTargetAvailable(target: target, product: OmaoProductId.omaoMio));
+        final output = _RecordingOutput();
+        outputs[id] = output;
+        final grant = DeviceOutputGrant.internal(id: DeviceOutputGrantId(), target: target,
+          owner: DeviceOutputOwner.story, output: output);
+        grants[id] = grant;
+        actions.request.completion.complete(DeviceOutputGranted(grant));
+        time.flushMicrotasks();
+        expect(installer.watch(identity: identity, grant: grant, capability: capability(id)), isTrue);
+        actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
+      }
+      bridge.updateIngressGate(visit: visit, canAcceptStart: true,
+        closedSyncGeneration: 1, minimumRelayRevision: 1);
+      UnityIngressMessage ingress(String type, Map<String, dynamic> data) => UnityIngressMessage(
+        message: UnityMessage(type: type, data: data), dartReceivedAtMs: time.elapsed.inMilliseconds,
+        nativeEvidence: UnityNativeIngressEvidence(ingressSequence: 1, hostVisitToken: 7,
+          gateGeneration: bridge.gateGeneration, allowedAtIngress: true,
+          closedSyncGeneration: 1, relayedRevision: 1));
+      bridge.receive(ingress(UnityToFlutterMessages.bluetoothToggle, {'enabled': true}));
+      expect(bridge.activeOutputs, hasLength(2));
+      bridge.receive(ingress(UnityToFlutterMessages.bluetoothSignalEnded, {}));
+      expect(outputs['a']!.stops, hasLength(1));
+      expect(outputs['b']!.stops, hasLength(1));
+      outputs['b']!.stops.single.complete(const DeviceOutputSubmissionResult.accepted());
+      time.flushMicrotasks();
+      final originalGate = bridge.gateGeneration;
+      final originalRevision = bridge.availabilityPublisher.latest!.availabilityRevision;
+      actions.states.add(DeviceOutputControlState.transitioning(grants['a']!.target, revision: 2));
+      expect(bridge.connected, isTrue);
+      expect(bridge.playbackEnabled, isTrue);
+      expect(bridge.activeOutputs.single.grant, same(grants['b']));
+      expect(bridge.gateGeneration, originalGate);
+      expect(bridge.availabilityPublisher.latest!.availabilityRevision, originalRevision);
+      expect(actions.releases, isEmpty);
+      bridge.receive(ingress(UnityToFlutterMessages.bluetoothSignal, {'swing': 30}));
+      time.flushMicrotasks();
+      expect(outputs['b']!.frames, hasLength(1));
+      time.elapse(const Duration(seconds: 2));
+      final old = tracker.grantLedger.grants.singleWhere((record) => identical(record.grant, grants['a']));
+      expect(old.cleanupUnknown, isTrue);
+      expect(actions.releases, isEmpty);
+      actions.states.add(DeviceOutputControlState.granted(grants['a']!, revision: 3));
+      expect(actions.releases, [same(grants['a'])]);
+      outputs['a']!.stops.single.complete(const DeviceOutputSubmissionResult.accepted());
+      time.flushMicrotasks();
+      expect(bridge.readyOutputs.single.grant, same(grants['b']));
+      expect(bridge.playbackEnabled, isTrue);
+      actions.states.add(DeviceOutputControlState.transitioning(grants['b']!.target, revision: 2));
+      expect(bridge.connected, isFalse);
+      expect(bridge.playbackEnabled, isFalse);
+      expect(bridge.gateGeneration, greaterThan(originalGate));
+      expect(bridge.availabilityPublisher.latest!.connected, isFalse);
+      expect(bridge.availabilityPublisher.latest!.enabled, isFalse);
+      expect(bridge.availabilityPublisher.latest!.publishRequested, isTrue);
+      installer.dispose();
+      tracker.dispose();
+      unawaited(actions.states.close());
+    });
+  });
+
+  test('bridge.playback.stale-submit.closes-exact-ready-route', () {
+    fakeAsync((time) {
+      final actions = _Actions();
+      var accountActive = true;
+      final bridge = UnityDeviceBridge(clock: _Clock(), isActiveSession: (_) => accountActive);
+      final tracker = DeviceCleanupTracker(actions: actions,
+        nowMs: () => time.elapsed.inMilliseconds, onChanged: bridge.observeCleanupChanged);
+      bridge.attachCleanupTracker(tracker);
+      final preparations = DevicePreparationCoordinator(actions: actions, cleanupTracker: tracker,
+        nowMs: () => time.elapsed.inMilliseconds, onEvent: (_) {});
+      final installer = UnityReadyInstaller(bridge: bridge, preparations: preparations);
+      const visit = UnityDeviceVisit(sessionGeneration: 1, token: 1);
+      const target = DeviceSignalControlTarget(logicalDeviceId: 'a', connectionSessionId: 1);
+      final capability = UnityDeviceCapabilitySnapshot(logicalDeviceId: 'a', connectionSessionId: 1,
+        capabilityVersion: 1, supportedChannels: const {WaveformChannel.swing});
+      bridge.observeDeviceChanges([UnityDeviceObservation(logicalDeviceId: 'a',
+        connectionSessionId: 1, capability: capability)]);
+      bridge.beginVisit(visit);
+      final identity = preparations.register(visit: visit, logicalDeviceId: 'a', connectionSessionId: 1);
+      preparations.observeFacts(identity: identity, capability: capability,
+        target: const DeviceTargetAvailable(target: target, product: OmaoProductId.omaoMio));
+      final output = _PendingSubmitOutput();
+      final grant = DeviceOutputGrant.internal(id: DeviceOutputGrantId(), target: target,
+        owner: DeviceOutputOwner.story, output: output);
+      actions.request.completion.complete(DeviceOutputGranted(grant));
+      time.flushMicrotasks();
+      expect(installer.watch(identity: identity, grant: grant, capability: capability), isTrue);
+      actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
+      bridge.confirmShown(visit);
+      bridge.bindHostVisit(visit: visit, hostVisitToken: 7);
+      bridge.updateIngressGate(visit: visit, canAcceptStart: true,
+        closedSyncGeneration: 1, minimumRelayRevision: 1);
+      UnityIngressMessage ingress(String type, Map<String, dynamic> data) => UnityIngressMessage(
+        message: UnityMessage(type: type, data: data), dartReceivedAtMs: time.elapsed.inMilliseconds,
+        nativeEvidence: UnityNativeIngressEvidence(ingressSequence: 1, hostVisitToken: 7,
+          gateGeneration: bridge.gateGeneration, allowedAtIngress: true,
+          closedSyncGeneration: 1, relayedRevision: 1));
+      bridge.receive(ingress(UnityToFlutterMessages.bluetoothToggle, {'enabled': true}));
+      bridge.receive(ingress(UnityToFlutterMessages.bluetoothSignal, {'swing': 20}));
+      expect(output.calls, 1);
+      final oldGate = bridge.gateGeneration;
+      accountActive = false;
+      output.submission.complete(const DeviceOutputSubmissionResult.accepted());
+      time.flushMicrotasks();
+      expect(bridge.connected, isFalse);
+      expect(bridge.playbackEnabled, isFalse);
+      expect(bridge.readyOutputs, isEmpty);
+      expect(bridge.gateGeneration, greaterThan(oldGate));
+      expect(actions.releases, [same(grant)]);
+      installer.dispose();
+      tracker.dispose();
+      unawaited(actions.states.close());
+    });
+  });
+
+  test('bridge.preparation.late-result.tracks-exact-old-grant', () {
     fakeAsync((async) {
       final actions = _Actions();
       final bridge = UnityDeviceBridge(clock: _Clock());
@@ -424,7 +654,9 @@ void main() {
         owner: DeviceOutputOwner.story, output: _Output());
       actions.request.completion.complete(DeviceOutputGranted(oldGrant));
       async.flushMicrotasks();
-      expect(actions.releases, [oldGrant]);
+      expect(actions.releases, isEmpty);
+      expect(tracker.grantLedger.grants.single.grant, same(oldGrant));
+      expect(tracker.grantLedger.grants.single.cleanupRequested, isTrue);
       expect(bridge.visit?.token, next.token);
       expect(bridge.readyOutputs, isEmpty);
       expect(bridge.entryIntent, isTrue);
@@ -520,6 +752,7 @@ void main() {
           owner: DeviceOutputOwner.story, output: output);
         actions.request.completion.complete(DeviceOutputGranted(grant));
         async.flushMicrotasks();
+        actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
         expect(preparations.confirm(identity), isTrue);
         final executor = DeviceOutputExecutor(grant: grant, capability: facts(id));
         sequencers.add(DeviceOutputSequencer(executor: executor, cleanupTracker: tracker,

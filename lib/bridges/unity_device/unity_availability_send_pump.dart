@@ -141,7 +141,8 @@ final class UnityAvailabilitySendPump {
       _closedSync == attempt.envelope.closedSyncGeneration;
 
   void _timeout(_Attempt attempt) {
-    if (attempt.timedOut) return;
+    if (attempt.timedOut ||
+        (!identical(_ordinary, attempt) && !identical(_closing, attempt))) return;
     if (nowMs() < attempt.deadlineMs) {
       attempt.timer = Timer(Duration(milliseconds: attempt.deadlineMs - nowMs()),
         () => dispatch(() => _timeout(attempt)));

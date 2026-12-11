@@ -26,11 +26,6 @@ final unityPreparationFactsProvider = Provider<List<UnityPreparationFact>>((ref)
 typedef _SessionKey = ({String logicalDeviceId, int connectionSessionId});
 typedef UnityPreparationGranted = void Function(DevicePreparationIdentity identity,
     DeviceOutputGrant grant, UnityDeviceObservation observation);
-typedef UnityOwnIdleClassifier = bool Function(DeviceOutputGrant grant, DeviceOutputControlState state);
-
-/// C5a must provide an evidence-backed classifier before production activation.
-final unityOwnIdleClassifierProvider = Provider<UnityOwnIdleClassifier?>((ref) => null);
-
 final class _TrackedPreparation {
   _TrackedPreparation(this.identity, this.observation);
   final DevicePreparationIdentity identity;
@@ -42,13 +37,12 @@ final class _TrackedPreparation {
 /// Activation remains explicit until the old Story grant path is switched off.
 final class UnityPreparationLifecycle {
   UnityPreparationLifecycle({required this.bridge, required this.preparations,
-      required this.readFacts, required this.onGranted, this.canEnable, this.onRevalidate, this.onDisabled});
+      required this.readFacts, required this.onGranted, this.onRevalidate, this.onDisabled});
 
   final UnityDeviceBridge bridge;
   final DevicePreparationCoordinator preparations;
   final List<UnityPreparationFact> Function() readFacts;
   final UnityPreparationGranted onGranted;
-  final bool Function()? canEnable;
   final void Function()? onRevalidate;
   final void Function()? onDisabled;
   final Map<_SessionKey, _TrackedPreparation> _tracked = {};
@@ -60,9 +54,6 @@ final class UnityPreparationLifecycle {
 
   void enable() {
     if (_enabled) return;
-    if (canEnable != null && !canEnable!()) {
-      throw StateError('A verified own-idle classifier is required before enabling preparation');
-    }
     _enabled = true;
     bridge.setPreparationLifecycleListener(reconcile);
     bridge.dispatchAsyncEvent(reconcile);
@@ -153,29 +144,31 @@ final class UnityPreparationLifecycle {
   }
 }
 
-/// Constructed at app root but disabled until C5a and the production cutover.
+/// Constructed at app root; activation remains part of the production cutover.
 final unityPreparationLifecycleProvider = Provider<UnityPreparationLifecycle>((ref) {
   final bridge = ref.read(unityDeviceBridgeProvider);
   final tracker = ref.read(unityDeviceCleanupTrackerProvider);
+  // The exact-session catalog listener must exist even when this provider is
+  // consumed outside the app root (for example during integration testing).
+  ref.read(unityDeviceGrantLedgerProvider);
   late final UnityPreparationLifecycle lifecycle;
   late final DevicePreparationCoordinator preparations;
-  final classifier = ref.read(unityOwnIdleClassifierProvider);
   final communication = ref.read(unityDeviceCommunicationProvider);
   preparations = DevicePreparationCoordinator(actions: tracker.actions, cleanupTracker: tracker,
     nowMs: () => bridge.clock.elapsedMilliseconds, timeout: bridge.timeouts.preparation,
     onEvent: (event) => lifecycle.handlePreparationEvent(event));
   final installer = UnityReadyInstaller(bridge: bridge, preparations: preparations,
-    isOwnIdleStopping: (grant, state) => classifier?.call(grant, state) ?? false,
     onReadyInstalled: communication.deviceReadyChanged);
   lifecycle = UnityPreparationLifecycle(bridge: bridge, preparations: preparations,
     readFacts: () => ref.read(unityPreparationFactsProvider),
-    canEnable: () => classifier != null, onRevalidate: installer.revalidate, onDisabled: installer.dispose,
+    onRevalidate: installer.revalidate, onDisabled: installer.dispose,
     onGranted: (identity, grant, observation) {
       final capability = observation.capability;
       if (capability == null || !installer.watch(identity: identity, grant: grant, capability: capability)) {
         preparations.cancel(identity);
       }
     });
+  if (ref.read(unityDeviceIngressCutoverProvider)) lifecycle.enable();
   ref.listen(unityPreparationFactsProvider, (_, __) => lifecycle.factsChanged());
   ref.onDispose(() { lifecycle.disable(); installer.dispose(); });
   return lifecycle;

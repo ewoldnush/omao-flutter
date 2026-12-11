@@ -5,6 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:omao_app/bridges/unity_device/compat/device_session_capability_adapter.dart';
 import 'package:omao_app/bridges/unity_device/device_cleanup_tracker.dart';
+import 'package:omao_app/bridges/unity_device/device_grant_ledger.dart';
+import 'package:omao_app/bridges/unity_device/device_preparation_coordinator.dart';
+import 'package:omao_app/bridges/unity_device/device_ready_coordinator.dart';
+import 'package:omao_app/bridges/unity_device/unity_device_bridge.dart';
+import 'package:omao_app/bridges/unity_device/unity_device_observation.dart';
+import 'package:omao_app/bridges/unity_device/unity_preparation_lifecycle.dart';
+import 'package:omao_app/bridges/unity_device/unity_ready_installer.dart';
+import 'package:omao_app/bridges/unity_device/story_unity_device_bridge.dart';
 import 'package:omao_app/bridges/unity_device/device_output_dispatch.dart' as unity;
 import 'package:omao_app/bridges/unity_device/device_output_executor.dart';
 import 'package:omao_app/bridges/unity_device/device_output_sequencer.dart';
@@ -23,6 +31,300 @@ import 'package:omao_app/features/device/application/control/device_output_contr
 import 'package:omao_app/features/device/application/control/device_target_provider.dart';
 
 void main() {
+  test('bridge.preparation-manager.ready-idle-takeover.preserves-exact-ownership', () async {
+    final idleStarted = Completer<void>();
+    final idleDone = Completer<DeviceOutputStopResult>();
+    final takeoverStarted = Completer<void>();
+    final takeoverDone = Completer<DeviceOutputStopResult>();
+    final manager = _createManager(adapterFactory: _RecordingAdapterFactory(stop: (_, reason) {
+      if (reason == DeviceOutputStopReason.idleRequested) {
+        if (!idleStarted.isCompleted) idleStarted.complete();
+        return idleDone.future;
+      }
+      if (reason == DeviceOutputStopReason.ownerPreempted) {
+        if (!takeoverStarted.isCompleted) takeoverStarted.complete();
+        return takeoverDone.future;
+      }
+      return Future.value(const DeviceOutputStopSucceeded());
+    }));
+    final target = _target(session: 1);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final actions = _ManagerBridgeActions(manager);
+    final bridge = UnityDeviceBridge(clock: StopwatchUnityDeviceClock());
+    final tracker = DeviceCleanupTracker(actions: actions,
+      nowMs: () => bridge.clock.elapsedMilliseconds, onChanged: bridge.observeCleanupChanged,
+      dispatch: bridge.dispatchAsyncEvent);
+    bridge.attachCleanupTracker(tracker);
+    final capability = UnityDeviceCapabilitySnapshot(logicalDeviceId: target.logicalDeviceId,
+      connectionSessionId: target.connectionSessionId, capabilityVersion: 1,
+      supportedChannels: const {WaveformChannel.swing});
+    final observation = UnityDeviceObservation(logicalDeviceId: target.logicalDeviceId,
+      connectionSessionId: target.connectionSessionId, capability: capability);
+    late final UnityPreparationLifecycle lifecycle;
+    final installed = Completer<void>();
+    final preparations = DevicePreparationCoordinator(actions: actions, cleanupTracker: tracker,
+      nowMs: () => bridge.clock.elapsedMilliseconds, onEvent: (event) => lifecycle.handlePreparationEvent(event));
+    final installer = UnityReadyInstaller(bridge: bridge, preparations: preparations,
+      onReadyInstalled: () { if (!installed.isCompleted) installed.complete(); });
+    lifecycle = UnityPreparationLifecycle(bridge: bridge, preparations: preparations,
+      readFacts: () => [UnityPreparationFact(observation,
+        DeviceTargetAvailable(target: target, product: OmaoProductId.omaoMio))],
+      onRevalidate: installer.revalidate, onDisabled: installer.dispose,
+      onGranted: (identity, grant, facts) {
+        if (!installer.watch(identity: identity, grant: grant, capability: facts.capability!)) {
+          preparations.cancel(identity);
+        }
+      });
+    addTearDown(() { lifecycle.disable(); installer.dispose(); tracker.dispose(); });
+    const visit = UnityDeviceVisit(sessionGeneration: 1, token: 1);
+    bridge.observeDeviceChanges([observation]);
+    lifecycle.enable();
+    bridge.beginVisit(visit);
+    await installed.future.timeout(const Duration(seconds: 2));
+    final ready = bridge.readyOutputs.single;
+    final original = ready.grant;
+    expect(manager.stateOf(target).isActive(original), isTrue);
+    expect(ready.executor.hasSequencer, isTrue);
+    ready.executor.requestStop(bridge.clock.elapsedMilliseconds);
+    await idleStarted.future.timeout(const Duration(seconds: 2));
+    await _flush();
+    expect(bridge.readyOutputs.single.grant, same(original));
+    expect(manager.stateOf(target).isActive(original), isTrue);
+    idleDone.complete(const DeviceOutputStopSucceeded());
+    await _flush();
+    expect(ready.executor.pendingIdle, isNull);
+    expect(bridge.readyOutputs.single.grant, same(original));
+    final handoff = _requestOutput(manager, target: target, owner: DeviceOutputOwner.story);
+    await takeoverStarted.future.timeout(const Duration(seconds: 2));
+    await _flush();
+    expect(bridge.readyOutputs, isEmpty);
+    expect(actions.releaseCalls, 0);
+    takeoverDone.complete(const DeviceOutputStopSucceeded());
+    final replacement = (await handoff as DeviceOutputGranted).grant;
+    await _flush();
+    expect(manager.stateOf(target).isActive(replacement), isTrue);
+    expect(bridge.readyOutputs, isEmpty);
+    expect(actions.releaseCalls, 0);
+    bridge.endVisit(visit);
+    expect(manager.stateOf(target).isActive(replacement), isTrue);
+  });
+
+  test('bridge.ready.manager-idle.preserves-matching-authorization', () async {
+    final started = Completer<void>();
+    final stopped = Completer<DeviceOutputStopResult>();
+    final manager = _createManager(adapterFactory: _RecordingAdapterFactory(stop: (_, __) {
+      if (!started.isCompleted) started.complete();
+      return stopped.future;
+    }));
+    final target = _target(session: 1);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final actions = _ManagerBridgeActions(manager);
+    final tracker = DeviceCleanupTracker(actions: actions, nowMs: () => 0, onChanged: () {});
+    final result = Completer<DeviceOutputGrant>();
+    final preparations = DevicePreparationCoordinator(actions: actions, cleanupTracker: tracker,
+      nowMs: () => 0, onEvent: (event) {
+        if (event is DevicePreparationResult && event.result is DeviceOutputGranted) {
+          result.complete((event.result as DeviceOutputGranted).grant);
+        }
+      });
+    final capability = UnityDeviceCapabilitySnapshot(logicalDeviceId: target.logicalDeviceId,
+      connectionSessionId: target.connectionSessionId, capabilityVersion: 1,
+      supportedChannels: const {WaveformChannel.swing});
+    final identity = preparations.register(visit: const UnityDeviceVisit(sessionGeneration: 1, token: 1),
+      logicalDeviceId: target.logicalDeviceId, connectionSessionId: target.connectionSessionId);
+    preparations.observeFacts(identity: identity, capability: capability,
+      target: DeviceTargetAvailable(target: target, product: OmaoProductId.omaoMio));
+    final grant = await result.future;
+    var ready = 0;
+    var lost = 0;
+    final observer = DeviceReadyCoordinator(actions: actions, preparations: preparations,
+      isCurrent: (_, __) => true, onReady: (_, __, ___, ____) => ready++,
+      onInvalidated: (_, __) => lost++);
+    addTearDown(() { observer.dispose(); tracker.dispose(); });
+    expect(observer.watch(identity: identity, grant: grant, capability: capability), isTrue);
+    await _flush();
+    expect(ready, 1);
+    final idle = grant.output.submitIdle();
+    await started.future;
+    await _flush();
+    expect(manager.stateOf(target).isActive(grant), isTrue);
+    expect(lost, 0);
+    stopped.complete(const DeviceOutputStopSucceeded());
+    expect((await idle).isAccepted, isTrue);
+    await _flush();
+    expect(manager.stateOf(target).isActive(grant), isTrue);
+    expect(lost, 0);
+  });
+
+  test('bridge.ready.manager-takeover.invalidates-old-route-without-release', () async {
+    final started = Completer<void>();
+    final stopped = Completer<DeviceOutputStopResult>();
+    final manager = _createManager(adapterFactory: _RecordingAdapterFactory(stop: (_, __) {
+      if (!started.isCompleted) started.complete();
+      return stopped.future;
+    }));
+    final target = _target(session: 1);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final actions = _ManagerBridgeActions(manager);
+    final tracker = DeviceCleanupTracker(actions: actions, nowMs: () => 0, onChanged: () {});
+    final result = Completer<DeviceOutputGrant>();
+    final preparations = DevicePreparationCoordinator(actions: actions, cleanupTracker: tracker,
+      nowMs: () => 0, onEvent: (event) {
+        if (event is DevicePreparationResult && event.result is DeviceOutputGranted) {
+          result.complete((event.result as DeviceOutputGranted).grant);
+        }
+      });
+    final capability = UnityDeviceCapabilitySnapshot(logicalDeviceId: target.logicalDeviceId,
+      connectionSessionId: target.connectionSessionId, capabilityVersion: 1,
+      supportedChannels: const {WaveformChannel.swing});
+    final identity = preparations.register(visit: const UnityDeviceVisit(sessionGeneration: 1, token: 1),
+      logicalDeviceId: target.logicalDeviceId, connectionSessionId: target.connectionSessionId);
+    preparations.observeFacts(identity: identity, capability: capability,
+      target: DeviceTargetAvailable(target: target, product: OmaoProductId.omaoMio));
+    final grant = await result.future;
+    var ready = 0;
+    var lost = 0;
+    final observer = DeviceReadyCoordinator(actions: actions, preparations: preparations,
+      isCurrent: (_, __) => true, onReady: (_, __, ___, ____) => ready++,
+      onInvalidated: (_, __) => lost++);
+    addTearDown(() { observer.dispose(); tracker.dispose(); });
+    expect(observer.watch(identity: identity, grant: grant, capability: capability), isTrue);
+    await _flush();
+    expect(ready, 1);
+    final takeover = _requestOutput(manager, target: target, owner: DeviceOutputOwner.story);
+    await started.future;
+    await _flush();
+    expect(lost, 1);
+    expect(actions.releaseCalls, 0);
+    stopped.complete(const DeviceOutputStopSucceeded());
+    final replacement = (await takeover as DeviceOutputGranted).grant;
+    await _flush();
+    expect(manager.stateOf(target).isActive(replacement), isTrue);
+    expect(ready, 1);
+    expect(lost, 1);
+    expect(actions.releaseCalls, 0);
+  });
+
+  test('bridge.grant-ledger.manager-stop-failure.preserves-safety-lock', () async {
+    final manager = _createManager(adapterFactory: _RecordingAdapterFactory(
+      stop: (_, __) async => const DeviceOutputStopAdapterFailed(),
+    ));
+    final target = _target(session: 1);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final grant = (await _requestOutput(manager, target: target, owner: DeviceOutputOwner.story)
+        as DeviceOutputGranted).grant;
+    final actions = _ManagerBridgeActions(manager);
+    final ledger = DeviceGrantLedger(actions: actions, nowMs: () => 0, onChanged: () {});
+    addTearDown(ledger.dispose);
+    final record = ledger.register(const UnityDeviceVisit(sessionGeneration: 1, token: 1), grant);
+    await _flush();
+    expect(record.grantObservedRevision, isNotNull);
+    ledger.endRoute(grant);
+    await _flush();
+    expect(actions.releaseCalls, 1);
+    expect(record.releaseCall, GrantReleaseCall.completed);
+    expect(record.bindingEnded, isTrue);
+    expect(manager.stateOf(target).revocationReason, DeviceOutputRevocationReason.safetyStopFailed);
+    expect(ledger.isIsolated(target), isTrue);
+  });
+
+  test('bridge.grant-ledger.manager-replaced-grant.does-not-release-new-owner', () async {
+    final manager = _createManager(adapterFactory: _RecordingAdapterFactory(
+      stop: (_, __) async => const DeviceOutputStopSucceeded(),
+    ));
+    final target = _target(session: 1);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final old = (await _requestOutput(manager, target: target, owner: DeviceOutputOwner.story)
+        as DeviceOutputGranted).grant;
+    await manager.releaseOutput(old);
+    final current = (await _requestOutput(manager, target: target, owner: DeviceOutputOwner.preset)
+        as DeviceOutputGranted).grant;
+    final actions = _ManagerBridgeActions(manager);
+    final ledger = DeviceGrantLedger(actions: actions, nowMs: () => 0, onChanged: () {});
+    addTearDown(ledger.dispose);
+    final record = ledger.register(const UnityDeviceVisit(sessionGeneration: 1, token: 1), old);
+    ledger.endRoute(old);
+    await _flush();
+    expect(record.bindingEnded, isTrue);
+    expect(actions.releaseCalls, 0);
+    expect(manager.stateOf(target).isActive(current), isTrue);
+  });
+
+  test('bridge.grant-ledger.manager-unavailable.ends-binding', () async {
+    final manager = _createManager(adapterFactory: _RecordingAdapterFactory(
+      stop: (_, __) async => const DeviceOutputStopTargetUnavailable(),
+    ));
+    final target = _target(session: 1);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final grant = (await _requestOutput(manager, target: target, owner: DeviceOutputOwner.story)
+        as DeviceOutputGranted).grant;
+    final actions = _ManagerBridgeActions(manager);
+    final ledger = DeviceGrantLedger(actions: actions, nowMs: () => 0, onChanged: () {});
+    addTearDown(ledger.dispose);
+    final record = ledger.register(const UnityDeviceVisit(sessionGeneration: 1, token: 1), grant);
+    await _flush();
+    ledger.endRoute(grant);
+    await _flush();
+    expect(actions.releaseCalls, 1);
+    expect(record.releaseCall, GrantReleaseCall.completed);
+    expect(record.bindingEnded, isTrue);
+    expect(manager.stateOf(target).status, DeviceOutputControlStatus.unavailable);
+    expect(ledger.isIsolated(target), isFalse);
+  });
+
+  test('bridge.grant-ledger.manager-exit.releases-all-exact-grants', () async {
+    final manager = _createManager(adapterFactory: _RecordingAdapterFactory(
+      stop: (_, __) async => const DeviceOutputStopSucceeded(),
+    ));
+    const targets = [
+      DeviceSignalControlTarget(logicalDeviceId: 'device-a', connectionSessionId: 1),
+      DeviceSignalControlTarget(logicalDeviceId: 'device-b', connectionSessionId: 1),
+    ];
+    final actions = _ManagerBridgeActions(manager);
+    final ledger = DeviceGrantLedger(actions: actions, nowMs: () => 0, onChanged: () {});
+    addTearDown(ledger.dispose);
+    final records = <TrackedDeviceGrant>[];
+    for (final target in targets) {
+      await manager.handleTargetLifecycle(BleOutputTargetReady(BleDeviceOutputTarget(
+        logicalDeviceId: target.logicalDeviceId, connectionSessionId: target.connectionSessionId)));
+      final grant = (await _requestOutput(manager, target: target, owner: DeviceOutputOwner.story)
+          as DeviceOutputGranted).grant;
+      records.add(ledger.register(const UnityDeviceVisit(sessionGeneration: 1, token: 1), grant));
+    }
+    await _flush();
+    for (final record in records) { ledger.endRoute(record.grant); }
+    await _flush();
+    expect(actions.releaseCalls, 2);
+    for (final record in records) {
+      expect(record.bindingEnded, isTrue);
+      expect(record.releaseCall, GrantReleaseCall.completed);
+      expect(ledger.isIsolated(record.grant.target), isFalse);
+    }
+  });
+
+  test('bridge.grant-ledger.manager-session-end.terminates-old-binding', () async {
+    final manager = _createManager(adapterFactory: _RecordingAdapterFactory(
+      stop: (_, __) async => const DeviceOutputStopSucceeded(),
+    ));
+    final target = _target(session: 1);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final grant = (await _requestOutput(manager, target: target, owner: DeviceOutputOwner.story)
+        as DeviceOutputGranted).grant;
+    final actions = _ManagerBridgeActions(manager);
+    final ledger = DeviceGrantLedger(actions: actions, nowMs: () => 0, onChanged: () {});
+    addTearDown(ledger.dispose);
+    final record = ledger.register(const UnityDeviceVisit(sessionGeneration: 1, token: 1), grant);
+    await _flush();
+    await manager.handleTargetLifecycle(BleOutputTargetInvalidated(
+      _bleTarget(1), BleOutputTargetInvalidationReason.disconnected));
+    ledger.sessionEnded(target);
+    ledger.endRoute(grant);
+    await _flush();
+    expect(record.bindingEnded, isTrue);
+    expect(actions.releaseCalls, 0);
+    expect(ledger.isIsolated(target), isFalse);
+  });
+
   test('bridge.device-manager.idle-barrier.blocks-later-submit', () async {
     final stopStarted = Completer<void>();
     final stopResult = Completer<DeviceOutputStopResult>();
@@ -54,6 +356,7 @@ void main() {
     final binding = UnityOutputBinding(playbackGeneration: 1, grant: grant);
     final tracker = DeviceCleanupTracker(actions: _ManagerBridgeActions(manager),
       nowMs: () => 0, onChanged: () {});
+    tracker.grantLedger.register(const UnityDeviceVisit(sessionGeneration: 1, token: 1), grant);
     final sequencer = DeviceOutputSequencer(executor: executor, cleanupTracker: tracker,
       nowMs: () => 0, scheduleTimer: (_, __) => _DormantTimer(),
       isCurrent: (_) => manager.stateOf(target).isActive(grant),
@@ -83,6 +386,110 @@ void main() {
     expect(frames.map((frame) => frame.levelOf(WaveformChannel.swing)), [10, 15, 20]);
     expect(frames.every((frame) => frame.durationMs == null && frame.delayMs == 0), isTrue);
     expect(manager.stateOf(target).isActive(grant), isTrue);
+  });
+
+  test('bridge.device-manager.story-window.does-not-create-device-expiry', () async {
+    final clock = _FakeClock();
+    final submitted = Completer<DeviceSignalFrame>();
+    var stops = 0;
+    final manager = _createManager(clock: clock, adapterFactory: _RecordingAdapterFactory(
+      stop: (_, __) async { stops++; return const DeviceOutputStopSucceeded(); },
+      onSubmit: (_, frame) async {
+        if (!submitted.isCompleted) submitted.complete(frame);
+        return const DeviceOutputAdapterSubmitted();
+      },
+    ));
+    final target = _target(session: 1);
+    await manager.handleTargetLifecycle(BleOutputTargetReady(_bleTarget(1)));
+    final grant = (await _requestOutput(manager, target: target, owner: DeviceOutputOwner.story)
+      as DeviceOutputGranted).grant;
+    final tracker = DeviceCleanupTracker(actions: _ManagerBridgeActions(manager), nowMs: () => 0, onChanged: () {});
+    tracker.grantLedger.register(const UnityDeviceVisit(sessionGeneration: 1, token: 1), grant);
+    final executor = DeviceOutputExecutor(grant: grant, capability: UnityDeviceCapabilitySnapshot(
+      logicalDeviceId: target.logicalDeviceId, connectionSessionId: target.connectionSessionId,
+      capabilityVersion: 1, supportedChannels: const {WaveformChannel.swing}));
+    final binding = UnityOutputBinding(playbackGeneration: 1, grant: grant);
+    final sequencer = DeviceOutputSequencer(executor: executor, cleanupTracker: tracker,
+      nowMs: () => 0, scheduleTimer: (_, __) => _DormantTimer(),
+      isCurrent: (_) => manager.stateOf(target).isActive(grant), onResult: (_, __) {},
+      onIdleRequired: (_) {}, onFailure: (error, _) => fail('$error'));
+    addTearDown(() { sequencer.dispose(); tracker.dispose(); });
+    final branch = unity.DeviceOutputDispatch.capture(
+      signal: UnitySignal.parse({'swing': 30, 'durationMs': 30}, 0)!,
+      snapshot: UnityOutputBindingSnapshot(dartReceivedAtMs: 0, bindings: [binding]),
+      executors: {grant.id: executor}, isCurrent: (_) => true).branches.single;
+    sequencer.enqueue(branch);
+    final frame = await submitted.future;
+    expect(frame.durationMs, isNull);
+    expect(frame.delayMs, 0);
+    clock.elapse(const Duration(milliseconds: 100));
+    await _flush();
+    expect(stops, 0);
+    expect(manager.stateOf(target).isActive(grant), isTrue);
+  });
+
+  test('bridge.device-manager.stalled-idle.preserves-other-device', () async {
+    final idleStarted = Completer<void>();
+    final idleResult = Completer<DeviceOutputStopResult>();
+    final secondSubmitted = Completer<void>();
+    final manager = _createManager(adapterFactory: _RecordingAdapterFactory(
+      stop: (target, _) {
+        if (target.logicalDeviceId == 'a') {
+          if (!idleStarted.isCompleted) idleStarted.complete();
+          return idleResult.future;
+        }
+        return Future.value(const DeviceOutputStopSucceeded());
+      },
+      onSubmit: (target, _) async {
+        if (target.logicalDeviceId == 'b' && !secondSubmitted.isCompleted) secondSubmitted.complete();
+        return const DeviceOutputAdapterSubmitted();
+      },
+    ));
+    const firstTarget = DeviceSignalControlTarget(logicalDeviceId: 'a', connectionSessionId: 1);
+    const secondTarget = DeviceSignalControlTarget(logicalDeviceId: 'b', connectionSessionId: 1);
+    for (final target in [firstTarget, secondTarget]) {
+      await manager.handleTargetLifecycle(BleOutputTargetReady(BleDeviceOutputTarget(
+        logicalDeviceId: target.logicalDeviceId, connectionSessionId: target.connectionSessionId)));
+    }
+    final first = (await _requestOutput(manager, target: firstTarget, owner: DeviceOutputOwner.story)
+      as DeviceOutputGranted).grant;
+    final second = (await _requestOutput(manager, target: secondTarget, owner: DeviceOutputOwner.story)
+      as DeviceOutputGranted).grant;
+    final tracker = DeviceCleanupTracker(actions: _ManagerBridgeActions(manager), nowMs: () => 0, onChanged: () {});
+    for (final grant in [first, second]) {
+      tracker.grantLedger.register(const UnityDeviceVisit(sessionGeneration: 1, token: 1), grant);
+    }
+    await _flush();
+    DeviceOutputExecutor makeExecutor(DeviceOutputGrant grant) => DeviceOutputExecutor(
+      grant: grant, capability: UnityDeviceCapabilitySnapshot(logicalDeviceId: grant.target.logicalDeviceId,
+        connectionSessionId: grant.target.connectionSessionId, capabilityVersion: 1,
+        supportedChannels: const {WaveformChannel.swing}));
+    final firstExecutor = makeExecutor(first);
+    final secondExecutor = makeExecutor(second);
+    DeviceOutputSequencer makeSequencer(DeviceOutputExecutor executor) => DeviceOutputSequencer(
+      executor: executor, cleanupTracker: tracker, nowMs: () => 0,
+      scheduleTimer: (_, __) => _DormantTimer(),
+      isCurrent: (_) => manager.stateOf(executor.grant.target).isActive(executor.grant),
+      onResult: (_, __) {}, onIdleRequired: (_) {}, onFailure: (error, _) => fail('$error'));
+    final firstSequencer = makeSequencer(firstExecutor);
+    final secondSequencer = makeSequencer(secondExecutor);
+    addTearDown(() { firstSequencer.dispose(); secondSequencer.dispose(); tracker.dispose(); });
+    unity.DeviceOutputBranch branch(DeviceOutputExecutor executor, int value) {
+      final binding = UnityOutputBinding(playbackGeneration: 1, grant: executor.grant);
+      return unity.DeviceOutputDispatch.capture(signal: UnitySignal.parse({'swing': value}, 0)!,
+        snapshot: UnityOutputBindingSnapshot(dartReceivedAtMs: 0, bindings: [binding]),
+        executors: {executor.grant.id: executor}, isCurrent: (_) => true).branches.single;
+    }
+    firstSequencer.enqueue(branch(firstExecutor, 0));
+    await idleStarted.future;
+    secondSequencer.enqueue(branch(secondExecutor, 20));
+    await secondSubmitted.future;
+    expect(manager.stateOf(secondTarget).isActive(second), isTrue);
+    expect(idleResult.isCompleted, isFalse);
+    idleResult.complete(const DeviceOutputStopSucceeded());
+    await _flush();
+    expect(firstExecutor.pendingIdle, isNull);
+    expect(manager.stateOf(firstTarget).isActive(first), isTrue);
   });
 
   test('device.output-api.exposes-cancellable-request-only', () {
@@ -2358,6 +2765,7 @@ final class _DormantTimer implements Timer {
 final class _ManagerBridgeActions implements DeviceControlActions {
   _ManagerBridgeActions(this.manager);
   final DeviceControlManager manager;
+  int releaseCalls = 0;
 
   @override
   DeviceOutputRequest requestOutput({required String logicalDeviceId,
@@ -2367,7 +2775,10 @@ final class _ManagerBridgeActions implements DeviceControlActions {
       ), owner: owner, requestId: requestId);
 
   @override
-  Future<void> releaseOutput(DeviceOutputGrant grant) => manager.releaseOutput(grant);
+  Future<void> releaseOutput(DeviceOutputGrant grant) {
+    releaseCalls++;
+    return manager.releaseOutput(grant);
+  }
 
   @override
   Stream<DeviceOutputControlState> watchOutputState({required String logicalDeviceId,

@@ -109,11 +109,11 @@ Story 业务只处理剧情、进度、visit 和播放协议，不读取 Device 
 
 1. Device 确认该 logicalDeviceId + connectionSessionId 仍是当前连接；在线能力取自该 session 在准入时冻结的 confirmed Profile 事实。通过下述 Bridge 内部兼容读取路径匹配 exact session，不仅凭 DeviceContext.capabilitySource=confirmedConnection 就证明归属，不从历史 binding 推断。
 2. Bridge 已通过现有 requestOutput(owner: story) 取得该 exact session 的 grant；原子状态订阅首包及最新 revision 仍通过 state.isActive(grant)。granted 返回本身不是确认。
-3. 对应执行器没有安全锁、本地隔离或不可恢复清理，能直接接收本次播放命令和逻辑帧；不需要播放时再申请授权。已确认通道执行自身正常 idle 时，Bridge 停止屏障暂时阻止后继帧提交 Device，不撤销通道就绪资格，也不能取消此前已在途的 BLE 写入；后续合法帧可由 Bridge 执行器接收并等待屏障。
+3. 对应执行器没有安全锁、本地隔离或不可恢复清理，能直接接收本次播放命令和逻辑帧；不需要播放时再申请授权。已确认通道执行自身正常 idle 且最新有效授权状态仍通过 state.isActive(grant) 时，Bridge 停止屏障暂时阻止后继帧提交 Device，不撤销通道就绪资格，也不能取消此前已在途的 BLE 写入；后续合法帧可由 Bridge 执行器接收并等待屏障。
 
-只有满足以上条件的设备进入 Bridge 的 readyOutputs。首次授权准备中、owner 交接中尚无确认 grant、能力 loading、待首包或安全失败都不是 ready。已具备确认 grant 的通道执行本 Bridge 正常 idle 时保持 ready，不能仅因 stop pending 或 target 临时投影为 outputStopping 就移除已确认绑定；这些内部阶段不向 Story/Unity 暴露授权字段。
+只有满足以上条件的设备进入 Bridge 的 readyOutputs。首次授权准备中、owner 交接中尚无确认 grant、能力 loading、待首包或安全失败都不是 ready。最新授权仍匹配原 grant 时，不能仅因本地 idle pending 或 target 临时投影为 outputStopping 就移除已确认绑定；但收到有效的新 transitioning 即失去发布 ready 的授权证据，立即撤下该分支，不适用正常 idle 保留规则。这些内部阶段不向 Story/Unity 暴露授权字段。
 
-`connected = activeVisit && readyOutputs.isNotEmpty`。一个设备已准备好就可报 true；其他设备仍在准备不影响它。最后一个 ready 输出真实失效时，Bridge 先同步解除本地绑定并关闭播放，再主动通知 connected=false、enabled=false，不等停止/释放 Future。“真实失效”指连接/session、授权或执行器资源终态，不包括本 Bridge 正常 idle 的进行中状态。
+`connected = activeVisit && readyOutputs.isNotEmpty`。一个设备已准备好就可报 true；其他设备仍在准备不影响它。最后一个 ready 输出失效或因 transitioning 无法继续确认授权时，Bridge 先同步解除本地绑定并关闭播放，再主动通知 connected=false、enabled=false，不等停止/释放 Future。只有最新授权仍匹配原 grant 的正常 idle 等待不触发这种失效处理；撤下 ready 不等于断言物理断连、已停止或安全停止失败。
 
 这里保证的是“发布可用时输出条件已经成立”，而不是无线连接未来永不失效。真实断连、撤销或异步写失败仍可能发生在消息送达后；Bridge 负责逐次校验、即时失效与状态通知，不能承诺跨异步时刻绝无故障。Story 不处理这些内部失败。
 
@@ -125,7 +125,7 @@ Story 业务只处理剧情、进度、visit 和播放协议，不读取 Device 
 
 1. 按实际 Catalog 设备 ID 读取同一份 source 值，从中同时取得 session 与 profileFacts；缺任一项就不为该分支发布 ready，不从 product、设备名、bindingCache 或静态 Profile catalog 猜测/补齐。
 2. 将 profileFacts.capability 的版本及 supportedChannels 复制为 Bridge 私有不可变快照 `(logicalDeviceId, connectionSessionId, capabilityVersion, supportedChannels)`；不把完整 profileFacts、product 或内部 Provider 暴露给 Story/Unity，Bridge 不订阅或使用其中的产品数量来做准入。
-3. 准备时匹配当前 Catalog 的 exact session、连接/输出可用状态及现有 DeviceTarget，仍通过原 DeviceControlActions 申请并首包确认 grant；不绕过 target 准入/仲裁。每次异步等待后、安装 ready 前和提交帧前，复核捕获的 session/能力快照及授权仍有效；session 已换或事实缺失就丢弃旧结果并清理匹配绑定，不将旧能力改绑新 session。已确认 grant 的本 Bridge 正常 idle 不因临时 target=outputStopping 失去 ready，仍沿用前文例外。
+3. 准备时匹配当前 Catalog 的 exact session、连接/输出可用状态及现有 DeviceTarget，仍通过原 DeviceControlActions 申请并首包确认 grant；不绕过 target 准入/仲裁。每次异步等待后、安装 ready 前和提交帧前，复核捕获的 session/能力快照及授权仍有效；session 已换或事实缺失就丢弃旧结果并清理匹配绑定，不将旧能力改绑新 session。已确认 grant 的本 Bridge 正常 idle 在最新授权仍匹配时，不因仅有 target=outputStopping 的投影失去 ready；授权流的 transitioning 不属于这一例外。
 4. source 的 session/能力变化或条目消失由同一 Bridge 归约入口处理。异常变更不能靠重复 request 抢回同 session；新 session 的准备遵守既有一次准备与关闭播放规则。
 
 该兼容路径牺牲的是 **Bridge 与 Device 内部投影之间的封装稳定性**：它不是新增的 Device 公共能力 API，也不是普通 Feature 的开放入口。本接入方案仅让组合层的单点适配器依赖内部 Provider，Device 内部实现变动时由 Bridge 同步检查这处适配及契约测试；该接入依赖及其代价在本文记录，不扩展 Device 对所有调用方的公共契约。真实产品识别、能力事实生产、session 与授权校验仍归 Device，Bridge 只读并适配；不牺牲 exact-session 隔离、授权确认或 supportedChannels 过滤。
@@ -139,17 +139,33 @@ Bridge 内部分开维护“资源就绪”和“后继提交屏障”两个维�
 - `resourceReady`：设备/session 与能力仍确认，grant 最新状态仍匹配，本地执行器无终态或安全锁。readyOutputs 只按该资源事实维护。
 - `writeBlockedByIdle`：该同 grant 执行器已登记正常停止，正等待已有 submit 收敛或 idle outcome；它只阻止后续帧进入 Device，不是资源/授权失效，也不修改 Unity 当前播放请求。
 
-只有已确认 ready 的设备、由本 Bridge 在同 exact session/grant 上发起的正常 idle，才可保留资源就绪。不能把首次申请的 outputStopping、其他 owner 的交接、未知停止、已撤销授权或安全失败当成这种例外。state.isActive(grant) 失配、真实断连/session 更换、停止失败或本地观察超时仍立即走失权/隔离逻辑，不以“正在 idle”掩盖。
+只有已确认 ready 的设备、由本 Bridge 在同 exact session/grant 上发起正常 idle，且最新有效授权状态仍通过 state.isActive(grant)，才可保留资源就绪。正常 submitIdle 的等待本身不要求 Device 发布 transitioning；本地停止屏障和 target 的 outputStopping 投影也不是授权状态。不能把首次申请等待、其他 owner 的交接、未知停止、已撤销授权或安全失败当成这种例外。
+
+**transitioning 不做自有 idle 归因，一律撤下匹配分支。**现有公开状态没有在 transitioning 中携带 grant ID 或停止操作身份，Bridge 无法仅凭同 session、有一次本地 idle 在途、revision 更新或 BLE 停止原因，证明原 grant 仍可用。收到同 exact session 的有效新 revision 且 state.isActive(grant) 已不成立时，按 ready 条件不再满足处理；不等待 idle Future，不尝试通过 classifier 将 transitioning 解释为自己的正常停止，也不新增 Device 字段或读取 Manager 私有授权来绕过公开状态。
+
+撤下该 grant 的 ready / activeOutputs 及普通停止兼容绑定，清空该分支待发帧，只取消帧开始 / 到期调度计时器，终结其旧活动绑定；其他健康活动分支继续。全部活动分支失效时按集合规则结束 G、关闭 enabled，connected 仍只按剩余 ready 计算；最后 ready 撤下时才同步为 false/false，并推进既定入站门槛。原 grant 仍保留在下述独立资源台账，保留在途 submit / idle 的完成跟踪及原操作观察 deadline；归属仍未知时不通过另发 idle / release 干预可能正在进行的接管。这是授权可用性证据不足的保守失效，不是 Device 已确认授权撤销，不伪造 safetyStopFailed。
+
+idle 后续返回 accepted 只收尾原 `(exact session, grantId, idleOperationId)` 停止屏障，不恢复已撤下的 ready、兼容范围或 G，也不提交旧后继帧。后续即使再次观察到原 grant 的 granted，也不能自动复活已终结绑定；沿用同 visit 同 session 不重申 / 不自动恢复规则。若某条正常停止路径确实发布 transitioning，该分支同样保守撤下，可能表现为可用状态关闭；只有新 visit 或新物理 session 才按既有准备和清理隔离规则重新评估，同 visit 内进入下一篇也不恢复已终结的授权绑定。这是本轮不改 Device 的明确体验取舍，不承诺所有停止路径都无可用性变化。
 
 | 事件/阶段 | readyOutputs | playbackEnabled / Unity 回包 | 后续帧 |
 |---|---|---|---|
 | bluetoothSignalEnded、过滤后全零、章节切换发起正常 idle | 保留匹配 grant 的资源 | 保持原值，不发送自动 toggle(false)；原为 true/true 时保持 | Bridge 可接收最新合法帧，但 idle accepted 前不提交 Device |
 | Unity toggle(false) 发起正常 idle | 保留匹配 grant 的资源及原有效播放范围 | 本地 enabled=false，connected 保持 true；本条普通停止不立即回灌 false | 合法非零帧可按 v19 兼容规则建立新代次，仍须等 idle accepted 才提交 |
 | 关闭 idle 尚未完成时 Unity 再发 toggle(true) | 仍使用已准备资源，不申请 | enabled=true 反映新的 Unity 播放请求，connected 仍 true | 新代次帧等已有 idle accepted 后才可提交 |
-| 正常 idle accepted | 资源保持 ready | 不覆盖最新播放命令，不自动重开也不自动关闭 | 仅处理当前有效代次、未过期的最新帧 |
+| 正常 idle accepted，最新授权仍匹配且绑定未终结 | 资源保持 ready | 不覆盖最新播放命令，不自动重开也不自动关闭 | 仅处理当前有效代次、未过期的最新帧 |
+| idle 在途时收到匹配 session 的有效新 transitioning | 立即撤下该 grant 的 ready / 活动绑定；不能凭本地 idle 在途保留 | 按剩余 ready / 活动分支计算，健康分支不受影响；最后 ready 失效则 false/false | 丢弃该分支后继帧，迟到 idle accepted 不恢复绑定，不额外停止新持有者 |
 | idle targetUnavailable/grantRevoked/safetyStopFailed 或超时 | 仅移除失败/隔离分支 | 其他活动分支仍有效则保持播放；活动分支全失效则关闭 enabled，connected 按剩余 ready 计算 | 丢弃失败分支后继帧，不越过失败屏障，不清理其他设备 |
 
-即使所有设备此刻都在正常 idle，readyOutputs 也不会因此变空。无新申请且授权未失效，Story/Unity 仍可按既有已准备通道发送协议请求；“就绪”不承诺立即物理写入，Bridge 正常调度屏障可等待，不能把这种等待报告成没有设备。下文“活动输出/已接受帧”均指逻辑绑定或接收状态，不证明 BLE 已写入或当前电机正在动作。
+上述表格中保留 ready、接受后继请求的各项，均以最新授权持续匹配原 grant、绑定未终结为前提。所有设备仅在正常 idle 等待且授权仍匹配时，readyOutputs 不会因此变空；收到 transitioning 时则执行保守失效规则。“就绪”不承诺立即物理写入，Bridge 正常调度屏障可等待，不能把仍有授权的等待报告成没有设备。下文“活动输出/已接受帧”均指逻辑绑定或接收状态，不证明 BLE 已写入或当前电机正在动作。
+
+验收按事实来源分开，不能为了构造状态修改 Device：
+
+| 验收层次 | 必须覆盖的场景与证据 |
+|---|---|
+| 未修改真实 Manager 的合同测试 | 经现有合法申请取得 grant；正常 submitIdle 的 outcome 等待中，授权仍 granted 时保留 ready，后继写入被屏障阻止；经现有仲裁允许的申请触发接管，覆盖 Manager 实际可产生的 transitioning、授权替换与停止顺序，Bridge 撤下旧分支且健康设备继续；原 grant 的精确 release 不影响已替换的新 grant。可通过既有测试依赖控制 transport / 停止完成时机，状态必须由 Manager 自己发布，不改 Policy、不增加生产测试钩子、不手改私有 slot |
+| 可控 DeviceControlActions / 授权流的 Bridge 单元测试 | 明确模拟 idle 在途时 transitioning、旧 grant 再次 granted、通知延迟 / 乱序 / 重复、idle / release Future 永久挂起、退出后迟到状态；断言路由不复活、台账不丢、操作期限不续期、未知归属不盲发 release、确认原 grant 仍有效时只释放一次，以及同 visit 切篇不恢复旧绑定 |
+
+可控授权流用于防御性状态序列，不证明未修改 Manager 会实际产生原 grant 再次 granted，也不要求真实 Manager 稳定重现任意乱序。真实合同测试验证可实际发生的并发和接管路径，模拟测试补足极端序列；报告须分别标明来源，不能用后者替代前者。仅将 classifier 测试输入设为 true、匹配同 session 或读取 BLE stop reason 不算授权证据，不能以虚构“可证明自有 transitioning”的实现前置条件替代这组规则。
 
 #### 进入、关闭态准备与连接恢复
 
@@ -166,7 +182,7 @@ Bridge 内部分开维护“资源就绪”和“后继提交屏障”两个维�
 
 同一 visit + exact session 的自动准备只做一次；拒绝、已获授权后被抢占或写失败后，不因 ready 刷新、普通信号、toggle 或同 session 恢复循环重申。新 visit 或 Device 确认的新物理 session 是新的准备作用域。安全停止失败继续锁住旧 session；新 session 可准备，但播放闸门仍关闭。连接恢复只是允许准备空闲资源，不恢复旧生产者、旧授权或非零帧。
 
-准备/观察使用有限期限与身份校验，超时结束该准备操作，迟到结果不能安装到当前路由。旧请求取消后若迟到获批，Bridge 精确释放孤立 grant。任意异步步骤复核账号 generation、visit、target/session、准备代次和 grant ID；旧 session 回调不能作用于新连接。
+准备/观察使用有限期限与身份校验，超时结束该准备操作，迟到结果不能安装到当前路由。旧请求取消后若迟到获批，Bridge 立即登记孤立 grant 的清理责任，按最新有效授权事实决定释放或保留未知跟踪，不仅凭 granted 返回直接释放。任意异步步骤复核账号 generation、visit、target/session、准备代次和 grant ID；旧 session 回调不能作用于新连接。
 
 #### 设备准备总期限、首次补入终结与迟到授权清理
 
@@ -178,7 +194,7 @@ Bridge 内部分开维护“资源就绪”和“后继提交屏障”两个维�
 | 能力 / 精确目标等待 | 从上述总起点计时，包括能力加载、同 session 事实尚未齐全及可恢复的 target 等待；只使用总 deadline 剩余时间 | 没有能力证据或仍不可申请时终结本次准备，不猜能力、不重新计时 |
 | requestOutput.result | 调用现有 requestOutput 后继续使用同一个 prepareDeadline；不从调用时重新给 10 s | 结果拒绝 / 取消立即终结；到期使操作失效并调用原 request.cancel，不等 Future 自己完成 |
 | outputStopping / owner 交接 | 保留原申请等待 Device 收敛，但等待包含在本次准备剩余时间内；target 刷新、状态变化和重复 ready 都不续期 | deadline 到达仍未获确认即终结并取消原申请；不重新申请，不改变 Device 正在执行的停止 |
-| 已返回 grant、等待状态首包确认 | granted 返回不重置起点；首包须在 prepareDeadline 前确认同一 session / grant 当前 active，并满足能力和执行器要求 | 首包失配立即终结并清理该 grant；首包未到或确认晚于 deadline 均不能安装 ready |
+| 已返回 grant、等待状态首包确认 | granted 返回不重置起点；首包须在 prepareDeadline 前确认同一 session / grant 当前 active，并满足能力和执行器要求 | 首包失配立即终结准备并登记清理责任，按台账规则处理；首包未到或确认晚于 deadline 均不能安装 ready，不因失配就盲发 release |
 
 例如总预算 10 s，能力等待已用 3 s、申请 / 交接又用 5 s，则首包确认只剩 2 s；不能变成三个阶段各等 10 s。每个异步结果归约、安装 ready 或首次补入前都先检查当前时间是否已到 prepareDeadline，不能因定时回调较晚执行而接受过期成功。首次准备全部完成时结束其观察计时；已 ready 后的正常 idle 改用停止预算，不再使用准备 deadline。
 
@@ -189,11 +205,82 @@ Bridge 内部分开维护“资源就绪”和“后继提交屏障”两个维�
 | 清理对象 | 起算点与上限 | 结果规则 |
 |---|---|---|
 | 取消未结束申请 | 第一次调用该 request.cancel 时记录 Dart 单调时间，观察最多 2 s；重复终止事件共享这次取消，不延长 | cancelled / alreadyCancelled 只按原请求结果收尾；alreadyCompleted 必须结合原 result 判断是否有 grant，不能当作已释放。取消失败 / 超时记 cancelUnknown，保留原 result 的精确收尾回调，不重新申请 |
-| 已获批或迟到 grant | Bridge 识别该 grant 不再属于有效准备后，立即调用现有 releaseOutput(grant)；从第一次调用起单独观察最多 2 s，包含调用及旧绑定终结确认 | 同一 grantId 只发起一次并跟踪该释放；正常返回只记调用结束，不直接记停止成功。到期无法确认旧绑定终结或调用异常时记录相应 cleanupUnknown；已确认的旧绑定终态独立保留，不伪造 safetyStopFailed，不以并行重复 release 解决挂起 |
+| 已获批或迟到 grant | 立即登记原身份的台账与清理意向，保留或建立现有 watchOutputState 观察；最新状态确认原 grant 仍有效时才首次调用 releaseOutput，从真实调用起单独观察最多 2 s | 首包未到、transitioning 或归属未知时记 cleanupUnknown，不调用 release、不启动虚假释放期限；已有明确替换 / 撤销 / session 终结事实则仅收尾。同一 grantId 的实际释放只发起一次；正常返回不记停止成功，到期 / 异常保留相应未知，不伪造 safetyStopFailed |
 
-迟到 grant 可以在准备 deadline、取消观察期限或 visit 结束之后才出现；Bridge 仍按它原账号 / visit / exact session / grantId 发起一次精确释放，不能把 result 监听随准备 timeout 一并丢弃。清理观察到期只结束本地等待，不删除仍在途的清理记录或将其标成成功；后续真实完成仅收尾原对象，不修改新 visit / 新 grant。结果回调和清理由应用级 Bridge 持有，不依赖 Story 页面或数据 Provider 存活。清理未知期间不为该 exact session 重建并行执行器或自动再申请；确认的新物理 session 可按自身作用域处理，旧清理不能释放新绑定。
+迟到 grant 可以在准备 deadline、取消观察期限或 visit 结束之后才出现；Bridge 仍按它原账号 / visit / exact session / grantId 登记清理，不把 result 监听随准备 timeout 一并丢弃。DeviceOutputGranted 只证明曾签发该 grant，不证明 Dart 收到结果时它仍有效；不能把结果对象转换为一条虚构的 granted 状态。失效准备的“立即清理”统一指立即接管清理责任和状态观察：已有有效匹配状态才立即释放，首包未到或已是 transitioning 则先记 cleanupUnknown、保留台账，后续确认同一原 grant 仍有效才精确释放。该清理观察不受“当前 visit 仍有效”的播放安装条件限制，但绝不能把旧 grant 绑定到新 visit 或恢复准备。
 
-验收分别挂起能力、requestOutput.result、outputStopping 和状态首包，验证全部共享原 prepareDeadline，刷新 / 切篇沿用未结束申请不续期，到期立即取消首次补入资格。另覆盖过期 granted、取消 / 首包乱序、grant 在取消超时后迟到、release 挂起及旧清理晚于新 visit 完成：只清理原 grant，不装 ready、不续播、不重复申请或释放；一台超时不阻断另一台。仅在 Bridge 使用现有接口实现，Device 与其他 Feature 不改。
+准备期限已经终结时，不再为等待迟到 grant 的首包重开准备预算，也不恢复首次补入资格。首包长期缺失则保持被动未知跟踪，不轮询申请、不定时补发 release；真正调用 release 后才起算原 2 s 清理观察。清理观察到期只结束本地等待，不删除仍在途的清理记录或将其标成成功；后续真实完成仅收尾原对象，不修改新 visit / 新 grant。结果回调和清理由应用级 Bridge 持有，不依赖 Story 页面或数据 Provider 存活。清理未知期间不为该 exact session 重建并行执行器或自动再申请；确认的新物理 session 可按自身作用域处理，旧清理不能释放新绑定。
+
+验收分别挂起能力、requestOutput.result、outputStopping 和状态首包，验证全部共享原 prepareDeadline，刷新 / 切篇沿用未结束申请不续期，到期立即取消首次补入资格。另用可控授权流覆盖退出后迟到 granted 且首包未到 / 首包为 transitioning / 首包匹配原 grant / 首包为另一 grant：前两者仅登记未知，第三者只精确释放一次，第四者确认旧授权终结且不调用 release；均不能安装 ready 或恢复准备。再覆盖取消 / 首包乱序、grant 在取消超时后迟到、release 挂起及旧清理晚于新 visit 完成；一台超时不阻断另一台。仅在 Bridge 使用现有接口实现，Device 与其他 Feature 不改。
+
+#### 授权资源台账与待确认释放
+
+**readyOutputs 只是可用授权的投影，不是已获授权的完整清单。**应用级 Bridge 维护独立的 trackedGrants 台账；每个 DeviceOutputGranted 在授权首包确认或安装 ready 之前就登记原账号 generation / visit / exact session / grantId 与原 grant 对象。未安装 ready、因 transitioning 撤下、清理未知及退出后迟到获批的 grant 都由台账承担清理责任。退出不能只遍历 readyOutputs、activeOutputs 或已安装执行器。
+
+台账区分“旧播放路由终结”与“Device 授权绑定已终结”。transitioning 只终结前者、标记授权归属待确认，不能仅因 !state.isActive(grant) 就删除台账、确认原授权已撤销或取消必要的状态观察。已撤下的路由保持终态；后续状态观察仅用于清理和安全归约，不是重新安装 ready 的入口。
+
+| 台账中的最新有效事实 | 清理责任与动作 |
+|---|---|
+| grant 正常可用，尚未要求清理 | 留在台账，可按既定规则投影 ready |
+| 路由已终结或准备已失效，最新同 exact session 状态明确 granted 且匹配原 grantId | 不恢复准备 / ready / G，立即登记并发起一次 releaseOutput(原 grant)，即使 Story 尚未退出或已经退出也相同；不等待旧 idle 返回，不另发 idle |
+| 首包未到、transitioning / 归属待确认，包括退出后迟到获批 | 保留原 grant、待清理意向和必要状态观察，不新增 idle / release；准备已失效、退出或停止观察到期仍无明确归属时记 cleanupUnknown，不把意向当成已经调用了 release |
+| 满足下节每 grant 时序门槛的不同 grant / revoked / unavailable / idle，或独立确认原 session 已终结 | 按该事实确认原 Device 授权绑定终结；登记时已有缓存及未经时序证明的后到负面通知不能作为终结证据。不再干预已确认交接，不等待后续 idle；已有在途调用和安全锁仍独立跟踪 |
+
+一旦原授权已明确终结，不把后续其他操作的状态归因于它；如果实际观察到本已终结的原 grantId 又有效，按 Device 契约异常保留精确清理责任，不把它恢复成 ready。普通 transitioning 后原 grant 再次 granted 不属于自动恢复，而是第二行的一次释放触发。相同 grant 的释放意向、退出、超时和重复状态通知共用去重记录；已经发起的 release 不因回调重复或 Future 挂起再次调用。
+
+退出在同步关闸时从台账登记完整清理清单，再独立取消未完成申请。最新仍明确匹配原 grant 的项立即释放；归属未知的项保留为 cleanupUnknown 并继续被动观察，不能假装已经释放，也不阻塞页面退出。未知项后来确认原 grant 仍有效时，应用级 Bridge 精确释放；确认旧授权终结时仅收尾。原准备 result 的迟到 granted 也必须先登记、再按原身份清理，不能因 visit 已结束丢弃结果。
+
+未实际调用 release 时不启动虚假的 release 2 s 预算；未知状态直接进入清理跟踪，不新建 release 重试计时器或定期重发。真正首次调用 release 后，仍从该调用起使用原 preparationCleanupObservationTimeout=2 s；不延长原 submit / 停止观察期限。台账未知项或原调用未收敛时隔离同 exact session，不因新 visit 创建并行执行器。台账和必要观察由应用级 Bridge 持有，不随 ready 删除、页面退出或数据 Provider 重建丢失；观察流关闭 / 报错时按下节有界恢复，不能把“持续被动观察”解释为无限重订阅。终结且无未决调用后可移除活动记录，安全锁仍按原 session 保留。
+
+台账验收沿用上述分层：真实 Manager 覆盖完整已获授权清单的退出释放、合法接管后的精确旧 grant 清理及实际 session 终结；可控授权流覆盖 transitioning 撤下后 ready 为空、退出前 / 后原 grant 再次 granted、未知期间重复退出及旧 idle / release 永久挂起。共同断言全部已获 grant 均有台账归属，未知期间不新增停止 / 释放；后续只释放原仍有效 grant 一次，不影响新 grant、不复活 ready、不漏掉退出清理。模拟序列不升级为 Device 真实行为结论。
+
+#### 每个 grant 的授权事实时序门槛
+
+**共享观察的最新状态不一定晚于新 grant 的签发。**DeviceOutputGranted 不含签发 revision，Bridge 不能把登记时缓存的 idle / 其他 grant 状态直接用作新 grant 的终结证据；即使某条通知在 granted result 之后才进入 Dart，也可能是签发前已产生的排队通知。不能用“revision 比登记时缓存大”或 Dart 接收时间先后替代该证明。
+
+台账为每个 exact session / grantId 单独记录是否已观察到匹配的 granted 及其 grantObservedRevision；该 revision 只能来自有效观察中 state.isActive(原 grant) 的事实，不从 result、当前 session revision 或另一个 grant 推算。已有观察的最新匹配状态也可提供此正向身份事实；其他 grant 的确认 revision 不转用于新 grant。
+
+| 状态事实 | 能否用于终结该 grant 的清理责任 |
+|---|---|
+| 已观察到该 grant 的 granted(r)，随后有效观察收到同 session 更高 revision 的不同 grant / revoked / unavailable / idle | 可以确认原授权绑定终结；transitioning 仍只表示当前不可用 / 归属未知，不因超过 r 就确认终结 |
+| 在该 grant 登记后新建观察，当前权威首包表明不同 grant / revoked / unavailable / idle | 可以作为登记后的当前事实，不要求一定先看到该 grant 曾为 granted；首包仍须通过 observationGeneration 和 revision 一致性校验。transitioning 首包仍保留未知 |
+| 该 grant 尚无正向 granted 证据，且没有覆盖它的登记后当前首包 | 缓存 idle、缓存其他 grant 或后送达的负面通知均不能终结它；保留台账与未知清理，不发 release、不恢复 ready、不靠等待超时删除责任 |
+| 独立权威连接事实确认原 exact session 已终结 | 可以结束该 session 的授权观察责任，不依赖 grant 的 revision 门槛；原未决调用仍精确跟踪 |
+
+“登记后当前首包”按观察建立边界确认：Bridge 在调用新的 watchOutputState 并 listen 时，固定该次观察已登记的 grantId 集合；现有 Manager 在 onListen 同步读取 stateOf 后投递的当前首包，只对集合内的 grant 提供这类时序证据。观察建立之后才登记的 grant 不因首包晚到就自动被覆盖，复用的共享流更不能把普通后续事件标成新首包。首次观察或已获准的故障重订阅均沿用此规则；不增加 Device 字段 / API，也不为每个迟到 grant 新建订阅、刷新恢复额度或重复查询。
+
+例如共享观察缓存 idle(r5)，随后先收到 DeviceOutputGranted(B)，而 B 的 granted(r7) 通知尚在途：登记 B 只记录待清理意向，不能用 idle(r5) 终结它。此后即使先收到旧的 idle(r6)，也不能仅因 6>5 或在结果之后送达就丢弃 B。收到有效 granted(B,r7) 后，才可确认 B 的身份并按清理意向首次 release；随后 r8 的有效终态可终结原授权。若合法故障恢复在 B 登记后建立新观察，其当前首包直接为其他 grant / idle，也可证明 B 当前已不再持有授权；没有以上证据时接受保守未知，直到后续有效事实或原 session 终结。
+
+验收用可控流固定 idle(r5) → B 的 result → 旧 idle(r6) → granted(B,r7)，验证前三步台账不丢、不 release，第四步只首次释放一次；再覆盖两个 grant 分别确认、观察建立后新 grant 的结果先于旧首包到达、登记后新观察首包为另一 grant，以及始终没有 B 的时序证据。真实 Manager 合同测试验证 granted result 与异步状态投递的真实顺序、onListen 当前首包语义；任意人为乱序仍只作为 Bridge 防御测试，不改 Device 造状态。
+
+#### 授权观察流异常与有界重订阅
+
+**onDone / onError 只说明观察不可用，不证明 grant 已撤销、session 已结束或停止成功。**未知清理项保留原台账及身份，记 cleanupUnknown；如该观察还承担可用性确认，撤下对应 ready / 活动 / 兼容路由，但不依据旧缓存 granted 立即 release。观察失效本身不发 idle、不重新 requestOutput，也不改变其他 session 的健康分支。
+
+| 观察事件 / 阶段 | Bridge 处理 |
+|---|---|
+| 首次需要恢复的 onDone / onError，原 exact session 仍存在未决台账 | 同步失效原 observationGeneration、保留最后有效 revision，并消费该 session 唯一一次恢复额度；合并重复故障与各 grant 的恢复需求，在 Bridge 持有的旧外层订阅已收到 onDone 或其 cancel Future 完成后，最多调用一次现有 watchOutputState 重订阅；不等待不可观察的 Device 内层取消完成 |
+| 正在恢复时重复 error / done、退出重进、切号或 Provider 重建 | 共享原恢复记录，不再次订阅、不增加额度、不重置期限；旧 generation 的排队数据 / 错误回调不作用于新观察 |
+| 新订阅在期限内收到有效当前首包 | 按原 exact session、revision 及 grant 身份归约，确认观察恢复；若仍为 transitioning，继续被动观察、保留未知；若原待清理 grant 已明确有效，仅释放一次；若明确授权终结，仅收尾。不恢复旧 ready / G 或准备资格 |
+| 旧外层订阅既未结束且 cancel 挂起 / 失败、重订阅调用抛错、新流再次 error / done、首包缺失 / 无效 / 超期 | 恢复失败，保留 cleanupUnknown 和同 session 隔离，不再自动订阅或重试 release；Bridge 可见的未完成 cancel / Device Future 仍按自身身份跟踪，不能靠丢弃记录再建立有效观察 |
+
+**取消完成的保证仅限 Bridge 外层。**现有 DeviceControlManager.watch 返回的流在 onCancel 中使用 unawaited 取消内部状态订阅，外层 cancel Future 不构成 Device 内层已经取消、回调已排空或资源已回收的证明。本轮不修改 Device，也不把内层取消确认设为恢复前提；允许在内层取消结果尚不可观察时建立一次新订阅，不承诺内层订阅无重叠、重叠时长或在 2 s 内回收。
+
+Bridge 保证同一 exact session 最多一代有效观察：开始取消之前先同步失效旧 observationGeneration，所有数据、error、done 和已进入归约队列的回调都携带其原代次，执行时再次检查；失效代次只可记录自身外层取消结果，不能更新台账授权事实、触发 release、恢复 ready 或消费新恢复额度。每次恢复通过新的 watchOutputState 调用取得新的外层流和当前首包，不复用旧外层流重新 listen。新增恢复调用有固定上限；Device 内部尾部数量、取消完成及资源释放仍由其现有实现负责，不能将这些事实写成 Bridge 已确认。
+
+**额度属于应用级 exact session，不属于某个 grant、visit 或故障周期。**同 logicalDeviceId / connectionSessionId 的清理项共享必要状态观察和最多一次故障重订阅机会；首次故障归约就消费额度，即使旧外层尚未结束 / cancel 未完成而尚未真正重订阅，也不另开恢复。恢复成功不补回额度，第二次故障不再自动恢复。没有未决资源、准备或可用性观察需求时无需为一个已结束的流重订阅；新的 visit、账号切换、普通开关、unityReady 或台账对象重建均不能绕过原 session 已耗尽的恢复额度。
+
+使用 `authorizationObservationRecoveryTimeout=2 s` 的 Bridge 配置初值，待真机校准；从 Dart 首次接受该观察故障时记录原 recoveryDeadline，覆盖等待旧外层结束 / cancel 完成、重订阅及等待新流有效首包，不是每步各 2 s，也不是 Device 内层取消预算。重订阅本身不重新授予准备 / 停止 / release 的期限；原操作计时继续，未真正调用 release 也不启动其 2 s 观察。恢复一旦失败或到期即关闭该恢复入口，失效新观察 generation 并发起外层取消；迟到数据不解除隔离或触发释放，Bridge 可见的未完成取消仍保留跟踪，不创建额外恢复观察。
+
+新观察首包必须是现有 watchOutputState 的当前权威快照，不从最后缓存或 granted result 构造。revision 不回退；与已知 revision 相同且内容一致的当前首包可以确认观察恢复，但不是新的授权变化。它能否证明某个 grant 已终结，还须通过上节该 grant 是否已在观察建立前登记的门槛，不能仅因是恢复首包就覆盖后来登记的 grant。相同 revision 内容冲突或更旧的首包不能解除未知。有效 transitioning 首包只证明观察恢复，不证明授权归属；若新流再次失败，先前恢复过首包也不能获得第二次恢复机会。
+
+**授权事实去重与清理动作去重分开。**接纳有效恢复首包后，即使 revision / 内容均未变化，也必须按当前台账重新检查待清理意向；不能因“已处理过该 revision”直接跳过清理调度。只有同时存在清理意向、当前有效状态匹配原 grant、且该 grant 尚未实际发起 release 时，才同步登记首次释放调用并执行 releaseOutput；已经调用过的项只跟踪原结果，不因重复首包、恢复或意向重报再调用。调用去重按原 exact session / grantId 的实际发起记录，不能仅凭 revision 或已有清理意向认定已释放。
+
+例如故障前最后状态是原 grant 的 granted(r)，观察故障后登记清理意向但未调用 release；恢复首包仍为相同 granted(r) 时，授权事实未变化，但清理前提已满足，必须发起第一次 release，从这次真实调用起算原 2 s 清理观察。随后重复 granted(r) 不产生第二次 release。该首包不恢复 ready / G、不补回观察恢复额度、不延长原恢复或停止期限。
+
+**恢复额度耗尽且始终无法确认清理时，隔离持续到原物理 session 被独立权威连接事实确认终结。**未知本身没有“等够时间即放行”的出口；不能因 stream done、页面退出、账号切换、没有新信号或旧 Future 正常返回，就认作 session 终结。Bridge 继续使用既有 Catalog / 精确连接生命周期事实确认真实断连或 session 替换，不为解除隔离主动修改 Device 或强制重连。原 session 终结可结束其授权观察责任；仍挂起的原调用继续精确收尾，安全失败也不被改写为成功。新物理 session 使用独立记录及一次恢复额度，旧记录不能释放新 grant。恢复成功后若授权及原调用确已收敛，可按已有清理规则结束隔离，但已撤下的播放路由不复活。
+
+验收用可控授权流 / cancel Future 覆盖 error / done 连发、同步抛错、外层取消永久挂起、新首包永久缺失、恢复首包 transitioning、同 revision 相同快照、revision 回退、恢复后再次故障以及旧 generation 迟到。另明确模拟外层 cancel 已完成而内层取消尾部尚未完成：允许唯一一次新 watch 调用，旧 generation 即使已有排队回调也不能改授权事实或触发清理；验证的不是内层订阅数量或其回收期限。特别覆盖 granted(r) → 观察故障 → 新清理意向且尚未 release → 恢复首包仍 granted(r)：调用数从 0 变为 1，重复首包仍为 1；另覆盖故障前已经发起 release，恢复后不得再次调用。断言一个 exact session 最多一次故障重订阅、最多一代有效 Bridge 观察且不循环恢复，2 s 总预算不续期，未知期间不盲发 release、退出重进不重置额度、最终无观察时仍隔离；再以独立连接事实终结旧 session 并建立新 session，确认只解除旧观察责任且旧调用仍被跟踪。模拟错误序列只验证 Bridge，不要求真实 Manager 制造流故障或修改 Device 取消实现。
 
 #### releaseOutput 返回与清理结果判定
 
@@ -204,19 +291,22 @@ Bridge 按原 logicalDeviceId / connectionSessionId / grantId 分别记录三项
 | 调用与授权状态证据 | Bridge 内部处理 |
 |---|---|
 | 同 exact session 发布较新的 idle | 仅记录 Device 当前输出域为空闲；有效状态可同时证明原 grant 已不再 active，但不能将 idle 归因于本次 release，不记录“本次 release 停止已确认”，不宣称外设已反馈实际停转 |
+| 同 exact session 发布 transitioning | 只确认原 grant 当前不能投影 ready，不能单凭此确认 Device 授权绑定已终结；保留台账与必要观察，按待确认释放规则处理 |
 | 目标失效、连接断开或 session 已被替换 | 记为旧目标终结，撤下旧绑定并结束其资源观察；不记停止成功，不对旧 grant 再发 idle / release，不干预新 session |
 | 同 exact session 明确发布 revoked(safetyStopFailed) | 记录该 session 的安全停止失败，保留其安全锁；不要求证明失败来自本次 release，不恢复 ready、不自动重新申请，不因 release 正常返回覆盖失败 |
 | 旧 grant 已被另一 grant 替代，释放调用直接返回 | 确认旧绑定已终结，只收尾旧授权记录，交接及停止结果仍由 Device 处理；不要求当前状态变成 idle，不对新持有者发停止。随后其他操作产生的 idle 不改写旧记录为 release 停止成功 |
 | 调用正常返回，但仍无有效证据确认旧绑定终结 | 仅记调用结束，在第一次 release 调用起算的原 2 s 清理期限内继续观察；不从 Future 返回或每次状态通知重新计时，不提前记绑定已终结 |
 | 原期限内仍无法确认旧绑定终结，或调用异常 | 对未确认事项记 cleanupUnknown，继续精确跟踪原调用及状态；已有旧绑定终态和 session 安全失败独立保留，不被调用完成、超时或后来的 idle 覆盖 |
 
-在发起释放前保留或建立同 exact session 的授权状态观察，并记录已知 revision；旧快照不能确认调用之后的当前状态，较新 revision 也不提供 release 因果证据。仅在原 session 的有效状态已不再 active 于原 grant、或精确连接事实确认原 session 终结时，确认旧绑定终结；其他 session 的状态不能用作证据。一旦确认旧 grant 已被替换 / 撤销或 session 已终结，该旧绑定保持终态，不等待后续 idle，不因其他操作改变其清理分类。后续同 session 的安全失败仍按 session 安全规则处理，不解释为旧 release 的结果。
+在发起释放前保留或建立同 exact session 的授权状态观察，并记录已知 revision；旧快照不能确认调用之后的当前状态，较新 revision 也不提供 release 因果证据。原授权绑定终结须有通过“每个 grant 的授权事实时序门槛”的不同 grant / revoked / unavailable / idle，或独立确认的精确 session 终结；不能把缓存负面状态或任意 !state.isActive(grant)，尤其 transitioning，直接当成授权终结。其他 session 的状态不能用作证据。一旦确认旧 grant 已被替换 / 撤销或 session 已终结，该旧绑定保持终态，不等待后续 idle，不因其他操作改变其清理分类。后续同 session 的安全失败仍按 session 安全规则处理，不解释为旧 release 的结果。
 
 状态通知和 Future 可以乱序到达，均按原身份归约，不能只看 owner 相同或 revision 增大。Future 返回后不能立即取消尚需确认旧绑定终结的监听；已有当前授权 / session 观察可复用，不为每个历史 grant 永久保留独立监听。Story 退出取消的是播放和准备监听，必要的清理状态观察由应用级 Bridge 持有，沿用原观察期限，不依赖页面存活。
 
 观察到期只结束有期限的等待，仍保留必要的原调用 / 状态收尾跟踪。迟到明确状态可补记旧绑定终结或 session 安全失败，不能恢复已终结的首次补入资格和播放，也不能修改新 visit / grant。旧绑定终结可结束针对它的资源观察；原 Future 仍挂起时须继续跟踪调用，不因状态已到就丢弃、重复 release 或提前解除在途调用的隔离。清理未知期间的同 session 隔离规则保持不变，后续来源的输出资格仍由 Device 判定，Bridge 不用 cleanup 记录宣布硬件已可输出。
 
 验收覆盖正常返回但安全停止失败、目标已失效直接返回、旧 grant 被替代使 release 空操作后由其他操作发布较新 idle、正常返回先于状态通知、状态先于调用返回、调用前旧 idle 以及结果在观察到期后迟到。断言 void 返回与较新 idle 均不能证明本次 release 停止成功；已替换的旧绑定分类不被后续 idle 改写，不要求等待 idle、不续期、不重复停止新持有者。退出不等待清理阻塞页面，单设备失败不影响其他设备。
+
+其中 release 正常返回但安全失败、目标失效返回和已替换 grant 的空操作语义须由未修改真实 Manager 验证；授权通知相对 Future 的任意乱序、无界延迟及永久挂起可以由可控流 / Future 模拟，仅验证 Bridge 的去重、期限和归约，不要求修改 Device 来制造这些时序。
 
 #### Story 最高优先级占用与退出释放
 
@@ -226,9 +316,9 @@ Story 的业务优先级高于 preset（控制器）与 resonance（共鸣），
 
 **退出 Story 必须及时释放全部准备资源，不能只关闭播放或隐藏 Unity。**Unity requestExit、Flutter 返回/路由离开、账号终止，以及进入失败的回滚均走 Bridge 的统一幂等退出收尾：
 
-1. 退出事件被接受时，同步关闭 visit/播放闸门、解绑 ready 与活动路由，取消开始/到期计时器并清空待发，使旧信号不能继续提交；记录退出前的精确请求/grant 清理清单。
-2. 在同一次退出处理内取消未完成准备申请，并对仍有效 grant 发起现有 releaseOutput。各设备独立发起和跟踪，不等 Unity exitScene 回包、宿主隐藏完成、已有 submit/idle Future 返回，或另一台设备停止成功后才释放。release 是主动退出清理，交给 Device 立即失效授权并执行必要停止；不在普通帧执行器中先排一个 idle 再等待 release。已撤销 grant 不重复干预被动交接。
-3. Bridge 在界面离开后仍跟踪释放结果、必要的清理状态观察和迟到获批；旧准备迟到获批须精确释放，不能安装 ready。按“releaseOutput 返回与清理结果判定”分别记录调用结束、旧绑定终结与当前输出域 / 安全状态，不把正常返回或较新 idle 归因为本次 release 停止成功。清理异常、超时或一台失败不跳过其他设备；重复退出共享同一清理，不重复申请，不误释放新 visit/session 的 grant。有限观察超时不等于已释放成功，不对外宣称硬件已可重新输出。
+1. 退出事件被接受时，同步关闭 visit/播放闸门、解绑 ready 与活动路由，取消帧开始/到期计时器并清空待发，使旧信号不能继续提交；从完整 trackedGrants 台账和未完成申请登记原身份清理清单，不从 ready 集合推导全部资源，也不删除在途操作观察期限。
+2. 在同一次退出处理内取消未完成准备申请，并对最新授权仍明确匹配的 grant 发起现有 releaseOutput。各设备独立发起和跟踪，不等 Unity exitScene 回包、宿主隐藏完成、已有 submit/idle Future 返回，或另一台设备停止成功后才释放；不在普通帧执行器中先排一个 idle 再等待 release。transitioning 等归属未知项登记待确认清理，按台账规则后续确认原 grant 有效时释放；已明确撤销或被替换的 grant 不重复干预交接。立即登记全部清理责任，不等于对归属未知项立即调用 release。
+3. Bridge 在界面离开后仍跟踪释放结果、必要的清理状态观察和迟到获批；旧准备迟到获批须立即登记清理责任，确认原 grant 当前仍有效后才精确释放，首包未到或 transitioning 时保留未知跟踪，不能安装 ready。按“releaseOutput 返回与清理结果判定”分别记录调用结束、旧绑定终结与当前输出域 / 安全状态，不把正常返回或较新 idle 归因为本次 release 停止成功。清理异常、超时或一台失败不跳过其他设备；重复退出共享同一清理，不重复申请，不误释放新 visit/session 的 grant。有限观察超时不等于已释放成功，不对外宣称硬件已可重新输出。
 
 其他来源只有在 Device 确认停止、释放与安全条件满足后，才可按各自启动流程重新申请；退出 Story 不恢复其旧 grant、不重放先前强度，也不由 Bridge 自动代为启动。这一规则区分“立即发起释放”和“物理停止/交接已经完成”，不要求修改 Device 代码或接口。
 
@@ -520,7 +610,7 @@ queued 回执若已结束底层状态提交 Future，对应请求槽按原规则
 | 当前 activeOutputs 已空，但还有此前恢复/新增、尚未加入 G 的 ready 分支 | 结束 G 并关闭 enabled，connected=true；发布 true/false，等待新 toggle(true)，不能把这些分支自动加入旧 G |
 | readyOutputs 已空 | 结束 G 并关闭 enabled；发布 false/false，准备恢复后仍需新的播放请求 |
 
-正常 idle 不从 activeOutputs 移除分支；即使全部设备正在正常停止屏障中，也不会触发“活动分支已空”。Unity toggle(false)、明确进入下一篇、退出/账号终止，以及当前通信故障策略要求关闭整体播放时，主动结束整个 G 并对其全部活动分支收尾。只有普通 false 保留原精确绑定的兼容恢复范围，强制关闭清空该范围。局部首次准备失败不影响已播放设备；同次进入中首次准备较慢且资格仍有效的设备可补入 G。局部恢复 / 新增连接则只加入 ready，下一次显式 true / 进入重置才可选入新的整体代次，普通非零恢复不能自动加入。所有“终止该设备播放”的措辞均指移除该活动绑定，不代表取消整体 G。
+最新授权仍匹配的正常 idle 不从 activeOutputs 移除分支；仅有正常停止屏障不会触发“活动分支已空”。若收到有效 transitioning 则撤下匹配活动分支，不能套用 idle 保留规则。Unity toggle(false)、明确进入下一篇、退出/账号终止，以及当前通信故障策略要求关闭整体播放时，主动结束整个 G 并对其全部活动分支收尾。只有普通 false 保留原精确绑定的兼容恢复范围，强制关闭清空该范围。局部首次准备失败不影响已播放设备；同次进入中首次准备较慢且资格仍有效的设备可补入 G。局部恢复 / 新增连接则只加入 ready，下一次显式 true / 进入重置才可选入新的整体代次，普通非零恢复不能自动加入。所有“终止该设备播放”的措辞均指移除该活动绑定，不代表取消整体 G。
 
 #### 产品无关与单信号多设备分发
 
@@ -621,7 +711,7 @@ nowMs < startAt         → 等待剩余时间
 - 先取得 Dart 接收时间，再同步解析、校验和捕获消息绑定，全部完成后才异步广播 / 排队；坏消息直接丢弃。合法消息的时间和不可变绑定随内部命令保留，不能在输出执行器出队、等待旧 idle 完成或重试状态同步时重新记时或选择设备。逐设备过滤不重新计算起点，首次补入设备不复用此前 Dart 已接收的帧。
 - 定时器只用于唤醒，回调执行、任务恢复或真正提交前均重新读取同一 nowMs 检查 deadline。若等待后有限帧已过 endAt，就丢弃，不延长为“从现在完整播放 duration”；到期停止仍以原 endAt 登记。
 - Unity 入站 false / signalEnded / 全零信号等显式停止，从该消息的 dartReceivedAtMs 计算停止 deadline；本地进入下一篇等停止操作在 Dart 登记停止意图时读取同一时钟。有限帧到期则从原 endAt 计算，不能从延迟执行的定时回调时刻重新起算。排队和等待已有 submit / idle 都消耗原预算，重复停止不续期。
-- preparationTimeout 从 Dart 首次登记该精确 session 的准备操作起算，各准备阶段只使用同一个剩余预算；取消和精确 grant 释放的 preparationCleanupObservationTimeout 各自从第一次清理调用起算，不延长准备期限。
+- preparationTimeout 从 Dart 首次登记该精确 session 的准备操作起算，各准备阶段只使用同一个剩余预算；取消和精确 grant 释放的 preparationCleanupObservationTimeout 各自从第一次清理调用起算，不延长准备期限。authorizationObservationRecoveryTimeout 从 Dart 首次接受该 exact session 的观察故障时起算，含等待 Bridge 旧外层结束 / cancel 完成到新有效首包，不证明 Device 内层已取消；重复故障与重订阅不续期。
 - submitObservationTimeout 从 Dart 调用 Device submit 时起算；availabilityAckTimeout 从 Dart 提交状态尝试时起算；unityStartupTimeout 从 Dart 接受新 visit 的显示 / 启动操作或真实桥接失效后的明确恢复操作时起算；availabilityRelayTimeout 从当前阶段 queued 与宿主可 relay 两项证据均已在 Dart 收到时起算，取两项接收时间较晚者，后续合并不重置。全部使用同一 Dart 单调时钟，完成证明先到时不再启动 relay 计时。Device / Sender 原有超时由其自身实现负责，Bridge 不拿它们的时间原点参与计算。
 
 **明确的延迟边界。**Unity 生成消息到原生、原生接收到进入 Dart 的耗时均不计入上述窗口，不根据 nativeReceivedAt 推算或扣除。该方案保证同一 Dart 消息的各设备分支共享窗口及排队不重置时间，不承诺从 Unity 生成 / 原生接收时刻精确对齐；Dart 入站前若已延迟，实际输出也可能整体后移。Dart 入站后的排队、授权校验和停止等待计入原窗口，延迟处理过期帧仍丢弃。单调时钟无需时区，系统日期 / 时区调整不改变这些计算。
@@ -636,7 +726,7 @@ nowMs < startAt         → 等待剩余时间
 4. 已接受有限帧到 endAt 时，Bridge 将该帧的到期事件投递给同一执行器，显式调用 submitIdle 并等待最终结果；期间 B 留在 Bridge。普通到期 idle 与 signalEnded 一样保留有效 grant/ready 和播放命令。所有开始/到期回调捕获 `(visit, playbackGeneration, exact session, grantId, frameSequence)`，先校验归属，不能让被替换的 A 定时器停止 B。
 5. 若 B 在 A 到期前已发起 submit、但结果尚未返回，A 到期先登记为待归约事件，不并发调用 idle。B accepted 后以 B 替换活动帧、作废 A 的到期事件；若 B 自身也已过 endAt，则立即登记 B 的显式停止。B 返回 invalidFrame/unsupportedChannel 时只丢 B，保留 A 原结束时间；A 已到期便执行 A 的停止。尚未提交就过期的 B 同样不能取消 A 的到期停止。此前已成功执行的预停不属于拒绝回滚范围，不为恢复 A 而重放旧帧。
 6. 普通连续更新 A→B 在 A 尚未到期且无停止屏障时可以直接替换，不强制每帧先 idle；避免不断重启底层周期发送造成输出间断。Bridge 不并发调用 submit(A)/submit(B)，也不并发用 idle 作废仍在等待返回的 submit(A)，避免本来源造成排队替换的 targetUnavailable。真正返回的 targetUnavailable 仍按失败矩阵处理，不能猜测为正常替换或改判 accepted。
-7. 为在途调用设置 Bridge 本地有限观察期限。超时不等于取消或停止成功：终止该设备执行器及其在当前 G 下的活动输出绑定，仅取消该设备的开始/到期计时器、丢弃该设备后继帧，移除该分支 ready 并主动释放仍有效 grant，交给 Device 处理停止；不能让超时 Future 的 finally 链继续提交该分支 B。记录本地 executorUnavailable，不伪造 Device safetyStopFailed。不得直接结束整体 playbackGeneration 或关闭其他设备；按前述 activeOutputs/readyOutputs 集合归约整体状态，仍有有效活动分支时保留 G 和 enabled=true。
+7. 为在途调用设置 Bridge 本地有限观察期限。超时不等于取消或停止成功：终止该设备执行器及其在当前 G 下的活动输出绑定，只取消该设备的帧开始/到期调度计时器、丢弃后继帧并移除 ready；原 grant 保留在资源台账。按最新授权事实选择清理：仍明确匹配原 grant 才主动释放；transitioning / 归属未知时记 cleanupUnknown 并继续跟踪，不额外 release；原授权已明确终结时只收尾。不能让超时 Future 的 finally 链继续提交 B。记录本地 executorUnavailable，不伪造 Device safetyStopFailed。若此前已因 transitioning 撤下路由，该超时只更新原操作观察及清理记录，不再次改变整体播放代次。健康活动分支保留 G 和 enabled=true。
 8. 超时后旧调用未确认收敛期间，原 exact session 保持 Bridge 本地隔离，不能通过后续播放命令重建并行执行器；其他设备继续。旧调用最终成功也不恢复已终止的设备活动绑定、不修改整体 G 或其他分支，旧 submit/idle 与本次主动清理收敛仅完成隔离收尾，不凭播放命令在同 visit 同 session 自动重申；新的 visit 或物理 session 才按关闭态准备规则重新评估；新物理 session 使用独立执行器，旧回调不能影响它。退出/Unity 关闭作废整个 G 的时序，单设备撤销/session 更换只作废对应分支的时序；执行器须覆盖 visit 与停止清理生命周期，不能因 Story 数据 Provider 重建丢掉正在输出帧的结束计时。
 
 该方案避免剧情帧触发 Device 内部有限 duration 自动停止，不是修复共享 Manager；授权交接、写失败等 Device 自身停止仍按现有状态/失败契约处理，不承诺覆盖其他来源或底层全部写入竞态。代价是剧情逻辑时序转由 Bridge 调度：不再依赖 Device 的有限帧 deadline；Bridge 定时器延迟、挂起或不可取消的在途写入都可能使物理停止晚于 endAt，不能承诺严格硬实时截止。恢复执行时先处理过期/停止，不能先补写过期帧；超时必须隔离，不能为追赶时间越过停止屏障。硬件短脉冲编码和周期刷新仍由原 Device/Profile 完成，Bridge 不编码物理时长。需用未修改的真实 Manager 和 recording transport 验证连续帧无内部到期定时器、Bridge 到期 stop outcome 被挂起时 B 不进入适配器，以及失败、超时和调度恢复窗口；当前仅设计，尚未运行验收。
@@ -652,22 +742,26 @@ Bridge 采用下列统一配置初值；**Unity 启动预算 30 s、设备准备
 | Unity 启动等待 `unityStartupTimeout` | 30 s，从 Dart 接受新 visit 的显示 / 启动或真实桥接失效后的明确恢复操作时起算；包含 token 握手和宿主可 relay 等待，token 绑定 / queued / revision / 重复 ready 不续期 | 握手或就绪未完成则 startupUnknown 并进入通信故障，取消本次进入意向；期限内正常冷启动保留有效意向，无 token 不提交状态、不计提交回执或 relay 的 2 s，不延长设备准备 |
 | 每设备准备总预算 `preparationTimeout` | 10 s，从登记该精确 session 的准备操作时起；能力等待、requestOutput.result、outputStopping 及状态首包共用原 prepareDeadline | 立即终结准备和首次补入资格，取消原申请、清理已获批 / 迟到 grant；不刷新或分阶段重开预算 |
 | 准备清理观察 `preparationCleanupObservationTimeout` | 2 s；request.cancel 和每个 grant 的 releaseOutput 分别从各自第一次调用时起算；release 包含调用及旧绑定终结观察，正常返回不续期 | 分别记录调用结果、旧绑定终结与 session 当前状态，不将正常返回或较新 idle 归因为本次 release 停止成功；未知事项继续跟踪，不重建同 session 并行执行器，不阻断其他设备 |
+| 授权观察恢复 `authorizationObservationRecoveryTimeout` | 2 s，从 Dart 首次接受 onError / onDone 时起，包含等待旧外层结束 / cancel 完成、唯一一次重订阅及有效首包；每个 exact session 在应用生命周期内最多一次故障恢复，不续期或补额度；不包含 Device 内层取消确认 | 恢复失败 / 超时仍清理未知，不盲发 release、不继续订阅；最多一代有效 Bridge 观察，不承诺内层订阅无重叠或已回收。无法获得权威清理结果时隔离到原 session 独立确认终结，保留在途原调用，不自动恢复 ready |
 | Unity 有限逻辑帧 | 原 endAt = dartReceivedAtMs + (delayMs ?? 0) + durationMs，同一 Dart 单调时钟毫秒值 | 到点立即登记停止，满足调用顺序后尽快发起 idle；不额外等待 200 ms、2 s、5 s 或 10 s 才停 |
-| Bridge 单次 submit 观察 `submitObservationTimeout` | 2 s，从 Dart 调用 Device submit 时读取的同一单调时钟起算 | 只用于 API Future 未返回；超时终止/隔离该设备分支并发起释放，不提交后继帧；submit 已 accepted 后不靠此计时器监控异步 BLE 写 |
-| Bridge 停止处理总预算 `stopResolutionTimeout` | 2 s；Unity 显式停止从 dartReceivedAtMs 起，本地停止从 Dart 登记意图时起，有限帧从原 endAt 起；均使用同一 Dart 单调时钟 | 包含等待已有 submit 返回、发起 idle 和等待 idle 最终结果的全部时间；耗尽即移除该分支 ready/活动绑定、发起释放并保留清理跟踪，不把超时当停止成功 |
+| Bridge 单次 submit 观察 `submitObservationTimeout` | 2 s，从 Dart 调用 Device submit 时读取的同一单调时钟起算 | 只用于 API Future 未返回；超时终止/隔离该设备分支，按最新授权事实释放或登记清理未知，不提交后继帧；submit 已 accepted 后不靠此计时器监控异步 BLE 写 |
+| Bridge 停止处理总预算 `stopResolutionTimeout` | 2 s；Unity 显式停止从 dartReceivedAtMs 起，本地停止从 Dart 登记意图时起，有限帧从原 endAt 起；均使用同一 Dart 单调时钟 | 包含等待已有 submit 返回、发起 idle 和等待 idle 最终结果的全部时间；路由撤下也不取消或重置该观察。耗尽时终结分支，仍确认原 grant 有效才释放；transitioning / 归属未知则记 cleanupUnknown 并保留台账及原 Future 跟踪，不把超时当停止成功 |
 | 状态提交回执观察 `availabilityAckTimeout` | 2 s，从 Dart 实际调用该 attempt 的状态提交时起算；仅 pending 不计时，新 revision 或重复 ready 不延长在途 attempt 的期限 | 无有效回执则 deliveryUnknown 并进入通信故障；不释放未结束的底层请求槽、不并行重发，与 queued 后 relay 观察分开 |
 | 状态 relay 观察 `availabilityRelayTimeout` | 2 s，从 Dart 已收到当前阶段 queued 且宿主可 relay 的较晚时间起算；与提交回执和启动等待独立，revision 合并及重复 ready 不续期 | 无完整证据则 relayUnknown 并进入通信故障，关闭 / 保持初始化和入站门槛，不释放未结束请求槽或并行重发 |
 | 既有 Sender 写观察 | 当前默认 5 s，从 Sender 发起该次传输观察起算 | 异步写失败交给 Device 状态链路；Bridge 收到失效即处理，不再额外等本地 2 s |
 | 既有 Device 停止 outcome | 当前默认 10 s，从 Registry beginStop 起算 | 现有安全锁/停止结果继续归约；Bridge 不能用本地 2 s 超时覆盖为 accepted，迟到安全失败仍按 exact session 记录 |
 
-停止预算不是“前一 submit 最多 2 s，再让 idle 最多 2 s”：同一停止操作只用最初绝对 deadline。重复 end/零帧/false 不延长预算；false→true 也不刷新同一 idle 的期限，B 只能使用剩余等待窗口。任一明确失败先于期限到达就立即终止分支。预算耗尽后的 release 属于主动清理，不再排在挂起的普通调用后；Device 内部停止可能仍 pending，Bridge 不重建同 session 执行器、不循环发 stop/release。若 Bridge 任务被挂起，2 s 也无法保证实时触发；恢复执行先按单调时间判断超期并清理，不能先补发旧帧。
+停止预算不是“前一 submit 最多 2 s，再让 idle 最多 2 s”：同一停止操作只用最初绝对 deadline。重复 end/零帧/false 不延长预算；false→true 也不刷新同一 idle 的期限，B 只能使用剩余等待窗口。任一明确失败先于期限到达就立即终止分支。预算耗尽后的清理受最新授权事实约束：只有仍确认原 grant 有效才发起 release，且不排在挂起的普通调用后；transitioning / 归属未知时只记 cleanupUnknown、保留待确认清理，不因超时推翻禁止干预未知接管的规则。Device 内部停止可能仍 pending，Bridge 不重建同 session 执行器、不循环发 stop/release。若 Bridge 任务被挂起，2 s 也无法保证实时触发；恢复执行先按单调时间判断超期并清理，不能先补发旧帧。
+
+**帧调度计时器与操作观察计时器分开。**transitioning、失权或退出只取消已失效分支的 startAt / endAt 调度，不删除已在途 submit / idle 的身份、真实 Future 或原观察 deadline。以“idle 在途 → transitioning → idle 永不返回”为例：先撤下路由并保留 grant 台账，原 stopResolutionTimeout 到期后仅把该停止记为本地观察超时，并将未确认清理记 cleanupUnknown；不新发 idle / release，不重置期限，不改变其他设备。之后若明确原 grant 仍有效，才触发一次精确释放；若确认已被替换 / 撤销或 session 终结则只收尾。迟到 idle accepted 仍只结束原操作记录，不能证明当前授权归属、恢复 ready 或放行旧后继帧。超时结束有期限的观察等待，但不删除仍挂起 Future 和必要的被动清理跟踪。
 
 已 accepted 的持续逻辑帧没有待完成的 submit Future：如果没有停止边界，单次 BLE 写挂起仍主要依赖现有 Sender 5 s 异步失败通知，不能宣称本地 2 s 能发现所有 BLE 故障。Unity duration=null 也不因暂时没有新信号就自行超时停止，它按现有协议持续到下一次替换/停止/失效；不新增“无消息 200 ms 即停”的规则。状态消息的 availabilityAckTimeout 只观察提交回执，unityStartupTimeout 等待宿主可 relay，availabilityRelayTimeout 单独观察 queued 与宿主就绪均满足后的 relay 完成，均与设备准备 / 停止预算分开。
 
 | 场景 | 实际体验及协议状态 |
 |---|---|
 | 正常有限帧/主动停止 | 不等故障 timeout，尽快写零；感觉上的起停仍受 BLE 调度、固件和机械响应影响。短于 200 ms 的逻辑帧也尝试按原 endAt 提前停，不保证毫秒级物理时长 |
-| 正常 idle 尚待确认且未超预算 | Unity 主动 false 时开关立即关闭；signalEnded/到期等保留原播放开关和 ready。后续动作等停止成功，已过期的动作丢弃，因此可能短暂停顿/漏掉某次动作，不补播追赶 |
+| 正常 idle 尚待确认且未超预算，最新授权仍匹配 | Unity 主动 false 时开关立即关闭；signalEnded/到期等保留原播放开关和 ready。后续动作等停止成功，已过期的动作丢弃，因此可能短暂停顿/漏掉某次动作，不补播追赶 |
+| 停止等待期间收到有效 transitioning，无法确认原授权 | 保守撤下对应 ready / 活动绑定，按剩余分支更新 UI；即使最终正常停止，也不自动恢复旧绑定，不把该情况伪造成安全停止失败 |
 | 单设备明确失败或停止超预算 | 该设备不再接收剧情输出；其他活动设备继续，Unity 的汇总开关仍 true。当前 Unity 无多设备状态能力，不虚构逐设备错误界面；Bridge 内部保留诊断 |
 | 最后一个活动设备失效 | 当前播放关闭并清除原兼容恢复范围；无 ready 时同步 false/false，尚有未加入本轮的 ready 时同步 true/false。剧情内容继续，不等待长时间硬件清理才退出；恢复就绪本身不续播，需有效 Unity true 或明确的新进入操作 |
 | 停止写失败、进程终止或调度停顿 | Bridge 可执行时停止新提交并尽力清理；异常时实际尾振取决于固件和已在途/缓存包，不能承诺 200 ms 或 2 s 内停机。进程不运行时不存在还能执行的 Bridge 超时定时器 |
@@ -697,7 +791,8 @@ Device 不持有剧情帧的有限 duration，因此没有另一条本来源自�
 
 | 结果 | Bridge 内部处理 |
 |---|---|
-| accepted | 普通 submit 只表示逻辑帧已接收，不证明 BLE 写完成或旧写排空，仍观察异步失败与授权状态；idle accepted 表示现有 Device 停止操作成功，才能推进后继提交，不冒充外设停转 ACK。正常等待不撤销原 ready，失败/超时按匹配分支移除资源 |
+| accepted | 普通 submit 只表示逻辑帧已接收，不证明 BLE 写完成或旧写排空，仍观察异步失败与授权状态；idle accepted 表示现有 Device 停止操作成功，只有原绑定未终结且最新授权仍匹配才推进后继提交，不冒充外设停转 ACK。授权仍匹配的正常等待不撤销 ready，失败/超时按匹配分支移除资源 |
+| 有效新 transitioning | 无论是否有本地 idle 在途，立即撤下匹配 ready / 活动 / 兼容绑定，丢弃该分支后继；保留 grant 台账和在途操作观察，不按停止原因猜授权。未知期间即使停止超时也不额外 release；后来原 grant 再次 granted 只触发精确清理，不恢复旧绑定 |
 | invalidFrame / unsupportedChannel | 丢当前帧，保留有效 grant 与此前合法调度；不改判停机、不循环修改重发，不向 Story 暴露授权错误 |
 | grantRevoked / targetUnavailable | 立即解除匹配 ready/活动绑定，清空后继帧，终止该 session 的当前准备资源；按现有 Device 状态收尾，不主动为被动交接再发 idle/release；同 visit 同 session 不自动抢回 |
 | safetyStopFailed | 立即解除该 exact session 的 ready/活动绑定，关闭输出，记录安全锁；跨 service 重建/visit 保留，旧 session 不再准备或提交，只有确认的新物理 session 才有独立准备资格 |
@@ -705,7 +800,7 @@ Device 不持有剧情帧的有限 duration，因此没有另一条本来源自�
 | 本地执行器超时/隔离 | 不是 Device 安全成功或安全失败；仅移除该设备 ready/活动绑定，禁止该 exact session 的并行执行器，清理收敛前不恢复；其他有效活动分支保留整体 G 和播放开启状态 |
 | notAuthorized | 仅为 Bridge 边界不变量破坏或撤销竞态兜底；丢弃并更新 ready，不能让 Story 负责申请，也不回退直写 BLE |
 
-被拒绝的准备请求是该次操作终态。准备状态不可冒充 ready；grantId 已换即使 owner 仍为 story 也须解绑。首包和后续 revision 只在同 exact target 内比较，旧订阅回调不能拆掉新 grant。准备请求已取消但迟到获批的孤立 grant 须精确释放。
+被拒绝的准备请求是该次操作终态。准备状态不可冒充 ready；grantId 已换即使 owner 仍为 story 也须解绑。首包和后续 revision 只在同 exact target 内比较，旧订阅回调不能拆掉新 grant。准备请求已取消但迟到获批的孤立 grant 立即登记待清理；只有最新授权仍匹配才精确释放，首包缺失或 transitioning 时不因曾获批而盲发 release。
 
 同一 session 被撤销/拒绝后不靠新信号、开关或列表刷新重申；连接恢复到新物理 session 时，由仍有效 visit 的 Bridge 关闭态准备规则创建一次新 request，而不是恢复旧播放请求或重放正值。该来源的准备、兼容及降级规则仅在本文定义，由 Bridge 通过现有 Device 接口执行；不修改共享 Device / BLE 文档的调用方通用规则，不改变 Device Policy、Manager 代码或其他 Feature 的恢复策略。
 
@@ -723,8 +818,9 @@ Bridge 是唯一状态发布者，Story 不根据 raw Device 或授权状态独�
 | 本次进入集合内另一设备首次准备完成并补入当前 G | 保持 true / true；不重建 G，不补旧帧，不要求 Unity 再发 true |
 | 局部失权，另有 ready 且活动分支有效 | 保持 true / true；局部恢复不自动加入本次播放 |
 | 当前活动分支全部失效，但仍有未加入本代次的 ready 分支 | true / false；结束本代次，新的播放请求才使用这些 ready 分支 |
-| 唯一已确认 grant 执行正常 idle、播放命令未变 | 保持 true / 原 enabled，不将调度等待算作失权 |
-| 普通 false 后正常 idle 未确认，或此时又接受 true / 兼容非零恢复 | connected 保持 true；enabled 以最新兼容归约状态为准，写入仍等待屏障；普通停止及非零恢复不触发即时开关回灌 |
+| 唯一已确认 grant 执行正常 idle、播放命令未变且最新授权仍匹配 | 保持 true / 原 enabled，不将调度等待算作失权 |
+| 普通 false 后正常 idle 未确认，或此时又接受 true / 兼容非零恢复；最新授权仍匹配 | connected 保持 true；enabled 以最新兼容归约状态为准，写入仍等待屏障；普通停止及非零恢复不触发即时开关回灌 |
+| idle 在途收到有效 transitioning | 撤下对应分支，按剩余 ready / 活动集合计算；唯一 ready 被撤下时 false/false，不能以本地 idle 在途保持 true |
 | 新进入准备及初始化门槛完成，进入开启意向仍有效 | true / true，消费一次意向并同步 Unity，不要求 Unity 补发 true |
 | 最后 ready 分支失效或退出 | false / false，Bridge 立即关闭本地输出并通知 |
 | 新 session 恢复且准备完成 | true / false，等新的播放命令，不自动续播 |

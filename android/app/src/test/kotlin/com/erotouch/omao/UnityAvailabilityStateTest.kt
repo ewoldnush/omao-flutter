@@ -8,6 +8,84 @@ import org.junit.Test
 
 class UnityAvailabilityStateTest {
     @Test
+    fun oldCloseCompletionCannotProveNewCloseGeneration() {
+        val state = UnityAvailabilityState()
+        state.begin(1)
+        state.activateIngress(1)
+        state.register(snapshot(1))
+        val oldClose = state.takeNext()!!
+        val newOpen = snapshot(2, true).copy(closedSyncGeneration = 2, gateGeneration = 2)
+        state.register(newOpen)
+        state.complete(oldClose, true)
+        assertFalse(state.gateSnapshot(1)!!.allowed)
+        assertNull(state.gateSnapshot(1)!!.relayedRevision)
+        val attempt = state.takeNext()!!
+        state.complete(attempt, true)
+        assertFalse(state.gateSnapshot(1)!!.allowed)
+        val newClose = snapshot(3).copy(closedSyncGeneration = 2, gateGeneration = 2)
+        state.register(newClose)
+        state.complete(state.takeNext()!!, true)
+        state.register(newOpen.copy(revision = 4))
+        assertTrue(state.gateSnapshot(1)!!.allowed)
+        assertEquals(3L, state.gateSnapshot(1)!!.relayedRevision)
+    }
+
+    @Test
+    fun delayedOpenCompletionCannotReplaceNewerClose() {
+        val state = UnityAvailabilityState()
+        val sent = mutableListOf<String>()
+        state.begin(1)
+        state.activateIngress(1)
+        state.register(snapshot(1, true))
+        val oldOpen = state.takeNext()!!
+        val latestClose = snapshot(2).copy(gateGeneration = 2)
+        state.register(latestClose)
+        state.complete(oldOpen, true)
+        assertEquals(UnityAvailabilityState.Registration.STALE, state.register(snapshot(1, true)))
+        assertFalse(state.gateSnapshot(1)!!.allowed)
+        val outcome = UnityAvailabilityPump.run(state, true) { sent.add(it) }!!
+        assertEquals(latestClose, outcome.snapshot)
+        assertEquals(listOf("false", "state"), sent)
+        assertNull(state.takeNext())
+        assertFalse(state.gateSnapshot(1)!!.allowed)
+    }
+
+    @Test
+    fun exitIngressKeepsOldHostEvidenceAfterReplacement() {
+        val state = UnityAvailabilityState()
+        state.begin(1)
+        state.activateIngress(1)
+        state.register(snapshot(1))
+        state.complete(state.takeNext()!!, true)
+        state.register(snapshot(2, true))
+        val exit = state.captureIngress()
+        state.end(1)
+        state.begin(2)
+        state.activateIngress(2)
+        val current = state.captureIngress()
+        assertEquals(1L, exit.evidence()?.get("hostVisitToken"))
+        assertEquals(true, exit.evidence()?.get("allowedAtIngress"))
+        assertEquals(2L, current.evidence()?.get("hostVisitToken"))
+        assertEquals(false, current.evidence()?.get("allowedAtIngress"))
+        assertTrue(exit.sequence < current.sequence)
+    }
+
+    @Test
+    fun alternatingUpdatesWhileRelayBlockedKeepOnlyFinalClose() {
+        val state = UnityAvailabilityState()
+        state.begin(1)
+        state.register(snapshot(1, true))
+        val inFlight = state.takeNext()!!
+        for (revision in 2L..1001L) state.register(snapshot(revision, revision % 2L == 1L))
+        val finalClose = snapshot(1002)
+        state.register(finalClose)
+        assertNull(state.takeNext())
+        state.complete(inFlight, true)
+        assertEquals(finalClose, state.takeNext())
+        assertNull(state.takeNext())
+    }
+
+    @Test
     fun ingressKeepsReceiptEvidenceAcrossGateChangesAndHostReplacement() {
         val state = UnityAvailabilityState()
         assertNull(state.captureIngress().evidence())

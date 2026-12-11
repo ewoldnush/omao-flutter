@@ -55,6 +55,19 @@ final class _Output implements DeviceSignalOutput {
       const DeviceOutputSubmissionResult.accepted();
 }
 
+final class _PendingIdleOutput implements DeviceSignalOutput {
+  final idle = Completer<DeviceOutputSubmissionResult>();
+  int idleCalls = 0;
+  @override
+  Future<DeviceOutputSubmissionResult> submit(DeviceSignalFrame frame) async =>
+      const DeviceOutputSubmissionResult.accepted();
+  @override
+  Future<DeviceOutputSubmissionResult> submitIdle() {
+    idleCalls++;
+    return idle.future;
+  }
+}
+
 final class _BridgeClock implements UnityDeviceClock {
   @override
   int get elapsedMilliseconds => 0;
@@ -82,7 +95,7 @@ void main() {
       var ready = 0;
       var invalidated = 0;
       final coordinator = DeviceReadyCoordinator(actions: actions, preparations: preparations,
-        isCurrent: (_, __) => true, isOwnIdleStopping: (_, __) => false,
+        isCurrent: (_, __) => true,
         onReady: (_, __, ___, ____) => ready++, onInvalidated: (_, __) => invalidated++);
       expect(coordinator.watch(identity: identity, grant: grant, capability: capability), isTrue);
       expect(ready, 0);
@@ -115,7 +128,7 @@ void main() {
       async.flushMicrotasks();
       var confirmed = 0;
       final coordinator = DeviceReadyCoordinator(actions: actions, preparations: preparations,
-        isCurrent: (_, __) => true, isOwnIdleStopping: (_, __) => false,
+        isCurrent: (_, __) => true,
         onReady: (_, __, ___, ____) => confirmed++, onInvalidated: (_, __) {});
       expect(coordinator.watch(identity: identity, grant: foreign, capability: capability), isFalse);
       expect(preparations.isPendingGrant(identity, actual), isTrue);
@@ -148,8 +161,7 @@ void main() {
         owner: DeviceOutputOwner.story, output: _Output());
       actions.request.completer.complete(DeviceOutputGranted(grant));
       async.flushMicrotasks();
-      final installer = UnityReadyInstaller(bridge: bridge, preparations: preparations,
-        isOwnIdleStopping: (_, __) => false);
+      final installer = UnityReadyInstaller(bridge: bridge, preparations: preparations);
       expect(installer.watch(identity: identity, grant: grant, capability: capability), isTrue);
       expect(bridge.connected, isFalse);
       actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
@@ -160,13 +172,13 @@ void main() {
       actions.states.add(DeviceOutputControlState.revoked(target,
         DeviceOutputRevocationReason.replaced, revision: 3));
       expect(bridge.connected, isFalse);
-      expect(actions.releases, [grant]);
+      expect(actions.releases, isEmpty);
       tracker.dispose();
       unawaited(actions.states.close());
     });
   });
 
-  test('bridge.ready.own-idle.preserves-confirmed-grant', () {
+  test('bridge.ready.transitioning.removes-route-and-cleans-reappearing-grant', () {
     fakeAsync((async) {
       final actions = _Actions();
       final preparations = DevicePreparationCoordinator(actions: actions,
@@ -180,15 +192,121 @@ void main() {
       async.flushMicrotasks();
       var lost = 0;
       final coordinator = DeviceReadyCoordinator(actions: actions, preparations: preparations,
-        isCurrent: (_, __) => true, isOwnIdleStopping: (_, __) => true,
+        isCurrent: (_, __) => true,
         onReady: (_, __, ___, ____) {}, onInvalidated: (_, __) => lost++);
       coordinator.watch(identity: identity, grant: grant, capability: capability);
       actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
       actions.states.add(const DeviceOutputControlState.transitioning(target, revision: 2));
-      expect(lost, 0);
-      actions.states.add(DeviceOutputControlState.revoked(target,
-        DeviceOutputRevocationReason.safetyStopFailed, revision: 3));
       expect(lost, 1);
+      expect(actions.releases, isEmpty);
+      actions.states.add(DeviceOutputControlState.granted(grant, revision: 3));
+      expect(actions.releases, [same(grant)]);
+      expect(lost, 1);
+      unawaited(actions.states.close());
+    });
+  });
+
+  test('bridge.ready.ambiguous-transition.revokes-without-proof', () {
+    fakeAsync((async) {
+      final actions = _Actions();
+      final tracker = DeviceCleanupTracker(actions: actions,
+        nowMs: () => async.elapsed.inMilliseconds, onChanged: () {});
+      final preparations = DevicePreparationCoordinator(actions: actions, cleanupTracker: tracker,
+        nowMs: () => async.elapsed.inMilliseconds, onEvent: (_) {});
+      final identity = preparations.register(visit: visit, logicalDeviceId: 'a', connectionSessionId: 1);
+      preparations.observeFacts(identity: identity, capability: capability, target: available);
+      final grant = DeviceOutputGrant.internal(id: DeviceOutputGrantId(), target: target,
+        owner: DeviceOutputOwner.story, output: _Output());
+      actions.request.completer.complete(DeviceOutputGranted(grant));
+      async.flushMicrotasks();
+      var invalidated = 0;
+      final coordinator = DeviceReadyCoordinator(actions: actions, preparations: preparations,
+        isCurrent: (_, __) => true,
+        onReady: (_, __, ___, ____) {}, onInvalidated: (_, __) => invalidated++);
+      expect(coordinator.watch(identity: identity, grant: grant, capability: capability), isTrue);
+      actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
+      actions.states.add(const DeviceOutputControlState.transitioning(target, revision: 2));
+      expect(invalidated, 1);
+      expect(preparations.isConfirmedGrant(identity, grant), isTrue);
+      unawaited(actions.states.close());
+      tracker.dispose();
+    });
+  });
+
+  test('bridge.ready.late-idle.keeps-old-route-closed', () {
+    fakeAsync((time) {
+      final actions = _Actions();
+      final bridge = UnityDeviceBridge(clock: _BridgeClock());
+      final tracker = DeviceCleanupTracker(actions: actions,
+        nowMs: () => time.elapsed.inMilliseconds, onChanged: bridge.observeCleanupChanged);
+      bridge.attachCleanupTracker(tracker);
+      final preparations = DevicePreparationCoordinator(actions: actions, cleanupTracker: tracker,
+        nowMs: () => time.elapsed.inMilliseconds, onEvent: (_) {});
+      bridge.observeDeviceChanges([UnityDeviceObservation(logicalDeviceId: 'a',
+        connectionSessionId: 1, capability: capability)]);
+      bridge.beginVisit(visit);
+      final identity = preparations.register(visit: visit, logicalDeviceId: 'a', connectionSessionId: 1);
+      preparations.observeFacts(identity: identity, capability: capability, target: available);
+      final output = _PendingIdleOutput();
+      final grant = DeviceOutputGrant.internal(id: DeviceOutputGrantId(), target: target,
+        owner: DeviceOutputOwner.story, output: output);
+      actions.request.completer.complete(DeviceOutputGranted(grant));
+      time.flushMicrotasks();
+      final installer = UnityReadyInstaller(bridge: bridge, preparations: preparations);
+      expect(installer.watch(identity: identity, grant: grant, capability: capability), isTrue);
+      actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
+      expect(bridge.connected, isTrue);
+      bridge.readyOutputs.single.executor.requestStop(0);
+      expect(output.idleCalls, 1);
+      final record = preparations.grantLedger.grants.single;
+      final originalIdle = record.operations.last;
+      expect(originalIdle.pending, isTrue);
+      actions.states.add(const DeviceOutputControlState.transitioning(target, revision: 2));
+      expect(bridge.connected, isFalse);
+      expect(actions.releases, isEmpty);
+      time.elapse(const Duration(seconds: 2));
+      expect(originalIdle.expired, isTrue);
+      expect(originalIdle.pending, isTrue);
+      output.idle.complete(const DeviceOutputSubmissionResult.accepted());
+      time.flushMicrotasks();
+      expect(originalIdle.pending, isFalse);
+      expect(bridge.connected, isFalse);
+      expect(actions.releases, isEmpty);
+      actions.states.add(DeviceOutputControlState.granted(grant, revision: 3));
+      expect(actions.releases, [same(grant)]);
+      expect(bridge.connected, isFalse);
+      installer.dispose();
+      tracker.dispose();
+      unawaited(actions.states.close());
+    });
+  });
+
+  test('bridge.ready.install-rejection.cleans-confirmed-grant-once', () {
+    fakeAsync((time) {
+      final actions = _Actions();
+      final tracker = DeviceCleanupTracker(actions: actions,
+        nowMs: () => time.elapsed.inMilliseconds, onChanged: () {});
+      final preparations = DevicePreparationCoordinator(actions: actions, cleanupTracker: tracker,
+        nowMs: () => time.elapsed.inMilliseconds, onEvent: (_) {});
+      final identity = preparations.register(visit: visit, logicalDeviceId: 'a', connectionSessionId: 1);
+      preparations.observeFacts(identity: identity, capability: capability, target: available);
+      final grant = DeviceOutputGrant.internal(id: DeviceOutputGrantId(), target: target,
+        owner: DeviceOutputOwner.story, output: _Output());
+      actions.request.completer.complete(DeviceOutputGranted(grant));
+      time.flushMicrotasks();
+      var invalidated = 0;
+      final coordinator = DeviceReadyCoordinator(actions: actions, preparations: preparations,
+        isCurrent: (_, __) => true,
+        onReady: (_, __, ___, ____) => throw StateError('installation rejected'),
+        onInvalidated: (_, __) => invalidated++);
+      expect(coordinator.watch(identity: identity, grant: grant, capability: capability), isTrue);
+      actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
+      expect(invalidated, 1);
+      expect(preparations.grantLedger.grants.single.routeEnded, isTrue);
+      expect(actions.releases, [same(grant)]);
+      actions.states.add(DeviceOutputControlState.granted(grant, revision: 2));
+      expect(actions.releases, hasLength(1));
+      tracker.dispose();
       unawaited(actions.states.close());
     });
   });
@@ -254,7 +372,7 @@ void main() {
       var current = true;
       var ready = 0;
       final coordinator = DeviceReadyCoordinator(actions: actions, preparations: preparations,
-        isCurrent: (_, __) => current, isOwnIdleStopping: (_, __) => false,
+        isCurrent: (_, __) => current,
         onReady: (_, __, ___, ____) => ready++, onInvalidated: (_, __) {});
       expect(coordinator.watch(identity: identity, grant: grant, capability: capability), isTrue);
       current = false;
@@ -275,7 +393,7 @@ void main() {
       var ready = 0;
       var lost = 0;
       final coordinator = DeviceReadyCoordinator(actions: actions, preparations: preparations,
-        isCurrent: (_, __) => true, isOwnIdleStopping: (_, __) => false,
+        isCurrent: (_, __) => true,
         onReady: (_, __, ___, ____) => ready++, onInvalidated: (_, __) => lost++);
       final old = preparations.register(visit: visit, logicalDeviceId: 'a', connectionSessionId: 1);
       preparations.observeFacts(identity: old, capability: capability, target: available);
@@ -292,6 +410,7 @@ void main() {
         owner: DeviceOutputOwner.story, output: _Output());
       actions.requests.last.completer.complete(DeviceOutputGranted(newGrant));
       async.flushMicrotasks();
+      actions.states.add(DeviceOutputControlState.granted(newGrant, revision: 2));
       coordinator.watch(identity: next, grant: newGrant, capability: capability);
       expect(lost, 1);
       coordinator.invalidate(oldGrant);

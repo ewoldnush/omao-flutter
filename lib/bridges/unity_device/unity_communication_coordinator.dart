@@ -43,6 +43,7 @@ final class UnityCommunicationCoordinator {
   int? _closedRelayRevision;
   bool _failed = false;
   UnityHostEvent? _earlyHost;
+  int? _earlyHostAtMs;
   UnityHostStateEnvelope? _target;
   int? _phaseFirstAttemptId;
   bool _targetEnabled = false;
@@ -81,6 +82,7 @@ final class UnityCommunicationCoordinator {
     _failed = false;
     fault = null;
     _earlyHost = null;
+    _earlyHostAtMs = null;
     _resetRelay();
     if (_startupDeadline == null || nowMs() >= _startupDeadline!) {
       _fail(UnityCommunicationFault.startupUnknown);
@@ -99,16 +101,27 @@ final class UnityCommunicationCoordinator {
         previous.visit.sessionGeneration != operation.visit.sessionGeneration ||
         previous.visit.token != operation.visit.token) return false;
     _operation = operation;
+    if (!_hostReady && !_failed) _armStartup();
+    if (_relayTimer != null) {
+      _relayTimer?.cancel();
+      _relayTimer = null;
+      _startRelayObservation();
+    }
+    if (_failed) return false;
     deviceReadyChanged();
     return true;
   }
 
   void _armStartup() {
-    final remaining = _startupDeadline! - nowMs();
+    final operation = _operation;
+    final deadline = _startupDeadline;
+    if (operation == null || deadline == null) return;
+    final remaining = deadline - nowMs();
     _startupTimer?.cancel();
     if (remaining <= 0) { _fail(UnityCommunicationFault.startupUnknown); return; }
     _startupTimer = Timer(Duration(milliseconds: remaining), () => bridge.dispatchAsyncEvent(() {
-      if (!_current() || _hostReady || _failed) return;
+      if (!identical(_operation, operation) || _startupDeadline != deadline ||
+          !_current() || _hostReady || _failed) return;
       _armStartup();
     }));
   }
@@ -121,6 +134,11 @@ final class UnityCommunicationCoordinator {
     }
     return true;
   }
+
+  /// Rechecks the original startup budget before a display side effect or
+  /// confirmation; a completed host-ready phase no longer uses that budget.
+  bool isStartupCurrent(UnityDeviceOperationIdentity operation) =>
+      identical(_operation, operation) && _startupValid();
 
   bool bindHandshake(UnityDeviceOperationIdentity operation, UnityHostHandshake handshake) {
     if (!_startupValid() || !identical(_operation, operation) || handshake.entryOperationId != _entryId ||
@@ -135,8 +153,12 @@ final class UnityCommunicationCoordinator {
       hostVisitToken: handshake.hostVisitToken, closedSyncGeneration: _closeGeneration);
     if (handshake.canRelay) _hostBecameReady();
     final early = _earlyHost;
+    final earlyAt = _earlyHostAtMs;
     _earlyHost = null;
-    if (early != null && early.hostVisitToken == _hostToken) handleHostEvent(early);
+    _earlyHostAtMs = null;
+    if (early != null && early.hostVisitToken == _hostToken) {
+      _handleHostEvent(early, receivedAtMs: earlyAt!);
+    }
     return true;
   }
 
@@ -145,14 +167,22 @@ final class UnityCommunicationCoordinator {
   }
 
   void handleHostEvent(UnityHostEvent event) {
+    final receivedAtMs = nowMs();
+    bridge.dispatchAsyncEvent(() => _handleHostEvent(event, receivedAtMs: receivedAtMs));
+  }
+
+  void _handleHostEvent(UnityHostEvent event, {required int receivedAtMs}) {
     if (!_startupValid() || event.entryOperationId != _entryId) return;
     if (_hostToken == null) {
-      if (event.type == UnityHostEventType.hostState) _earlyHost = event;
+      if (event.type == UnityHostEventType.hostState) {
+        _earlyHost = event;
+        _earlyHostAtMs = receivedAtMs;
+      }
       return;
     }
     if (event.hostVisitToken != _hostToken) return;
     if (event.type == UnityHostEventType.hostState) {
-      if (event.canRelay == true) { _hostBecameReady(); }
+      if (event.canRelay == true) { _hostBecameReady(receivedAtMs: receivedAtMs); }
       else if (_hostReady) { _fail(UnityCommunicationFault.relayUnknown); }
       return;
     }
@@ -168,7 +198,9 @@ final class UnityCommunicationCoordinator {
   }
 
   /// Native ingress can carry a lost completion notification's proof.
-  void observeIngress(UnityIngressMessage ingress) {
+  void observeIngress(UnityIngressMessage ingress) => bridge.dispatchAsyncEvent(() => _observeIngress(ingress));
+
+  void _observeIngress(UnityIngressMessage ingress) {
     final evidence = ingress.nativeEvidence;
     final target = _target;
     if (!_startupValid() || evidence == null || target == null ||
@@ -193,10 +225,10 @@ final class UnityCommunicationCoordinator {
         type == UnityToFlutterMessages.bluetoothToggle;
   }
 
-  void _hostBecameReady() {
+  void _hostBecameReady({int? receivedAtMs}) {
     if (!_startupValid()) return;
     _hostReady = true;
-    _readyAt ??= nowMs();
+    _readyAt ??= receivedAtMs ?? nowMs();
     _startupTimer?.cancel();
     _startRelayObservation();
   }
@@ -233,7 +265,13 @@ final class UnityCommunicationCoordinator {
     _relayDeadline ??= (_queuedAt! > _readyAt! ? _queuedAt! : _readyAt!) + relayTimeout.inMilliseconds;
     final remaining = _relayDeadline! - nowMs();
     if (remaining <= 0) { _fail(UnityCommunicationFault.relayUnknown); return; }
+    final operation = _operation;
+    final token = _hostToken;
+    final generation = _closeGeneration;
+    final deadline = _relayDeadline;
     _relayTimer ??= Timer(Duration(milliseconds: remaining), () => bridge.dispatchAsyncEvent(() {
+      if (!identical(_operation, operation) || _hostToken != token ||
+          _closeGeneration != generation || _relayDeadline != deadline) return;
       _relayTimer = null;
       _startRelayObservation();
     }));
@@ -330,8 +368,13 @@ final class UnityCommunicationCoordinator {
     _operation = null;
     _hostToken = null;
     _earlyHost = null;
+    _earlyHostAtMs = null;
   }
 }
+
+/// F4 cutover remains disabled until its implementation-plan gates are met.
+/// Tests can override this at container construction to exercise both paths.
+final unityDeviceIngressCutoverProvider = Provider<bool>((ref) => false);
 
 /// App-root owns this provider so its slots survive route and data rebuilds.
 final unityDeviceCommunicationProvider = Provider<UnityCommunicationCoordinator>((ref) {
@@ -342,10 +385,15 @@ final unityDeviceCommunicationProvider = Provider<UnityCommunicationCoordinator>
     submit: transport.submitUnityState,
     nowMs: () => bridge.clock.elapsedMilliseconds,
   );
-  final unregisterIngress = transport.setIngressEnvelopeReceiver(
-    clock: () => bridge.clock.elapsedMilliseconds,
-    receiver: coordinator.receive,
-  );
+  final unregisterIngress = ref.read(unityDeviceIngressCutoverProvider)
+      ? transport.setIngressConsumer(
+          clock: () => bridge.clock.elapsedMilliseconds,
+          consumer: coordinator.consumeDeviceIngress,
+        )
+      : transport.setIngressEnvelopeReceiver(
+          clock: () => bridge.clock.elapsedMilliseconds,
+          receiver: coordinator.receive,
+        );
   final unregisterHost = transport.setHostEventReceiver(coordinator.handleHostEvent);
   ref.onDispose(() {
     unregisterHost();

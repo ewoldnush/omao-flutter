@@ -41,6 +41,35 @@ Flutter 与 Unity 通过 `com.omao/unity` MethodChannel 通信：`UnityBridge` �
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
+| `bridge.preparation.termination.reduces-before-device-cancel` | 取消或超时先归约终止事件和撤销资格，再调用原 request.cancel | Service + 可控 Device | ⬜ | `test/bridges/unity_device/device_preparation_coordinator_test.dart` |
+| `bridge.preparation.termination.blocks-reentrant-replacement` | 终止事件重入时，同一精确 session 不得在原取消责任登记前发起新申请 | Service + 可控 Device | ⬜ | 同上 |
+| `bridge.preparation.identity.unique-per-visit-and-exact-session` | 同 visit 和精确 session 复用准备身份及原期限，新 visit 或 session 独立登记 | Service + 可控时钟 | ⬜ | `test/bridges/unity_device/device_preparation_coordinator_test.dart` |
+| `bridge.preparation.delayed-timer.refuses-expired-request` | 准备超时事件尚未归约时，收到可申请事实仍先按绝对期限终结，不调用 Device，也不重复报告超时 | Service + 可控时钟与归约队列 | ⬜ | 同上 |
+| `bridge.availability.stale-ack-timer.ignores-completed-attempt` | 已排队的旧回执计时事件在原提交完成后归约，不得误报传输故障 | Service + 可控时钟与归约队列 | ⬜ | `test/bridges/unity_device/unity_availability_send_pump_test.dart` |
+| `bridge.communication.next-entry.preserves-startup-deadline` | 切篇后启动计时关联新操作身份但继续使用原绝对期限 | Service + fake 时钟 | ⬜ | `test/bridges/unity_device/unity_communication_coordinator_test.dart` |
+| `bridge.communication.next-entry.preserves-relay-deadline` | 切篇后 relay 计时继续使用原绝对期限 | Service + fake 时钟 | ⬜ | 同上 |
+| `bridge.output.frame-timer.stale-callback-cannot-reschedule-replacement` | 旧帧计时回调排队后替换帧，旧回调不得重排新帧 | Service + 可控时钟与归约队列 | ⬜ | `test/bridges/unity_device/device_output_sequencer_test.dart` |
+| `bridge.output.submit-rechecks-frame-deadline-before-device-call` | 帧在实际提交前过期时不调用 Device 输出 | Service + 可控时钟 | ⬜ | 同上 |
+| `bridge.idle.rechecks-stop-deadline-before-device-call` | idle 通知期间停止期限到达时不再调用 Device idle | Service + 可控时钟 | ⬜ | 同上 |
+| `bridge.grant-ledger.late-negative-needs-grant-evidence` | 新 grant 登记后，旧 idle 通知不能证明其授权终结；确认原 grant 后仅释放一次，调用及授权均收敛后解除隔离 | Service + 可控授权流 | ⬜ | `test/bridges/unity_device/device_grant_ledger_test.dart` |
+| `bridge.grant-ledger.reordered-grants.cleans-only-observed-original` | 模拟旧授权乱序和再次有效，仅按可观察的最新身份清理原 grant，不把它解释为真实 Manager 的必然时序 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.grant-ledger.recovery-waits-for-cancel-and-processes-same-revision` | 观察故障等待外层取消完成；相同 revision 的恢复首包触发首次精确释放，第二次故障不再重订阅 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.grant-ledger.recovery-deadline-never-reopens` | 外层取消超过原恢复期限后，迟到完成不能重启观察或释放 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.grant-ledger.original-call-deadline-survives-route-end` | 重复追踪同一 Future 复用原记录；路由终结后仍按原 deadline 超时并追踪迟到完成 | Service + 可控 Future | ⬜ | 同上 |
+| `bridge.grant-ledger.transitioning.defers-release` | transitioning 保留授权责任并延迟释放；再次确认原 grant 后释放 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.grant-ledger.recovery-first-snapshot.covers-registered-grants` | 恢复观察建立前登记的 grant 可由相同 revision 的当前首包确认终结 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.grant-ledger.old-generation.ignores-queued-state` | 故障后旧观察代次排队的状态不能终结授权，恢复首包仍可触发首次清理 | Service + 可控归约队列 | ⬜ | 同上 |
+| `bridge.grant-ledger.watch-throws.limits-recovery` | 同步订阅异常只使用一次恢复额度，持续隔离且不释放 | Service + fake Device | ⬜ | 同上 |
+| `bridge.grant-ledger.invalid-recovery-snapshot.remains-isolated` | 恢复首包 revision 回退时不接纳状态、不再次恢复 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.grant-ledger.recovery-snapshot.excludes-later-grant` | 观察建立之后登记的 grant 不被迟到首包的覆盖集合错误包含 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.grant-ledger.release-timeout.retains-original-call` | 授权终结而原 release 挂起时按原期限记未知，继续隔离且不重复调用，迟到完成后收尾 | Service + 可控 Future | ⬜ | 同上 |
+| `bridge.grant-ledger.session-end.preserves-late-grant-identity` | 已结束物理 session 的迟到 grant 保留原身份，不重建观察或 release | Service + fake Device | ⬜ | 同上 |
+| `bridge.grant-ledger.recovery-first-missing.expires-original-budget` | 等待外层取消及新首包共用故障发生时的原恢复期限 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.grant-ledger.recovery-conflicting-revision.rejects-snapshot` | 相同 revision 但内容冲突的恢复首包不能解除隔离或触发释放 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.grant-ledger.recovery-after-release.does-not-repeat-call` | 已经发起 release 后恢复相同授权快照不重复调用 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.grant-ledger.cancel-failure.prevents-resubscription` | 外层取消失败时保留未知隔离，不重订阅或释放 | Service + 可控 Future | ⬜ | 同上 |
+| `bridge.grant-ledger.stream-done.starts-single-recovery` | 外层流结束后仅恢复一次，transitioning 首包不触发释放 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.grant-ledger.session-isolation.does-not-block-other-session` | 一个 exact session 的观察故障和终结不影响另一 session 的授权清理 | Service + 可控授权流 | ⬜ | 同上 |
 | `core.platform.unity-message.roundtrips-json` | `UnityMessage` 的 type 与 data 经 JSON 序列化/反序列化后保持一致 | Unit | ✅ | `test/core/platform/unity_message_test.dart` |
 | `core.platform.unity-bridge.forwards-valid-channel-message` | 原生 `onUnityMessage` 的合法 JSON 被解析并广播；Flutter 发送消息时以正确的 MethodChannel 方法和 JSON 负载转发 | Adapter + mock MethodChannel | ✅ | `test/core/platform/unity_bridge_test.dart` |
 | `core.platform.unity-bridge.send.failure-is-contained` | `sendToUnity` 的 MethodChannel 抛错时调用 Future 仍完成，既有 Unity 入站消息订阅可继续接收后续消息 | Adapter + mock MethodChannel | ✅ | 同上 |
@@ -130,6 +159,10 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
 | `story.control.provider.owns-session-lifetime-device-grant` | app-lifetime Provider 将租约的 enter/exit 回调接到 Device `story` grant；session terminating 时由同一常驻租约归还授权。 | Provider + Device actions fake + SessionLifecycle | ✅ | `test/features/story/application/story_providers_test.dart` |
+| `story.host-cutover.lease-owns-exact-native-entry` | 切换模式下租约登记发起原身份握手、退出先关 visit 并精确取消；迟到显示不恢复 | Provider + 可控宿主 | ⬜ | 同上 |
+| `story.host-cutover.native-exit.reentrant-new-visit-survives-without-service` | 无数据 service 时，页面退出与原生退出重入、新 visit 和旧显示迟到交错，旧退出不能释放或取消新 visit；后续当前退出仍能清理 | Provider + 可控宿主 + MethodChannel | ⬜ | 同上 |
+| `story.host-cutover.show-uses-reserved-native-entry` | Story 显示使用已预留宿主身份，直达剧情保留数据消息且不发送旧蓝牙状态 | Provider + 可控宿主 / MethodChannel | ⬜ | 同上 |
+| `story.host-cutover.account-switch.cancels-only-old-entry` | 切号时取消旧宿主身份，迟到旧握手不能绑定或取消新 visit | Provider + 可控宿主 | ⬜ | 同上 |
 | `story.target-policy.rejects-ambiguous-ready-devices` | Unity 没有设备选择器时，Story 仅在恰有一个 ready/output-capable Device target 时可用；多个 ready 设备必须明确不可用，不能按列表顺序回退选择。 | Provider + RuntimeCatalog fake | ✅ | 同上 |
 | `story.target-policy.resolves-the-only-ready-device` | 恰有一个 ready/output-capable Device 时，Story 必须请求并返回该逻辑设备的 exact-session target，不得构造全局或匿名 target。 | Provider + RuntimeCatalog/target fake | ✅ | 同上 |
 | `story.output-grant.acquires-the-only-ready-exact-target` | Story 取得控制租约后，必须只为唯一 ready Device 的 exact target 申请 `story` grant，不能使用匿名或全局输出。 | Provider + RuntimeCatalog/target/actions fake + SessionLifecycle | ✅ | 同上 |
@@ -202,12 +235,24 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | `bridge.projection.entry-without-device.has-no-intent` | 无设备进入时不保留开启意向或报告连接与播放 | Service | ⬜ | 同上 |
 | `bridge.projection.local-loss.preserves-other-ready` | 单设备失效只撤销对应 ready，最后一个失效才报告未连接 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.playback.last-active-loss.keeps-inactive-ready-closed` | 最后活动设备失效时保留其他 ready、拒绝旧门槛及非零信号，等待新 true | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.playback.transitioning-loss.preserves-healthy-branch` | 一台设备 transitioning 且 idle 挂起时保留健康活动分支；未知授权不释放，最后分支失效后强制关闭并发布 | Service + 可控授权流 / Future | ⬜ | 同上 |
+| `bridge.playback.stale-submit.closes-exact-ready-route` | 原账号失效后迟到 submit 只关闭原 ready 路由并推进门槛，不恢复播放 | Service + 可控 Future | ⬜ | 同上 |
 | `bridge.playback.normal-stop.recovers-original-scope` | 进入意向需完整关闭证明；普通停止和 idle 不换门槛，局部失效保留其他分支，强制关闭使旧证据失效且禁止信号自动恢复 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.initial-join.ready-adds-only-future-signals` | 同次进入的慢设备加入同一播放代次，不回放补入前信号 | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.ingress.queued-frame.rechecks-account-and-session` | 拒绝接收时关闭的证据；延迟帧保持原接收时间，账号失效或 session 更换后不提交 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.initial-join.next-preserves-deadline-and-invalidates-session` | 切篇复用准备期限，旧连接失效，按各自原期限清除候选和进入意向 | Service + 可控时间 | ⬜ | 同上 |
-| `bridge.preparation.late-result.releases-exact-old-grant` | 旧 visit 的迟到授权经同步入口精确释放，不改变新 visit 的 ready 或进入意向 | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.preparation.late-result.tracks-exact-old-grant` | 旧 visit 的迟到授权进入台账并等待授权事实，不改变新 visit 的 ready 或进入意向 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.preparation.lifecycle.preserves-deadlines-and-cleans-old-session` | 能力加载、切篇、session 替换及退出沿用原准备期限并精确取消和清理 | Service + 可控时间 | ⬜ | `test/bridges/unity_device/unity_preparation_lifecycle_test.dart` |
+| `bridge.preparation.activation.uses-public-authorization-facts` | 准备生命周期不依赖自有 transitioning 判定器 | Service | ⬜ | 同上 |
 | `bridge.preparation.grant.confirms-before-ready-and-cleans-on-exit` | 获批后等待原 grant 首包，安装独立执行器后才 ready，退出时精确释放 | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.preparation.transitioning-idle.keeps-cleanup-without-ready` | 真实准备协调组合配合可控授权流，transitioning 与永久挂起保留原清理责任和期限，旧 grant 再次有效才释放 | Service + 可控授权流 / Future | ⬜ | 同上 |
+| `bridge.preparation.old-observation.cannot-remove-new-session-ready` | 准备组合中延迟归约旧观察回调，不能删除新 session 的 ready 或误释放新 grant | Service + 可控归约队列 | ⬜ | 同上 |
+| `bridge.preparation.concurrent-timeout.preserves-ready-and-cleans-late-grant` | 两设备并发准备时，一台超时及迟到授权不影响另一台 ready；未知时不释放，确认原 grant 后只清理一次 | Service + 可控授权流 / 时间 | ⬜ | 同上 |
+| `bridge.preparation.exit-before-first-state.keeps-original-cleanup` | 已获 grant 但首包未到时退出，匹配首包触发原 grant 清理，其他 grant 首包仅确认旧授权终结 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.preparation.late-first-state.cannot-beat-absolute-deadline` | 即使超时计时回调尚未执行，超出准备原期限的首包也不能安装 ready，只能按事实清理 | Service + 可控时间 / 授权流 | ⬜ | 同上 |
+| `bridge.preparation.catalog-replacement.retains-original-result-identity` | 真实准备 Provider 经 Catalog 替换精确取消旧申请，迟到 grant 属于旧 session，新 session 可独立安装和清理 | Provider + 可控 Device | ⬜ | `test/bridges/unity_device/unity_preparation_provider_test.dart` |
+| `bridge.preparation.catalog-exit.does-not-release-ended-session` | Catalog 更新尚未通知监听者时同步退出，仍先确认旧 session 终结，不误释放旧 grant | Provider + 可控 Device | ⬜ | 同上 |
+| `bridge.preparation.account-switch.isolates-late-old-grant` | 切换账号后旧申请的迟到 grant 留在原身份台账，不能安装到新 visit | Provider + 可控 Device | ⬜ | 同上 |
 | `bridge.availability.projection.keeps-latest-and-orders-payloads` | 最新投影、普通停止延后反馈、关闭与开启顺序及匹配入队回执 | Service | ⬜ | `test/bridges/unity_device/unity_device_availability_publisher_test.dart` |
 | `bridge.availability.invalid-projection.rejects-open-without-ready` | 没有 ready 时不允许发布播放或开放门槛 | Service | ⬜ | 同上 |
 | `bridge.availability.slots.bound-pending-and-preserve-timeout` | 普通与强制关闭槽固定有界，超时不释放底层请求，恢复只发送最新状态 | Service + 可控时间 | ⬜ | `test/bridges/unity_device/unity_availability_send_pump_test.dart` |
@@ -215,38 +260,63 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | `bridge.availability.visit-change.retains-original-slots` | 切换 visit 不释放旧请求槽，旧请求结束后仅发送新 visit 的最新状态 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.communication.relay-before-ack.accepts-current-proof` | relay 完成先于 queued 回执时独立确认关闭同步，不提前释放请求槽 | Service + 可控时间 | ⬜ | `test/bridges/unity_device/unity_communication_coordinator_test.dart` |
 | `bridge.communication.device-consumer.stops-legacy-broadcast` | 同步消费者接管三类设备消息，门槛拒绝也不转发旧链路；非设备消息继续广播 | 平台通道 + Service | ⬜ | 同上 |
+| `bridge.communication.production-cutover.consumes-device-messages` | 测试覆盖生产 Provider 的切换接线，设备消息仅同步消费一次，数据消息继续广播 | 平台通道 + Provider | ⬜ | 同上 |
+| `bridge.communication.production-shadow.preserves-legacy-broadcast` | 默认关闭生产切换时保留影子观察和旧链路消息广播 | 平台通道 + Provider | ⬜ | 同上 |
 | `bridge.communication.cold-start.observes-relay-after-ready` | 冷启动期间不启动 relay 限期，就绪后按原期限故障并以新关闭代次恢复 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.communication.handshake-timeout.rejects-late-token` | 启动期限涵盖握手，逾期后拒绝迟到 token | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.communication.early-host-state.waits-for-matching-handshake` | 提前到达的宿主可 relay 事实只在匹配握手后采用；无 token 时不提交状态 | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.communication.old-host-events.cannot-affect-new-visit` | 旧宿主失效和 relay 完成事件不能关闭或确认新 visit 的关闭同步 | Service + 可控宿主事件 | ⬜ | 同上 |
 | `bridge.communication.late-proof.cannot-beat-absolute-deadline` | 定时器尚未执行时，超出绝对 relay 期限的完成证明仍被拒绝 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.host.handshake-after-exit.cannot-bind-new-visit` | 退出后迟到的旧握手只取消原进入身份，不绑定或关闭新 visit | Service + 可控时间 | ⬜ | `test/bridges/unity_device/unity_host_visit_lifecycle_test.dart` |
+| `bridge.host.handshake.binds-while-show-pending` | Dart 宿主协调器在显示 Future 未完成时绑定握手并保持关闭状态 | Service + 可控 Future | ⬜ | 同上 |
 | `bridge.host.handshake-timeout.cancels-original-entry` | 握手挂起至启动期限时立即取消原生原进入身份，不占状态提交槽 | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.host.recovery.replaces-unbound-handshake-identity` | 无 token 的恢复重新签发进入身份，迟到旧握手只取消原操作 | Service + 可控 Future | ⬜ | 同上 |
+| `bridge.host.late-show.checks-original-startup-deadline` | 显示 Future 迟到时主动检查原启动期限，不确认过期显示 | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.host.inactive-account.rejects-handshake-before-session-event` | 账号失效后，即使会话事件尚未归约，迟到握手也不能绑定宿主 | Service + 可控 Future | ⬜ | 同上 |
 | `bridge.host.show-after-exit.cancels-only-original-entry` | 显示 Future 迟到时只收尾原宿主进入操作，不确认新 visit 已显示 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.preparation.output-stopping.reuses-original-request` | 等待 outputStopping 沿用原 deadline，已有申请时不重复申请 | Service + 可控时间 | ⬜ | `test/bridges/unity_device/device_preparation_coordinator_test.dart` |
-| `bridge.preparation.deadline.late-grant-is-released` | 原期限到达后取消申请并精确释放迟到 grant | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.preparation.deadline.late-grant-is-released` | 原期限到达后取消申请，迟到 grant 先登记，再在匹配授权事实出现后精确释放 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.preparation.timeout.enters-shared-reducer` | 准备超时回调经共享同步归约入口处理原操作 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.preparation.facts.rejects-different-session` | 能力事实来自其他物理 session 时不申请输出 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.preparation.confirmation.retains-original-deadline` | 授权后等待首包确认仍受原准备期限约束 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.preparation.sessions.prepare-independently` | 一台准备挂起不阻止另一台获批并确认，超时只影响原 session | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.preparation.foreign-grant.rejects-without-release` | 异常返回其他 owner 的 grant 时拒绝并避免越权释放 | Service | ⬜ | 同上 |
-| `bridge.preparation.cancel.late-grant-released-once` | 取消后原结果仍被消费，迟到授权精确释放一次且不再产生超时 | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.preparation.cancel.late-grant-released-once` | 取消后原结果仍被消费，确认原 grant 当前有效后才精确释放一次 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.preparation.cancel-visit.preserves-new-visit` | 旧 visit 取消不影响新 visit 的准备身份 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.preparation.request-failure.is-terminal` | 请求异常后不重复申请或再次超时 | Service + 可控时间 | ⬜ | 同上 |
-| `bridge.preparation.cancel-unconfirmed.releases-original-grant` | 授权后确认前取消只释放原 grant 一次 | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.preparation.cancel-unconfirmed.releases-original-grant` | 授权后确认前取消，已有匹配授权事实时只释放原 grant 一次 | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.preparation.late-grant.waits-for-authoritative-state` | 退出后的迟到 grant 面对无首包、transitioning、匹配原 grant、另一 grant 四种事实时分别跟踪或释放 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.preparation.exit.cleans-confirmed-and-pending-grants` | 退出时遍历已确认 grant 并取消未完成申请，迟到 grant 仍按原身份清理且幂等 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.preparation.cleanup-unknown.blocks-same-session-only` | 原 session 清理未知时新 visit 不复用，新物理 session 可独立申请 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.preparation.cancel-timeout.retains-late-grant-responsibility` | 取消超时与 alreadyCompleted 均不丢原 result；迟到 grant 确认后只释放一次 | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.preparation.session-replacement.retains-old-release-call` | 原 release 超时后新物理 session 可申请，旧调用仍按原身份跟踪至迟到完成 | Service + 可控 Future | ⬜ | 同上 |
+| `bridge.preparation.observation-failure.shares-recovery-across-visits` | 切号与新 visit 共用同 session 的观察恢复与清理隔离，恢复后只释放原 grant 一次 | Service + 可控授权流 | ⬜ | 同上 |
+| `bridge.preparation.cancel-race.isolates-old-session-only` | 原取消超时隔离旧 session，新物理 session 可获批；旧 grant 迟到后只按原身份清理 | Service + 可控 Future / 授权流 | ⬜ | 同上 |
 | `bridge.ready.grant.waits-for-active-first-state` | 获批本身不发布 ready，须等待匹配授权状态并忽略旧 revision | Service + fake Device | ⬜ | `test/bridges/unity_device/device_ready_coordinator_test.dart` |
 | `bridge.ready.foreign-grant.preserves-original-preparation` | 同设备其他 grant 不能确认或取消当前准备，原 grant 首包仍可确认 | Service + fake Device | ⬜ | 同上 |
 | `bridge.ready.installation.requires-first-state-and-sequencer` | 授权首包确认后才安装具备 sequencer 的 ready，较新 revision 更新投影，失权精确清理 | Service + fake Device | ⬜ | 同上 |
-| `bridge.ready.own-idle.preserves-confirmed-grant` | 自有 idle 过渡保留授权，安全失效仍撤销 | Service + fake Device | ⬜ | 同上 |
+| `bridge.ready.transitioning.removes-route-and-cleans-reappearing-grant` | transitioning 撤下原路由；原 grant 再次有效时精确释放且不复活 | Service + fake Device | ⬜ | 同上 |
+| `bridge.ready.ambiguous-transition.revokes-without-proof` | 无法证明 grant 归属的过渡状态不会被当成自有 idle | Service + fake Device | ⬜ | 同上 |
+| `bridge.ready.late-idle.keeps-old-route-closed` | 路由失效后原 idle 期限和 Future 继续跟踪，迟到成功不复活 ready、未知状态不释放 | Service + 可控 Future | ⬜ | 同上 |
+| `bridge.ready.install-rejection.cleans-confirmed-grant-once` | 安装失败后的已确认 grant 交台账按最新授权事实清理且不重复释放 | Service + fake Device | ⬜ | 同上 |
 | `bridge.ready.stale-session.rejects-before-install` | 首包到达前 session 失效时不安装 ready 并释放原 grant | Service + fake Device | ⬜ | 同上 |
 | `bridge.ready.old-grant.cannot-remove-new-watch` | 旧 grant 的失效不移除新 grant 观察与 ready | Service + fake Device | ⬜ | 同上 |
 | `bridge.executor.channels.filter-to-idle` | 不支持的通道过滤后全零产生 idle 命令，失效执行器不再投影帧 | Domain | ⬜ | 同上 |
 | `bridge.executor.idle.registers-at-receipt-time` | 过滤后全零在接收时刻登记停止，后续帧不清除停止边界 | Domain | ⬜ | 同上 |
 | `bridge.executor.binding.rejects-mismatched-identity` | 执行器拒绝其他 session 或 owner 的 grant | Domain | ⬜ | 同上 |
 | `bridge.dispatch.scope.never-expands-after-ingress` | 接收时固定目标，后续新增设备不能进入已捕获帧 | Domain | ⬜ | `test/bridges/unity_device/device_output_dispatch_test.dart` |
+| `bridge.dispatch.queued-scope.drops-only-invalid-branch` | 队列执行时只剔除旧绑定，健康分支持续，替换设备不进入旧快照且原期限不续期 | Domain | ⬜ | 同上 |
 | `bridge.dispatch.frame.rechecks-fixed-binding-and-window` | 原绑定和原时间窗口决定提交资格，重连不能改绑 | Domain | ⬜ | 同上 |
 | `bridge.dispatch.idle.registers-per-fixed-executor` | 能力过滤后的停止仅登记在对应执行器 | Domain | ⬜ | 同上 |
 | `bridge.dispatch.ingress.rejects-mismatched-time` | 信号与绑定快照的入站时间不一致时拒绝 | Domain | ⬜ | 同上 |
 | `bridge.sequencer.pending.retains-only-latest-frame` | 同设备提交在途时只保留最新候选，按序发出 | Service + 可控时间 | ⬜ | `test/bridges/unity_device/device_output_sequencer_test.dart` |
+| `bridge.idle.old-timer.cannot-reschedule-new-stop` | 已排队的旧停止计时回调不能续期或改变下一次停止操作 | Service + 可控计时器 | ⬜ | 同上 |
+| `bridge.idle.new-playback.waits-for-original-stop` | 新播放代次仍等待同一 grant 的原 idle 结果，再提交新帧 | Service + 可控 Future | ⬜ | 同上 |
+| `bridge.idle.earlier-stop.shortens-inflight-observation` | 更早停止边界同时缩短停止意向和在途 idle 的原观察期限 | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.output.unregistered-grant.rejects-executor` | 未登记 grant 不能创建执行器或盲目释放 | Service + fake Device | ⬜ | 同上 |
+| `bridge.output.transitioning-idle.retains-deadline-and-cleans-once` | 路由撤下后挂起 idle 保留原期限，未知时不释放，确认原 grant 后只释放一次，健康设备继续 | Service + 可控授权流 / Future | ⬜ | 同上 |
+| `bridge.output.pending-stop.preserves-budget-after-route-loss` | idle 尚未发出而前一 submit 挂起时，路由失效后仍按停止原期限记录超时，迟到 submit 不发 idle | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.output.late-safety-failure.retains-original-session-lock` | 旧路由撤下后的迟到安全失败只锁定原 session，不触发未知授权的释放 | Service + 可控 Future | ⬜ | 同上 |
 | `bridge.sequencer.submit-result.enters-shared-reducer` | 设备提交结果在共享同步归约入口内通知原执行器 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.sequencer.expired-window.never-submits` | 调度延迟导致窗口到期后不提交 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.sequencer.expiry.registers-stop-before-next-frame` | 有限帧到期登记停止并阻止后续帧越过 | Service + 可控时间 | ⬜ | 同上 |
@@ -269,7 +339,18 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | `bridge.output.idle-error.releases-original-grant` | idle 抛错后清理原 grant，待发帧不再提交 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.sequencer.replacement.accepted-supersedes-old-expiry` | 新帧在途时旧帧到期，新帧接受后不执行旧到期停止 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.device-manager.idle-barrier.blocks-later-submit` | 真实 Device Manager 下连续帧直接更新，idle 结果未收敛时后帧不能到达 adapter | Service + 真实 Manager | ⬜ | `test/features/device/application/control/device_control_manager_test.dart` |
+| `bridge.device-manager.story-window.does-not-create-device-expiry` | Bridge 向未修改真实 Manager 提交无 Device duration 的帧，推进 Manager 时钟不会产生内部自动停止 | Bridge + 真实 Manager + recording adapter | ⬜ | 同上 |
+| `bridge.device-manager.stalled-idle.preserves-other-device` | 真实 Manager 的一台设备 idle 挂起时，另一台设备经独立 Bridge sequencer 提交并保持授权 | Bridge + 真实 Manager + 可控 adapter | ⬜ | 同上 |
+| `bridge.grant-ledger.manager-stop-failure.preserves-safety-lock` | 真实 Manager 的 release 返回与安全停止失败分别记录，保留该 session 安全锁 | Service + 真实 Manager | ⬜ | 同上 |
+| `bridge.ready.manager-idle.preserves-matching-authorization` | 真实 Manager 的正常 idle 等待和成功期间原 grant 仍有效，ready 不撤下 | Service + 真实 Manager | ⬜ | 同上 |
+| `bridge.preparation-manager.ready-idle-takeover.preserves-exact-ownership` | 准备生命周期与未修改真实 Manager 组合，验证授权安装、正常 idle、合法接管和精确旧资源失效 | Bridge + 真实 Manager + 可控 adapter | ⬜ | 同上 |
+| `bridge.ready.manager-takeover.invalidates-old-route-without-release` | 真实 Manager 同来源接管的 transitioning 撤下旧路由，不额外释放旧 grant 或影响新持有者 | Service + 真实 Manager | ⬜ | 同上 |
+| `bridge.grant-ledger.manager-replaced-grant.does-not-release-new-owner` | 真实 Manager 首包确认旧 grant 已终结时不误释放当前持有者 | Service + 真实 Manager | ⬜ | 同上 |
+| `bridge.grant-ledger.manager-unavailable.ends-binding` | 真实 Manager 返回目标不可用时确认旧绑定终结，不虚构停止成功 | Service + 真实 Manager | ⬜ | 同上 |
+| `bridge.grant-ledger.manager-exit.releases-all-exact-grants` | 两个真实 Manager 输出 session 的 Story grant 均按原身份释放并收敛 | Service + 真实 Manager | ⬜ | 同上 |
+| `bridge.grant-ledger.manager-session-end.terminates-old-binding` | 真实 Manager 断连配合精确 session 终结事实，不对旧 grant 追加释放 | Service + 真实 Manager | ⬜ | 同上 |
 | `bridge.cleanup.cancel.waits-for-original-result` | 取消返回后仍等待原请求结果，重复取消复用原调用 | Service + 可控时间 | ⬜ | `test/bridges/unity_device/device_cleanup_tracker_test.dart` |
+| `bridge.grant-ledger.app-lifetime.survives-view-rebuild` | 页面数据观察重建后应用级 grant 台账仍保持同一实例 | Provider + fake Device | ⬜ | 同上 |
 | `bridge.cleanup.late-completion.checks-absolute-deadline` | 定时器延迟执行时，迟到的取消和释放结果仍先记录超期，再收尾原调用 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.cleanup.provider.survives-data-rebuild` | 用户数据依赖重建不替换应用级清理跟踪器 | Provider | ⬜ | 同上 |
 | `bridge.cleanup.release.requires-binding-termination` | release 返回不代表旧绑定终结，旧 revision 不作为证明 | Service + 可控时间 | ⬜ | 同上 |

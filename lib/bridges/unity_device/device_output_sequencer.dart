@@ -4,6 +4,7 @@ import '../../features/device/application/control/device_output_contract.dart';
 import 'device_output_dispatch.dart';
 import 'device_output_executor.dart';
 import 'device_cleanup_tracker.dart';
+import 'device_grant_ledger.dart';
 import 'unity_output_binding.dart';
 
 
@@ -26,7 +27,11 @@ final class DeviceOutputSequencer {
     if (stopTimeout.inMilliseconds <= 0 || submitTimeout.inMilliseconds <= 0) {
       throw ArgumentError('Invalid executor timeout');
     }
-    if (cleanupTracker.isIsolated(executor.grant.target)) {
+    if (!cleanupTracker.grantLedger.contains(executor.grant)) {
+      throw StateError('Device grant must be registered before creating a sequencer');
+    }
+    if (cleanupTracker.isIsolated(executor.grant.target) ||
+        cleanupTracker.grantLedger.isIsolated(executor.grant.target)) {
       throw StateError('Device session has unresolved cleanup');
     }
     if (!executor.attachSequencer(
@@ -52,21 +57,25 @@ final class DeviceOutputSequencer {
   final void Function(void Function()) dispatch;
   DeviceOutputBranch? _candidate;
   DeviceOutputBranch? _inFlight;
+  int _submitGeneration = 0;
   int? _activeEndMs;
   UnityOutputBinding? _activeBinding;
   DeviceExecutorIdle? _idleInFlight;
+  TrackedGrantOperation? _idleOperation;
   int? _stopDeadlineMs;
+  int _stopGeneration = 0;
   Timer? _stopTimer;
+  TrackedGrantOperation? _stopIntent;
   Timer? _submitTimer;
   int? _submitDeadlineMs;
   Timer? _timer;
+  int _frameTimerGeneration = 0;
   bool _disposed = false;
   bool _isolated = false;
 
   void _onExecutorInvalidated() {
     _candidate = null;
-    _timer?.cancel();
-    _stopTimer?.cancel();
+    _cancelFrameTimer();
     _submitTimer?.cancel();
   }
 
@@ -97,8 +106,7 @@ final class DeviceOutputSequencer {
 
   void _drain() {
     if (_disposed || !executor.isUsable) return;
-    _timer?.cancel();
-    _timer = null;
+    _cancelFrameTimer();
     var pendingIdle = executor.pendingIdle;
     final activeEnd = _activeEndMs;
     if (pendingIdle != null && _inFlight == null && activeEnd != null &&
@@ -108,7 +116,7 @@ final class DeviceOutputSequencer {
     if (pendingIdle != null) {
       _registerStopBudget(pendingIdle);
       if (_stopDeadlineMs != null && nowMs() >= _stopDeadlineMs!) {
-        _stopTimedOut();
+        _stopTimedOut(_stopGeneration);
         return;
       }
       if (_inFlight == null && _idleInFlight == null) _submitIdle(pendingIdle);
@@ -133,7 +141,7 @@ final class DeviceOutputSequencer {
     if (idle != null) {
       _registerStopBudget(idle);
       if (now >= _stopDeadlineMs!) {
-        _stopTimedOut();
+        _stopTimedOut(_stopGeneration);
       } else {
         _submitIdle(idle);
       }
@@ -152,7 +160,7 @@ final class DeviceOutputSequencer {
             final stop = executor.registerIdle(frame.receivedAtMs);
             _registerStopBudget(stop);
             if (now >= _stopDeadlineMs!) {
-              _stopTimedOut();
+              _stopTimedOut(_stopGeneration);
             } else {
               _submitIdle(stop);
             }
@@ -171,13 +179,25 @@ final class DeviceOutputSequencer {
   void _submit(DeviceOutputBranch branch) {
     final frame = (branch.command as DeviceExecutorFrame).frame;
     _inFlight = branch;
+    final generation = ++_submitGeneration;
     _submitDeadlineMs = nowMs() + submitTimeout.inMilliseconds;
-    _submitTimer = scheduleTimer(submitTimeout, () => dispatch(() => _submitTimedOut(branch)));
-    unawaited(Future<DeviceOutputSubmissionResult>.sync(() => executor.grant.output.submit(frame)).then<void>(
+    _submitTimer = scheduleTimer(submitTimeout, () => dispatch(() => _submitTimedOut(branch, generation)));
+    if (branch.frameEligibility(nowMs: nowMs(), isCurrent: isCurrent) != DeviceFrameEligibility.ready) {
+      _submitTimer?.cancel();
+      _submitDeadlineMs = null;
+      _inFlight = null;
+      _drain();
+      return;
+    }
+    final resultFuture = Future<DeviceOutputSubmissionResult>.sync(() => executor.grant.output.submit(frame));
+    final ledger = cleanupTracker.grantLedger;
+    ledger.trackOperation(executor.grant, resultFuture, deadlineMs: _submitDeadlineMs!,
+      onResult: _observeLateSafetyResult);
+    unawaited(resultFuture.then<void>(
       (result) => dispatch(() {
-        if (!identical(_inFlight, branch)) return;
+        if (generation != _submitGeneration || !identical(_inFlight, branch)) return;
         if (_submitDeadlineMs != null && nowMs() >= _submitDeadlineMs!) {
-          _submitTimedOut(branch);
+          _submitTimedOut(branch, generation);
           return;
         }
         _submitTimer?.cancel();
@@ -190,9 +210,8 @@ final class DeviceOutputSequencer {
             _activeBinding = null;
             _drain();
           } else {
-            _candidate = null;
-            _stopTimer?.cancel();
-            executor.invalidate();
+            _isolate();
+            onFailure(StateError('Device result belongs to an invalid playback binding'), StackTrace.current);
           }
           return;
         }
@@ -219,20 +238,24 @@ final class DeviceOutputSequencer {
         _drain();
       }),
       onError: (Object error, StackTrace stack) => dispatch(() {
-        if (!identical(_inFlight, branch)) return;
+        if (generation != _submitGeneration || !identical(_inFlight, branch)) return;
+        if (_submitDeadlineMs != null && nowMs() >= _submitDeadlineMs!) {
+          _submitTimedOut(branch, generation);
+          return;
+        }
         _isolate();
         if (!_disposed) onFailure(error, stack);
       }),
     ));
   }
 
-  void _submitTimedOut(DeviceOutputBranch branch) {
-    if (_disposed || !executor.isUsable || !identical(_inFlight, branch)) return;
+  void _submitTimedOut(DeviceOutputBranch branch, int generation) {
+    if (_disposed || !executor.isUsable || generation != _submitGeneration || !identical(_inFlight, branch)) return;
     final deadline = _submitDeadlineMs;
     if (deadline == null) return;
     final remaining = deadline - nowMs();
     if (remaining > 0) {
-      _submitTimer = scheduleTimer(Duration(milliseconds: remaining), () => dispatch(() => _submitTimedOut(branch)));
+      _submitTimer = scheduleTimer(Duration(milliseconds: remaining), () => dispatch(() => _submitTimedOut(branch, generation)));
       return;
     }
     _isolate();
@@ -246,12 +269,12 @@ final class DeviceOutputSequencer {
     _candidate = null;
     _inFlight = null;
     _idleInFlight = null;
-    _timer?.cancel();
-    _stopTimer?.cancel();
+    _cancelFrameTimer();
     _submitTimer?.cancel();
     _submitDeadlineMs = null;
     executor.invalidate();
-    cleanupTracker.release(executor.grant);
+    final ledger = cleanupTracker.grantLedger;
+    ledger.endRoute(executor.grant);
   }
 
   void _registerStopBudget(DeviceExecutorIdle idle) {
@@ -260,21 +283,41 @@ final class DeviceOutputSequencer {
     if (_stopDeadlineMs == null || deadline < _stopDeadlineMs!) {
       _stopDeadlineMs = deadline;
       _stopTimer?.cancel();
+      final generation = ++_stopGeneration;
       final remaining = deadline - nowMs();
-      _stopTimer = scheduleTimer(Duration(milliseconds: remaining > 0 ? remaining : 0), () => dispatch(_stopTimedOut));
+      _stopTimer = scheduleTimer(Duration(milliseconds: remaining > 0 ? remaining : 0),
+        () => dispatch(() => _stopTimedOut(generation)));
+      final intent = _stopIntent;
+      if (intent == null) {
+        _stopIntent = cleanupTracker.grantLedger.trackStopIntent(executor.grant, deadline);
+      } else {
+        cleanupTracker.grantLedger.shortenDeadline(executor.grant, intent, deadline);
+      }
+      final idleOperation = _idleOperation;
+      if (idleOperation != null) {
+        cleanupTracker.grantLedger.shortenDeadline(executor.grant, idleOperation, deadline);
+      }
     }
   }
 
-  void _stopTimedOut() {
-    if (_disposed || !executor.isUsable || executor.pendingIdle == null) return;
+  void _stopTimedOut(int generation) {
+    if (generation != _stopGeneration) return;
     final deadline = _stopDeadlineMs;
     if (deadline == null) return;
     final remaining = deadline - nowMs();
     if (remaining > 0) {
-      _stopTimer = scheduleTimer(Duration(milliseconds: remaining), () => dispatch(_stopTimedOut));
+      _stopTimer = scheduleTimer(Duration(milliseconds: remaining),
+        () => dispatch(() => _stopTimedOut(generation)));
+      return;
+    }
+    if (_disposed || !executor.isUsable || executor.pendingIdle == null) {
+      _finishStopIntent();
+      _clearStopBudget();
       return;
     }
     _isolate();
+    _finishStopIntent();
+    _clearStopBudget();
     onFailure(TimeoutException('Device idle did not complete within stop budget'), StackTrace.current);
   }
 
@@ -289,15 +332,26 @@ final class DeviceOutputSequencer {
       return;
     }
     if (_disposed || !executor.isUsable || !identical(_idleInFlight, idle)) return;
-    unawaited(Future<DeviceOutputSubmissionResult>.sync(executor.grant.output.submitIdle).then<void>(
+    if (_stopDeadlineMs != null && nowMs() >= _stopDeadlineMs!) {
+      _stopTimedOut(_stopGeneration);
+      return;
+    }
+    final resultFuture = Future<DeviceOutputSubmissionResult>.sync(executor.grant.output.submitIdle);
+    final ledger = cleanupTracker.grantLedger;
+    _idleOperation = ledger.trackOperation(executor.grant, resultFuture, deadlineMs: _stopDeadlineMs!,
+      onResult: _observeLateSafetyResult);
+    unawaited(resultFuture.then<void>(
       (result) => dispatch(() {
         if (!identical(_idleInFlight, idle)) return;
-        _idleInFlight = null;
-        if (_disposed || !executor.isUsable) return;
-        if (_stopDeadlineMs != null && nowMs() >= _stopDeadlineMs!) {
-          _stopTimedOut();
+        if (!_disposed && executor.isUsable && _stopDeadlineMs != null && nowMs() >= _stopDeadlineMs!) {
+          _stopTimedOut(_stopGeneration);
           return;
         }
+        _finishStopIntent();
+        _clearStopBudget();
+        _idleOperation = null;
+        _idleInFlight = null;
+        if (_disposed || !executor.isUsable) return;
         if (!result.isAccepted) {
           _isolate();
           if (result.status == DeviceOutputSubmissionStatus.safetyStopFailed) {
@@ -317,9 +371,6 @@ final class DeviceOutputSequencer {
         executor.completeIdle();
         _activeEndMs = null;
         _activeBinding = null;
-        _stopDeadlineMs = null;
-        _stopTimer?.cancel();
-        _stopTimer = null;
         try {
           onIdleResult?.call(idle, result);
         } catch (error, stack) {
@@ -331,11 +382,38 @@ final class DeviceOutputSequencer {
       }),
       onError: (Object error, StackTrace stack) => dispatch(() {
         if (!identical(_idleInFlight, idle)) return;
+        if (!_disposed && executor.isUsable && _stopDeadlineMs != null && nowMs() >= _stopDeadlineMs!) {
+          _stopTimedOut(_stopGeneration);
+          return;
+        }
+        _finishStopIntent();
+        _clearStopBudget();
+        _idleOperation = null;
         if (_disposed || !executor.isUsable) return;
         _isolate();
         onFailure(error, stack);
       }),
     ));
+  }
+
+  void _observeLateSafetyResult(DeviceOutputSubmissionResult result) {
+    if (result.status == DeviceOutputSubmissionStatus.safetyStopFailed) {
+      cleanupTracker.recordSafetyFailure(executor.grant.target);
+    }
+  }
+
+  void _finishStopIntent() {
+    final intent = _stopIntent;
+    if (intent == null) return;
+    _stopIntent = null;
+    cleanupTracker.grantLedger.finishStopIntent(executor.grant, intent);
+  }
+
+  void _clearStopBudget() {
+    _stopGeneration++;
+    _stopDeadlineMs = null;
+    _stopTimer?.cancel();
+    _stopTimer = null;
   }
 
   void _scheduleNext(int now) {
@@ -347,13 +425,21 @@ final class DeviceOutputSequencer {
     }
     if (deadline == null) return;
     final remaining = deadline - now;
-    _timer = scheduleTimer(Duration(milliseconds: remaining > 0 ? remaining : 0), () => dispatch(_drain));
+    final generation = ++_frameTimerGeneration;
+    _timer = scheduleTimer(Duration(milliseconds: remaining > 0 ? remaining : 0), () => dispatch(() {
+      if (generation == _frameTimerGeneration) _drain();
+    }));
+  }
+
+  void _cancelFrameTimer() {
+    _frameTimerGeneration++;
+    _timer?.cancel();
+    _timer = null;
   }
 
   void dispose() {
     _disposed = true;
-    _timer?.cancel();
-    _stopTimer?.cancel();
+    _cancelFrameTimer();
     _submitTimer?.cancel();
     _candidate = null;
     executor.invalidate();

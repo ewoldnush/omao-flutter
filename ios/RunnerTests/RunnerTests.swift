@@ -5,6 +5,116 @@ import XCTest
 
 class RunnerTests: XCTestCase {
 
+  func testUnityNativeHandshakeReturnsBeforeDisplayIsRequested() {
+    let bridge = UnityChannelBridge.shared
+    let entry = "999999:1:1"
+    let replied = expectation(description: "native handshake")
+    var payload: [String: Any]?
+    bridge.handleNativeMethodCall(FlutterMethodCall(methodName: "beginUnityVisit",
+      arguments: ["entryOperationId": entry])) { value in
+        payload = value as? [String: Any]
+        replied.fulfill()
+      }
+    wait(for: [replied], timeout: 2)
+    XCTAssertEqual(payload?["entryOperationId"] as? String, entry)
+    XCTAssertNotNil(payload?["hostVisitToken"] as? Int64)
+    XCTAssertEqual(payload?["canRelay"] as? Bool, false)
+    let cancelled = expectation(description: "cancel pending visit")
+    bridge.handleNativeMethodCall(FlutterMethodCall(methodName: "cancelUnityVisit",
+      arguments: ["entryOperationId": entry])) { _ in cancelled.fulfill() }
+    wait(for: [cancelled], timeout: 2)
+  }
+
+  func testUnityReservedVisitHasStableTokenBeforeDisplayActivation() {
+    let registry = UnityVisitRegistry()
+    let reserved = registry.begin("1:1:1")
+    XCTAssertNotNil(reserved)
+    XCTAssertNil(registry.active)
+    XCTAssertEqual(registry.pending, reserved)
+    XCTAssertEqual(registry.begin("1:1:1"), reserved)
+    XCTAssertEqual(registry.activate("1:1:1"), reserved)
+  }
+
+  func testUnityOldCloseCompletionCannotProveNewCloseGeneration() {
+    let state = UnityAvailabilityState()
+    func next(_ revision: Int64, enabled: Bool) -> UnityAvailabilityState.Snapshot {
+      UnityAvailabilityState.Snapshot(hostVisitToken: 1, revision: revision,
+        closedSyncGeneration: 2, gateGeneration: 2, canAcceptStart: enabled,
+        enabled: enabled, bluetoothState: "state", bluetoothToggle: enabled ? "true" : "false")
+    }
+    state.begin(1)
+    state.activateIngress(1)
+    _ = state.register(availabilitySnapshot(1))
+    let oldClose = state.takeNext()!
+    _ = state.register(next(2, enabled: true))
+    state.complete(oldClose, success: true)
+    XCTAssertEqual(state.gateSnapshot(1)?.allowed, false)
+    XCTAssertNil(state.gateSnapshot(1)?.relayedRevision)
+    state.complete(state.takeNext()!, success: true)
+    XCTAssertEqual(state.gateSnapshot(1)?.allowed, false)
+    _ = state.register(next(3, enabled: false))
+    state.complete(state.takeNext()!, success: true)
+    _ = state.register(next(4, enabled: true))
+    XCTAssertEqual(state.gateSnapshot(1)?.allowed, true)
+    XCTAssertEqual(state.gateSnapshot(1)?.relayedRevision, 3)
+  }
+
+  func testUnityDelayedOpenCompletionCannotReplaceNewerClose() {
+    let state = UnityAvailabilityState()
+    var sent: [String] = []
+    state.begin(1)
+    state.activateIngress(1)
+    _ = state.register(availabilitySnapshot(1, enabled: true))
+    let oldOpen = state.takeNext()!
+    let close = UnityAvailabilityState.Snapshot(hostVisitToken: 1, revision: 2,
+      closedSyncGeneration: 1, gateGeneration: 2, canAcceptStart: false,
+      enabled: false, bluetoothState: "state", bluetoothToggle: "false")
+    _ = state.register(close)
+    state.complete(oldOpen, success: true)
+    XCTAssertEqual(state.register(availabilitySnapshot(1, enabled: true)), .stale)
+    XCTAssertEqual(state.gateSnapshot(1)?.allowed, false)
+    let outcome = UnityAvailabilityPump.run(state: state, canRelay: true) { sent.append($0); return true }!
+    XCTAssertEqual(outcome.snapshot, close)
+    XCTAssertEqual(sent, ["false", "state"])
+    XCTAssertNil(state.takeNext())
+    XCTAssertEqual(state.gateSnapshot(1)?.allowed, false)
+  }
+
+  func testUnityExitIngressKeepsOldHostEvidenceAfterReplacement() {
+    let state = UnityAvailabilityState()
+    state.begin(1)
+    state.activateIngress(1)
+    _ = state.register(availabilitySnapshot(1))
+    state.complete(state.takeNext()!, success: true)
+    _ = state.register(availabilitySnapshot(2, enabled: true))
+    let exit = state.captureIngress()
+    state.end(1)
+    state.begin(2)
+    state.activateIngress(2)
+    let current = state.captureIngress()
+    XCTAssertEqual(exit.evidence?["hostVisitToken"] as? Int64, 1)
+    XCTAssertEqual(exit.evidence?["allowedAtIngress"] as? Bool, true)
+    XCTAssertEqual(current.evidence?["hostVisitToken"] as? Int64, 2)
+    XCTAssertEqual(current.evidence?["allowedAtIngress"] as? Bool, false)
+    XCTAssertLessThan(exit.sequence, current.sequence)
+  }
+
+  func testUnityAlternatingUpdatesWhileRelayBlockedKeepOnlyFinalClose() {
+    let state = UnityAvailabilityState()
+    state.begin(1)
+    _ = state.register(availabilitySnapshot(1, enabled: true))
+    let inFlight = state.takeNext()!
+    for revision in 2...1001 {
+      _ = state.register(availabilitySnapshot(Int64(revision), enabled: revision % 2 == 1))
+    }
+    let finalClose = availabilitySnapshot(1002)
+    _ = state.register(finalClose)
+    XCTAssertNil(state.takeNext())
+    state.complete(inFlight, success: true)
+    XCTAssertEqual(state.takeNext(), finalClose)
+    XCTAssertNil(state.takeNext())
+  }
+
   func testUnityIngressKeepsReceiptEvidenceAcrossGateChangesAndHostReplacement() {
     let state = UnityAvailabilityState()
     XCTAssertNil(state.captureIngress().evidence)

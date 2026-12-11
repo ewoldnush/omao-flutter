@@ -64,6 +64,25 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const target = DeviceSignalControlTarget(logicalDeviceId: 'a', connectionSessionId: 1);
 
+  test('bridge.grant-ledger.app-lifetime.survives-view-rebuild', () {
+    final actions = _Actions();
+    final data = StateProvider<int>((ref) => 0);
+    final view = Provider((ref) {
+      ref.watch(data);
+      return ref.read(unityDeviceGrantLedgerProvider);
+    });
+    final container = ProviderContainer(overrides: [
+      deviceControlActionsProvider.overrideWithValue(actions),
+      deviceConnectionRuntimeCatalogProvider.overrideWithValue(_EmptyCatalog()),
+      unityDeviceObservationsProvider.overrideWithValue(const []),
+    ]);
+    addTearDown(() { container.dispose(); unawaited(actions.states.close()); });
+    final original = container.read(view);
+    container.read(data.notifier).state++;
+    expect(container.read(view), same(original));
+    expect(container.read(unityDeviceGrantLedgerProvider), same(original));
+  });
+
   test('bridge.cleanup.provider.survives-data-rebuild', () {
     final actions = _Actions();
     final data = StateProvider<int>((ref) => 0);

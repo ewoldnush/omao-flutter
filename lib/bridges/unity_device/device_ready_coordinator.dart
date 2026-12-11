@@ -14,7 +14,6 @@ final class DeviceReadyCoordinator {
     required this.isCurrent,
     required this.onReady,
     required this.onInvalidated,
-    required this.isOwnIdleStopping,
   });
 
   final DeviceControlActions actions;
@@ -23,7 +22,6 @@ final class DeviceReadyCoordinator {
   final void Function(DevicePreparationIdentity identity, DeviceOutputGrant grant,
       DeviceOutputExecutor executor, DeviceOutputControlState state) onReady;
   final void Function(DevicePreparationIdentity identity, DeviceOutputGrant grant) onInvalidated;
-  final bool Function(DeviceOutputGrant grant, DeviceOutputControlState state) isOwnIdleStopping;
   final Map<String, _ReadyWatch> _watches = {};
 
   /// Begins watching the exact grant; this never makes it ready by itself.
@@ -44,6 +42,7 @@ final class DeviceReadyCoordinator {
         capability.logicalDeviceId != identity.logicalDeviceId ||
         capability.connectionSessionId != identity.connectionSessionId ||
         preparations.cleanupTracker.isIsolated(grant.target) ||
+        preparations.grantLedger.isIsolated(grant.target) ||
         !isCurrent(identity, capability)) {
       preparations.cancel(identity);
       return false;
@@ -52,7 +51,14 @@ final class DeviceReadyCoordinator {
     final prior = _watches[key];
     if (prior != null && identical(prior.identity, identity) &&
         identical(prior.grant.id, grant.id)) return true;
-    if (prior != null) _invalidate(prior);
+    if (prior != null) {
+      _invalidate(prior);
+      if (preparations.cleanupTracker.isIsolated(grant.target) ||
+          preparations.grantLedger.isIsolated(grant.target)) {
+        preparations.cancel(identity);
+        return false;
+      }
+    }
     final watch = _ReadyWatch(
       identity,
       grant,
@@ -81,8 +87,18 @@ final class DeviceReadyCoordinator {
     final grant = watch.grant;
     if (!identical(_watches[grant.target.key], watch) || watch.invalidated ||
         state.target != grant.target || state.revision <= watch.revision) return;
+    final latest = preparations.grantLedger.currentState(grant.target);
+    if (latest != null && state.revision < latest.revision) return;
+    if (latest != null && state.revision == latest.revision &&
+        (state.status != latest.status || state.activeOwner != latest.activeOwner ||
+         !identical(state.activeGrantId, latest.activeGrantId) ||
+         state.revocationReason != latest.revocationReason)) {
+      _invalidate(watch);
+      return;
+    }
     watch.revision = state.revision;
     if (preparations.cleanupTracker.isIsolated(grant.target) ||
+        preparations.grantLedger.isIsolated(grant.target) ||
         !isCurrent(watch.identity, watch.executor.capability) || !watch.executor.isUsable) {
       _invalidate(watch);
       return;
@@ -108,8 +124,6 @@ final class DeviceReadyCoordinator {
       }
       return;
     }
-    if (watch.ready && state.status == DeviceOutputControlStatus.transitioning &&
-        isOwnIdleStopping(grant, state)) return;
     _invalidate(watch);
   }
 
@@ -147,6 +161,7 @@ final class DeviceReadyCoordinator {
     final subscription = watch.subscription;
     if (subscription != null) unawaited(subscription.cancel());
     if (watch.ready) {
+      preparations.grantLedger.endRoute(grant);
       onInvalidated(watch.identity, grant);
     } else {
       preparations.cancel(watch.identity);

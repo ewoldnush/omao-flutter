@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../../bridges/unity_device/story_unity_device_bridge.dart';
+import '../../../../bridges/unity_device/unity_communication_coordinator.dart';
+import '../../../../bridges/unity_device/unity_host_visit_lifecycle.dart';
+import '../../../../bridges/unity_device/unity_preparation_lifecycle.dart';
 import '../../../../bridges/unity_device/unity_device_bridge.dart'
     show storyUnityDeviceBridgeProvider;
 import '../../../../core/logging/app_logger.dart';
@@ -15,6 +18,7 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/platform/native_bridge.dart';
 import '../../../../core/platform/page_switcher.dart';
 import '../../../../core/platform/unity_bridge.dart';
+import '../../../../core/platform/unity_message.dart';
 import '../../../../core/platform/unity_surface_visibility.dart';
 import '../../../../core/session/session_lifecycle.dart';
 import '../../../resonance/application/providers/player_providers.dart';
@@ -97,6 +101,9 @@ final storyControlLeaseCoordinatorProvider =
       final output = ref.read(storyDeviceSignalOutputProvider);
       final stateNotifier = ref.read(storyControlStateProvider.notifier);
       final deviceBridge = ref.read(storyUnityDeviceBridgeProvider);
+      final cutover = ref.read(unityDeviceIngressCutoverProvider);
+      final host = cutover ? ref.read(unityHostVisitLifecycleProvider) : null;
+      if (cutover) ref.read(unityPreparationLifecycleProvider);
       DeviceOutputGrant? grant;
       DeviceOutputRequest? request;
       StreamSubscription<DeviceOutputControlState>? stateSubscription;
@@ -150,16 +157,21 @@ final storyControlLeaseCoordinatorProvider =
       final coordinator = StoryControlLeaseCoordinator(
         sessionLifecycle: ref.read(sessionLifecycleProvider),
         onLeaseRegistered: (lease) {
-          if (!deviceBridge.beginVisit(UnityDeviceVisit(
+          final visit = UnityDeviceVisit(
             sessionGeneration: lease.sessionGeneration, token: lease.token,
-          ))) throw StateError('Story visit is no longer current');
+          );
+          if (!deviceBridge.beginVisit(visit)) throw StateError('Story visit is no longer current');
+          if (host != null && !host.begin(visit)) throw StateError('Unity host entry is no longer current');
         },
         onLeaseReleased: (lease) {
-          deviceBridge.endVisit(UnityDeviceVisit(
+          final visit = UnityDeviceVisit(
             sessionGeneration: lease.sessionGeneration, token: lease.token,
-          ));
+          );
+          deviceBridge.endVisit(visit);
+          host?.end(visit);
         },
         enterStoryControl: () async {
+          if (cutover) return;
           final availability = ref.read(storyOutputTargetProvider);
           if (availability is! DeviceTargetAvailable) return;
           final generation = ++requestGeneration;
@@ -210,6 +222,7 @@ final storyControlLeaseCoordinatorProvider =
           }
         },
         exitStoryControl: () {
+          if (cutover) return Future<void>.value();
           requestGeneration++;
           final pending = request;
           request = null;
@@ -265,6 +278,8 @@ StoryBridgeService storyBridgeService(Ref ref) {
   final storyOutput = ref.read(storyDeviceSignalOutputProvider);
   final deviceBridge = ref.read(storyUnityDeviceBridgeProvider);
   final leaseCoordinator = ref.read(storyControlLeaseCoordinatorProvider);
+  final cutover = ref.read(unityDeviceIngressCutoverProvider);
+  final host = cutover ? ref.read(unityHostVisitLifecycleProvider) : null;
   final nativeBridge = NativeBridge();
   final pageSwitcher = PageSwitcher(nativeBridge);
   // StoryBridgeService 会跨越 Unity 切换与认证/设备校验等异步边界存活。
@@ -287,6 +302,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
   }
 
   Future<void> syncBluetoothUiForUnity({String reason = 'unknown'}) async {
+    if (cutover) return;
     final device = currentReadyDevice();
     final connected = device != null;
     final deviceModel = device?.displayName;
@@ -319,6 +335,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
   var lastBleReady = false;
 
   Future<void> prepareBluetoothForUnity({String reason = 'unknown'}) async {
+    if (cutover) return;
     final visit = service.unityVisitCount;
     if (bluetoothResetVisit != visit) {
       service.resetBluetoothForwardingForUnity();
@@ -366,7 +383,13 @@ StoryBridgeService storyBridgeService(Ref ref) {
 
   service = StoryBridgeService(
     unityMessages: unityBridge.messages,
-    sendToUnity: unityBridge.sendToUnity,
+    sendToUnity: (message) {
+      if (cutover && (message.type == FlutterToUnityMessages.bluetoothState ||
+          message.type == FlutterToUnityMessages.bluetoothToggle)) {
+        return Future<void>.value();
+      }
+      return unityBridge.sendToUnity(message);
+    },
     showUnity: () async {
       AppLogger().info(
         '[BT-Sync] showUnity start nextVisit=${service.unityVisitCount + 1} '
@@ -374,7 +397,15 @@ StoryBridgeService storyBridgeService(Ref ref) {
         'deviceConnected=${currentReadyDevice() != null} '
         'ts=${DateTime.now().toIso8601String()}',
       );
-      await pageSwitcher.showUnity();
+      if (host != null) {
+        final lease = leaseCoordinator.currentLease;
+        if (lease == null || !await host.showVisit(UnityDeviceVisit(
+          sessionGeneration: lease.sessionGeneration, token: lease.token))) {
+          throw StateError('Unity host visit was invalidated before display');
+        }
+      } else {
+        await pageSwitcher.showUnity();
+      }
       unitySurfaceVisibility.state = true;
       service.onUnitySurfaceShown();
       AppLogger().info(
@@ -390,7 +421,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
         'deviceConnected=${currentReadyDevice() != null} '
         'ts=${DateTime.now().toIso8601String()}',
       );
-      await pageSwitcher.showFlutter();
+      if (!cutover) await pageSwitcher.showFlutter();
       unitySurfaceVisibility.state = false;
       AppLogger().info(
         '[BT-Sync] showFlutter done visit=${service.unityVisitCount} '
@@ -417,12 +448,11 @@ StoryBridgeService storyBridgeService(Ref ref) {
     onNextStoryAccepted: () {
       final lease = leaseCoordinator.currentLease;
       if (lease != null) {
-        deviceBridge.nextStory(
-          UnityDeviceVisit(
+        final visit = UnityDeviceVisit(
             sessionGeneration: lease.sessionGeneration,
             token: lease.token,
-          ),
-        );
+          );
+        if (deviceBridge.nextStory(visit)) host?.continueEntry(visit);
       }
     },
     onUnitySurfaceVisibilityChanged:
@@ -433,6 +463,7 @@ StoryBridgeService storyBridgeService(Ref ref) {
     listenToUnityMessages: false,
   );
   Future<void> syncBluetoothState(DeviceRuntimeSnapshot? device) {
+    if (cutover) return Future<void>.value();
     final connected = device != null;
     AppLogger().info(
       '[BT-Sync] Device facts snapshot '

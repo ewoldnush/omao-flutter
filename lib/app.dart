@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'bridges/unity_device/unity_device_bridge.dart';
 import 'bridges/unity_device/unity_communication_coordinator.dart';
 import 'bridges/unity_device/unity_preparation_lifecycle.dart';
+import 'bridges/unity_device/unity_host_visit_lifecycle.dart';
 import 'core/network/session_heartbeat.dart';
 import 'core/router/app_router.dart';
 import 'core/startup/startup_artifact_cleanup.dart';
@@ -59,7 +60,9 @@ class _OmaoAppState extends ConsumerState<OmaoApp> with WidgetsBindingObserver {
     ref.watch(storyAccountSyncProvider);
     ref.watch(unityDeviceBridgeProvider);
     ref.watch(unityDeviceCleanupTrackerProvider);
+    ref.watch(unityDeviceGrantLedgerProvider);
     ref.watch(unityDeviceCommunicationProvider);
+    ref.watch(unityHostVisitLifecycleProvider);
     ref.watch(unityPreparationLifecycleProvider);
     // Unity ready/config signals are broadcast and non-replayable. Keep the
     // story bridge listener alive independently from the story route.

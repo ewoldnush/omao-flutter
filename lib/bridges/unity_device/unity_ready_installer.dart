@@ -7,14 +7,12 @@ import 'device_ready_coordinator.dart';
 import 'unity_device_bridge.dart';
 
 /// Builds the executor's single sequencer before installing a confirmed ready.
-/// The idle classifier must be supplied by an integration with proven Device
-/// ownership facts; no target-only or pending-stop heuristic is assumed here.
+/// The Device state must continue to match the exact grant.
 final class UnityReadyInstaller {
   UnityReadyInstaller({required this.bridge, required this.preparations,
-      required bool Function(DeviceOutputGrant grant, DeviceOutputControlState state) isOwnIdleStopping,
       this.onReadyInstalled}) {
     _ready = DeviceReadyCoordinator(actions: preparations.actions, preparations: preparations,
-      isCurrent: bridge.isPreparationCurrent, isOwnIdleStopping: isOwnIdleStopping,
+      isCurrent: bridge.isPreparationCurrent,
       onReady: _install, onInvalidated: _invalidate);
   }
 
@@ -37,7 +35,7 @@ final class UnityReadyInstaller {
     if (!_sequencers.containsKey(grant.id)) {
       final sequencer = DeviceOutputSequencer(executor: executor,
         cleanupTracker: preparations.cleanupTracker,
-        nowMs: preparations.nowMs, isCurrent: bridge.isBindingCurrent,
+        nowMs: preparations.nowMs, isCurrent: bridge.isOutputBindingCurrent,
         stopTimeout: bridge.timeouts.stop, submitTimeout: bridge.timeouts.submit,
         onResult: (_, result) { if (!result.isAccepted) _ready.invalidate(grant); },
         onIdleRequired: (_) {}, onFailure: (_, __) => _ready.invalidate(grant));
@@ -54,7 +52,7 @@ final class UnityReadyInstaller {
   void _invalidate(DevicePreparationIdentity identity, DeviceOutputGrant grant) {
     _sequencers.remove(grant.id)?.dispose();
     if (!bridge.invalidateReady(identity, grant) && preparations.isConfirmedGrant(identity, grant)) {
-      preparations.cleanupTracker.release(grant);
+      preparations.grantLedger.endRoute(grant);
     }
   }
 }

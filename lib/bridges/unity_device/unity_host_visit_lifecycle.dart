@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/platform/native_bridge.dart';
 import '../../core/platform/unity_host_protocol.dart';
+import '../../core/session/session_lifecycle.dart';
 import 'story_unity_device_bridge.dart';
 import 'unity_communication_coordinator.dart';
 import 'unity_device_bridge.dart';
@@ -37,7 +40,9 @@ final class UnityHostVisitLifecycle {
       bridge.isCurrentOperation(entry.operation);
 
   /// Registers the startup deadline before starting any platform Future.
-  bool begin(UnityDeviceVisit visit) {
+  bool begin(UnityDeviceVisit visit) => _reduce(() => _begin(visit));
+
+  bool _begin(UnityDeviceVisit visit) {
     final operation = bridge.currentOperation;
     if (operation == null || !_sameVisit(operation.visit, visit)) return false;
     final previous = _entry;
@@ -79,11 +84,16 @@ final class UnityHostVisitLifecycle {
     final entry = _entry;
     if (entry == null || !_sameVisit(entry.operation.visit, visit) || !_current(entry)) return false;
     if (!await entry.handshake || !_current(entry)) return false;
+    var mayShow = false;
+    bridge.dispatchAsyncEvent(() {
+      mayShow = _current(entry) && communication.isStartupCurrent(entry.operation);
+    });
+    if (!mayShow) return false;
     try {
       await show(entry.entryId);
       var confirmed = false;
       bridge.dispatchAsyncEvent(() {
-        if (!_current(entry)) return;
+        if (!_current(entry) || !communication.isStartupCurrent(entry.operation)) return;
         confirmed = bridge.confirmShown(visit);
         if (confirmed) communication.deviceReadyChanged();
       });
@@ -101,7 +111,9 @@ final class UnityHostVisitLifecycle {
     }
   }
 
-  bool continueEntry(UnityDeviceVisit visit) {
+  bool continueEntry(UnityDeviceVisit visit) => _reduce(() => _continueEntry(visit));
+
+  bool _continueEntry(UnityDeviceVisit visit) {
     final entry = _entry;
     final operation = bridge.currentOperation;
     if (entry == null || entry.cancelled || operation == null ||
@@ -111,11 +123,39 @@ final class UnityHostVisitLifecycle {
     return true;
   }
 
-  bool end(UnityDeviceVisit visit) {
+  /// Explicit recovery may require a new native reservation when no token was
+  /// issued for the old attempt. The old Future keeps its original identity.
+  bool recover(UnityDeviceVisit visit) => _reduce(() => _recover(visit));
+
+  bool _recover(UnityDeviceVisit visit) {
+    final previous = _entry;
+    if (previous == null || !_sameVisit(previous.operation.visit, visit) || !_current(previous) ||
+        !communication.recover(previous.operation)) return false;
+    final entryId = communication.entryOperationId;
+    if (entryId == null) return false;
+    if (entryId != previous.entryId) {
+      previous.cancelled = true;
+      unawaited(_cancelNative(previous.entryId));
+      final replacement = _HostEntry(previous.operation, entryId);
+      _entry = replacement;
+      replacement.handshake = _handshake(replacement);
+    }
+    return true;
+  }
+
+  bool end(UnityDeviceVisit visit) => _reduce(() => _end(visit));
+
+  bool _end(UnityDeviceVisit visit) {
     final entry = _entry;
     if (entry == null || !_sameVisit(entry.operation.visit, visit)) return false;
     _cancel(entry);
     return true;
+  }
+
+  bool _reduce(bool Function() action) {
+    var result = false;
+    bridge.dispatchAsyncEvent(() { result = action(); });
+    return result;
   }
 
   void _cancel(_HostEntry entry) {
@@ -138,4 +178,32 @@ final class UnityHostVisitLifecycle {
       unawaited(_cancelNative(entry.entryId));
     }
   }
+
+  void observeSession(SessionSnapshot snapshot) {
+    final entry = _entry;
+    if (entry != null && (!snapshot.isActive || snapshot.generation != entry.operation.visit.sessionGeneration)) {
+      _cancel(entry);
+    }
+  }
+
+  void dispose() {
+    final entry = _entry;
+    if (entry != null) _cancel(entry);
+    communication.setHostLifecycleFaultHandler(null);
+  }
 }
+
+final unityHostNativeBridgeProvider = Provider<NativeBridge>((ref) => NativeBridge());
+
+/// Application-owned host identities survive Story data and route rebuilds.
+final unityHostVisitLifecycleProvider = Provider<UnityHostVisitLifecycle>((ref) {
+  final bridge = ref.read(unityDeviceBridgeProvider);
+  final communication = ref.read(unityDeviceCommunicationProvider);
+  final native = ref.read(unityHostNativeBridgeProvider);
+  final lifecycle = UnityHostVisitLifecycle(bridge: bridge, communication: communication,
+    handshake: native.beginUnityVisit, show: native.showUnityVisit, cancel: native.cancelUnityVisit);
+  final subscription = ref.read(sessionLifecycleProvider).changes.listen(
+    (snapshot) => bridge.dispatchAsyncEvent(() => lifecycle.observeSession(snapshot)));
+  ref.onDispose(() { unawaited(subscription.cancel()); lifecycle.dispose(); });
+  return lifecycle;
+});

@@ -4,6 +4,7 @@ import 'dart:collection';
 import '../../core/logging/app_logger.dart';
 import '../../features/device/application/control/device_control_actions.dart';
 import '../../features/device/application/control/device_control_target.dart';
+import 'device_grant_ledger.dart';
 
 enum DeviceCleanupCallStatus { pending, completed, failed }
 
@@ -41,19 +42,30 @@ final class DeviceReleaseObservation {
 final class DeviceCleanupTracker {
   DeviceCleanupTracker({required this.actions, required this.nowMs,
       required this.onChanged, this.timeout = const Duration(seconds: 2),
+      this.recoveryTimeout = const Duration(seconds: 2),
       this.dispatch = _directCleanupDispatch});
 
   final DeviceControlActions actions;
   final int Function() nowMs;
   final void Function() onChanged;
   final Duration timeout;
+  final Duration recoveryTimeout;
   final void Function(void Function()) dispatch;
   final Map<DeviceOutputRequest, DeviceCancelObservation> _cancels = HashMap.identity();
   final Map<DeviceOutputGrantId, DeviceReleaseObservation> _releases = HashMap.identity();
   final Set<DeviceSignalControlTarget> _unsafeSessions = {};
   bool _disposed = false;
+  DeviceGrantLedger? _grantLedger;
 
-  DeviceCancelObservation cancel(DeviceOutputRequest request, DeviceSignalControlTarget target) {
+  /// One ledger per app-lifetime cleanup owner, shared by all preparations.
+  DeviceGrantLedger get grantLedger => _grantLedger ??= DeviceGrantLedger(
+    actions: actions, nowMs: nowMs, onChanged: _notify, dispatch: dispatch,
+    releaseTimeout: timeout,
+    recoveryTimeout: recoveryTimeout,
+  );
+
+  DeviceCancelObservation cancel(DeviceOutputRequest request, DeviceSignalControlTarget target,
+      {void Function(DeviceOutputGrant grant)? onLateGrant}) {
     if (_disposed) throw StateError('Cleanup tracker is disposed');
     final existing = _cancels[request];
     if (existing != null) {
@@ -64,13 +76,22 @@ final class DeviceCleanupTracker {
     _cancels[request] = record;
     record._timer = Timer(timeout, () => dispatch(() => _cancelDeadline(record)));
     // Keep observing the original result even if cancellation times out or
-    // reports alreadyCompleted. A late grant is released by its exact id.
+    // reports alreadyCompleted. A supplied handler owns late-grant cleanup.
     unawaited(Future<DeviceOutputGrantResult>.sync(() => request.result).then((result) => dispatch(() {
-      if (result is DeviceOutputGranted && result.grant.owner == DeviceOutputOwner.story &&
-          result.grant.target == target) {
-        release(result.grant);
+      try {
+        if (result is DeviceOutputGranted && result.grant.owner == DeviceOutputOwner.story &&
+            result.grant.target == target) {
+          if (onLateGrant != null) {
+            onLateGrant(result.grant);
+          } else {
+            release(result.grant);
+          }
+        }
+      } catch (error, stack) {
+        AppLogger().error('[UnityDevice] late grant cleanup failed', error: error, stackTrace: stack);
+      } finally {
+        requestResultSettled(request);
       }
-      requestResultSettled(request);
     }), onError: (Object error, StackTrace stack) => dispatch(() {
       requestResultSettled(request);
     })));
@@ -241,6 +262,7 @@ final class DeviceCleanupTracker {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _grantLedger?.dispose();
     for (final record in _cancels.values) { record._timer?.cancel(); }
     for (final record in _releases.values) {
       record._timer?.cancel();

@@ -76,6 +76,28 @@ void main() {
     expect(branch.binding, same(old.binding));
   });
 
+  test('bridge.dispatch.queued-scope.drops-only-invalid-branch', () {
+    final first = _device('a', 1, {WaveformChannel.swing});
+    final second = _device('b', 1, {WaveformChannel.swing});
+    final replacement = _device('a', 2, {WaveformChannel.swing});
+    final active = <UnityOutputBinding>{first.binding, second.binding};
+    final dispatch = DeviceOutputDispatch.capture(
+      signal: UnitySignal.parse({'swing': 30, 'delayMs': 20, 'durationMs': 30}, 100)!,
+      snapshot: UnityOutputBindingSnapshot(dartReceivedAtMs: 100, bindings: active),
+      executors: {first.binding.grant.id: first.executor, second.binding.grant.id: second.executor},
+      isCurrent: active.contains,
+    );
+    active..remove(first.binding)..add(replacement.binding);
+    expect(dispatch.branches, hasLength(2));
+    expect(dispatch.branches.first.frameEligibility(nowMs: 120, isCurrent: active.contains),
+      DeviceFrameEligibility.invalid);
+    expect(dispatch.branches.last.frameEligibility(nowMs: 120, isCurrent: active.contains),
+      DeviceFrameEligibility.ready);
+    expect(dispatch.branches.map((branch) => branch.binding), isNot(contains(replacement.binding)));
+    expect(dispatch.branches.last.frameEligibility(nowMs: 150, isCurrent: active.contains),
+      DeviceFrameEligibility.expired);
+  });
+
   test('bridge.dispatch.idle.registers-per-fixed-executor', () {
     final first = _device('a', 1, {WaveformChannel.swing});
     final second = _device('b', 1, {WaveformChannel.vibration});

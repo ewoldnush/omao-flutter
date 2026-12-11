@@ -13,6 +13,12 @@ import 'package:omao_app/core/platform/unity_bridge.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
 import 'package:omao_app/core/router/app_router.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/platform/native_bridge.dart';
+import 'package:omao_app/core/platform/unity_host_protocol.dart';
+import 'package:omao_app/bridges/unity_device/unity_device_bridge.dart';
+import 'package:omao_app/bridges/unity_device/unity_device_observation.dart';
+import 'package:omao_app/bridges/unity_device/unity_communication_coordinator.dart';
+import 'package:omao_app/bridges/unity_device/unity_host_visit_lifecycle.dart';
 import 'package:omao_app/core/storage/user_storage_service.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
@@ -42,6 +48,213 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(unityChannel, null);
+  });
+
+  test('story.host-cutover.lease-owns-exact-native-entry', () async {
+    final account = SessionLifecycle()..beginSession('story-user');
+    final actions = _StoryRecordingActions();
+    final native = _StoryNativeHost();
+    final bridge = UnityDeviceBridge(clock: StopwatchUnityDeviceClock(),
+      isActiveSession: account.isActiveGeneration);
+    final communication = UnityCommunicationCoordinator(bridge: bridge,
+      nowMs: () => bridge.clock.elapsedMilliseconds,
+      submit: (envelope) async => UnityHostSubmissionResult(
+        hostVisitToken: envelope.hostVisitToken, availabilityRevision: envelope.availabilityRevision,
+        attemptId: envelope.attemptId, status: UnityHostSubmissionStatus.queued));
+    final container = ProviderContainer(overrides: [
+      sessionLifecycleProvider.overrideWithValue(account),
+      deviceControlActionsProvider.overrideWithValue(actions),
+      deviceConnectionRuntimeCatalogProvider.overrideWithValue(const _StoryRuntimeCatalog([])),
+      unityDeviceObservationsProvider.overrideWithValue(const []),
+      unityDeviceBridgeProvider.overrideWithValue(bridge),
+      unityDeviceCommunicationProvider.overrideWithValue(communication),
+      unityDeviceIngressCutoverProvider.overrideWithValue(true),
+      unityHostNativeBridgeProvider.overrideWithValue(native),
+    ]);
+    addTearDown(() { container.dispose(); account.dispose(); });
+    final owner = container.read(storyControlLeaseCoordinatorProvider);
+    final lease = await owner.acquire();
+    expect(lease, isNotNull);
+    expect(native.handshakes.keys, ['1:1:1']);
+    expect(actions.acquisitions, isEmpty);
+    native.handshakes['1:1:1']!.complete(const UnityHostHandshake(
+      entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: false));
+    await container.pump();
+    final host = container.read(unityHostVisitLifecycleProvider);
+    final visit = UnityDeviceVisit(sessionGeneration: lease!.sessionGeneration, token: lease.token);
+    final showing = host.showVisit(visit);
+    await container.pump();
+    expect(native.shows.keys, ['1:1:1']);
+    expect(await owner.release(lease.token, reason: 'test-exit'), isTrue);
+    expect(bridge.visit, isNull);
+    expect(native.cancellations, contains('1:1:1'));
+    native.shows['1:1:1']!.complete();
+    expect(await showing, isFalse);
+    expect(bridge.shown, isFalse);
+  });
+
+  test('story.host-cutover.native-exit.reentrant-new-visit-survives-without-service', () async {
+    final account = SessionLifecycle()..beginSession('story-user');
+    final actions = _StoryRecordingActions();
+    final native = _StoryNativeHost();
+    final transport = UnityBridge();
+    final bridge = UnityDeviceBridge(clock: StopwatchUnityDeviceClock(),
+      isActiveSession: account.isActiveGeneration);
+    final communication = UnityCommunicationCoordinator(bridge: bridge,
+      nowMs: () => bridge.clock.elapsedMilliseconds,
+      submit: (envelope) async => UnityHostSubmissionResult(
+        hostVisitToken: envelope.hostVisitToken, availabilityRevision: envelope.availabilityRevision,
+        attemptId: envelope.attemptId, status: UnityHostSubmissionStatus.queued));
+    final container = ProviderContainer(overrides: [
+      sessionLifecycleProvider.overrideWithValue(account),
+      deviceControlActionsProvider.overrideWithValue(actions),
+      deviceConnectionRuntimeCatalogProvider.overrideWithValue(const _StoryRuntimeCatalog([])),
+      unityDeviceObservationsProvider.overrideWithValue(const []),
+      unityDeviceBridgeProvider.overrideWithValue(bridge),
+      unityDeviceCommunicationProvider.overrideWithValue(communication),
+      unityDeviceIngressCutoverProvider.overrideWithValue(true),
+      unityHostNativeBridgeProvider.overrideWithValue(native),
+    ]);
+    final owner = container.read(storyControlLeaseCoordinatorProvider);
+    final first = (await owner.acquire())!;
+    native.handshakes['1:1:1']!.complete(const UnityHostHandshake(
+      entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: false));
+    await container.pump();
+    final host = container.read(unityHostVisitLifecycleProvider);
+    final showing = host.showVisit(UnityDeviceVisit(sessionGeneration: first.sessionGeneration, token: first.token));
+    await container.pump();
+    var exits = 0;
+    final exitBridge = _ReentrantExitBridge(bridge, () {
+      if (owner.currentLease?.token != first.token) return;
+      unawaited(owner.release(first.token, reason: 'page-exit'));
+      unawaited(owner.acquire());
+    });
+    final coordinator = StoryUnitySyncCoordinator(unityBridge: transport, storyBridgeService: null,
+      storyControlLeaseCoordinator: owner, unityDeviceBridge: exitBridge, sessionLifecycle: account,
+      pendingBuffer: StoryUnityPendingMessageBuffer(), onRequestExit: () => exits++);
+    addTearDown(() async {
+      await coordinator.dispose();
+      container.dispose();
+      transport.dispose();
+      account.dispose();
+    });
+    await _emitUnityMessage(TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
+      const UnityMessage(type: UnityToFlutterMessages.requestExit));
+    await _flush();
+    final current = owner.currentLease;
+    expect(current, isNotNull);
+    expect(current!.token, isNot(first.token));
+    expect(bridge.visit?.token, current.token);
+    expect(native.cancellations, contains('1:1:1'));
+    expect(native.cancellations, isNot(contains('1:2:2')));
+    expect(exits, 0);
+    native.shows['1:1:1']!.complete();
+    expect(await showing, isFalse);
+    expect(bridge.visit?.token, current.token);
+    expect(native.cancellations, isNot(contains('1:2:2')));
+    await _emitUnityMessage(TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
+      const UnityMessage(type: UnityToFlutterMessages.requestExit));
+    await _flush();
+    expect(owner.currentLease, isNull);
+    expect(bridge.visit, isNull);
+    expect(native.cancellations, contains('1:2:2'));
+    expect(exits, 1);
+  });
+
+  test('story.host-cutover.show-uses-reserved-native-entry', () async {
+    SharedPreferences.setMockInitialValues(const {});
+    const nativeChannel = MethodChannel('com.omao/native');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final nativeCalls = <String>[];
+    messenger.setMockMethodCallHandler(nativeChannel, (call) async {
+      nativeCalls.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(nativeChannel, null));
+    final native = _StoryNativeHost();
+    final actions = _StoryRecordingActions();
+    final bridge = UnityDeviceBridge(clock: StopwatchUnityDeviceClock());
+    final communication = UnityCommunicationCoordinator(bridge: bridge,
+      nowMs: () => bridge.clock.elapsedMilliseconds,
+      submit: (envelope) async => UnityHostSubmissionResult(
+        hostVisitToken: envelope.hostVisitToken, availabilityRevision: envelope.availabilityRevision,
+        attemptId: envelope.attemptId, status: UnityHostSubmissionStatus.queued));
+    final harness = await _StorageTransitionHarness.create(additionalOverrides: [
+      deviceControlActionsProvider.overrideWithValue(actions),
+      deviceConnectionRuntimeCatalogProvider.overrideWithValue(const _StoryRuntimeCatalog([])),
+      unityDeviceObservationsProvider.overrideWithValue(const []),
+      unityDeviceBridgeProvider.overrideWithValue(bridge),
+      unityDeviceCommunicationProvider.overrideWithValue(communication),
+      unityDeviceIngressCutoverProvider.overrideWithValue(true),
+      unityHostNativeBridgeProvider.overrideWithValue(native),
+    ]);
+    addTearDown(harness.dispose);
+    harness.lifecycle.beginSession('story-user');
+    final owner = harness.container.read(storyControlLeaseCoordinatorProvider);
+    final lease = await owner.acquire();
+    expect(lease, isNotNull);
+    native.handshakes['1:1:1']!.complete(const UnityHostHandshake(
+      entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: false));
+    await _flush();
+    final service = harness.container.read(storyBridgeServiceProvider);
+    final showing = service.showStoryMenu();
+    await _flush();
+    expect(native.shows.keys, ['1:1:1']);
+    expect(nativeCalls, contains('initUnityEngine'));
+    expect(nativeCalls, isNot(contains('switchToUnity')));
+    native.shows['1:1:1']!.complete();
+    await showing;
+    expect(bridge.shown, isTrue);
+    final entering = service.enterScene(characterId: 'role', sceneId: 'scene', storyId: 'story');
+    await _flush();
+    native.shows['1:1:1']!.complete();
+    await entering;
+    expect(harness.sentTypes, contains(FlutterToUnityMessages.enterScene));
+    expect(harness.sentTypes, isNot(contains(FlutterToUnityMessages.bluetoothState)));
+    expect(harness.sentTypes, isNot(contains(FlutterToUnityMessages.bluetoothToggle)));
+    await owner.release(lease!.token, reason: 'test-exit');
+  });
+
+  test('story.host-cutover.account-switch.cancels-only-old-entry', () async {
+    final account = SessionLifecycle()..beginSession('first');
+    final actions = _StoryRecordingActions();
+    final native = _StoryNativeHost();
+    final bridge = UnityDeviceBridge(clock: StopwatchUnityDeviceClock(),
+      isActiveSession: account.isActiveGeneration);
+    final communication = UnityCommunicationCoordinator(bridge: bridge,
+      nowMs: () => bridge.clock.elapsedMilliseconds,
+      submit: (envelope) async => UnityHostSubmissionResult(
+        hostVisitToken: envelope.hostVisitToken, availabilityRevision: envelope.availabilityRevision,
+        attemptId: envelope.attemptId, status: UnityHostSubmissionStatus.queued));
+    final container = ProviderContainer(overrides: [
+      sessionLifecycleProvider.overrideWithValue(account),
+      deviceControlActionsProvider.overrideWithValue(actions),
+      deviceConnectionRuntimeCatalogProvider.overrideWithValue(const _StoryRuntimeCatalog([])),
+      unityDeviceObservationsProvider.overrideWithValue(const []),
+      unityDeviceBridgeProvider.overrideWithValue(bridge),
+      unityDeviceCommunicationProvider.overrideWithValue(communication),
+      unityDeviceIngressCutoverProvider.overrideWithValue(true),
+      unityHostNativeBridgeProvider.overrideWithValue(native),
+    ]);
+    addTearDown(() { container.dispose(); account.dispose(); });
+    final owner = container.read(storyControlLeaseCoordinatorProvider);
+    final old = await owner.acquire();
+    expect(old, isNotNull);
+    account.beginSession('second');
+    expect(native.cancellations, contains('1:1:1'));
+    final current = await owner.acquire();
+    expect(current, isNotNull);
+    expect(native.handshakes.keys, ['1:1:1', '2:2:2']);
+    native.handshakes['1:1:1']!.complete(const UnityHostHandshake(
+      entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: false));
+    await container.pump();
+    expect(bridge.visit?.sessionGeneration, current!.sessionGeneration);
+    expect(native.cancellations, isNot(contains('2:2:2')));
+    native.handshakes['2:2:2']!.complete(const UnityHostHandshake(
+      entryOperationId: '2:2:2', hostVisitToken: 8, canRelay: false));
+    await container.pump();
+    expect(communication.entryOperationId, '2:2:2');
+    await owner.release(current.token, reason: 'test-exit');
   });
 
   test('story.target-policy.rejects-ambiguous-ready-devices', () {
@@ -1025,6 +1238,49 @@ DeviceRuntimeSnapshot _readyStoryDevice(
   isOutputAvailable: true,
   product: product,
 );
+
+final class _ReentrantExitBridge implements StoryUnityDeviceBridge {
+  _ReentrantExitBridge(this.delegate, this.onEnd);
+  final StoryUnityDeviceBridge delegate;
+  final void Function() onEnd;
+  @override
+  bool beginVisit(UnityDeviceVisit visit) => delegate.beginVisit(visit);
+  @override
+  bool confirmShown(UnityDeviceVisit visit) => delegate.confirmShown(visit);
+  @override
+  bool nextStory(UnityDeviceVisit visit) => delegate.nextStory(visit);
+  @override
+  bool requestResync(UnityDeviceVisit visit) => delegate.requestResync(visit);
+  @override
+  bool endVisit(UnityDeviceVisit visit) {
+    final result = delegate.endVisit(visit);
+    onEnd();
+    return result;
+  }
+  @override
+  bool get connected => delegate.connected;
+  @override
+  bool get playbackEnabled => delegate.playbackEnabled;
+}
+
+final class _StoryNativeHost extends NativeBridge {
+  final handshakes = <String, Completer<UnityHostHandshake>>{};
+  final shows = <String, Completer<void>>{};
+  final cancellations = <String>[];
+
+  @override
+  Future<UnityHostHandshake> beginUnityVisit(String entryOperationId) =>
+      (handshakes[entryOperationId] = Completer<UnityHostHandshake>()).future;
+
+  @override
+  Future<void> showUnityVisit(String entryOperationId) =>
+      (shows[entryOperationId] = Completer<void>()).future;
+
+  @override
+  Future<void> cancelUnityVisit(String entryOperationId) async {
+    cancellations.add(entryOperationId);
+  }
+}
 
 class _StoryRuntimeCatalog implements DeviceConnectionRuntimeCatalog {
   const _StoryRuntimeCatalog(this.devices);

@@ -222,7 +222,7 @@ object UnityChannelHost {
 
     fun getLastFlutterMessageJson(): String? = lastFlutterMessageJson
 
-    private fun handleNativeMethodCall(call: MethodCall, result: MethodChannel.Result) {
+    internal fun handleNativeMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "beginUnityVisit" -> {
                 val entry = call.argument<String>("entryOperationId")

@@ -105,9 +105,12 @@ class StoryUnitySyncCoordinator {
       // requestExit means Flutter is already becoming visible; do not leave
       // the old service/session or route stranded because of that failure.
       try {
-        await _storyControlLeaseCoordinator.releaseCurrent(
-          reason: 'unity-request-exit',
-        );
+        if (lease != null) {
+          await _storyControlLeaseCoordinator.release(
+            lease.token,
+            reason: 'unity-request-exit',
+          );
+        }
       } catch (error, stackTrace) {
         AppLogger().error(
           '[StorySync] requestExit control release failed '

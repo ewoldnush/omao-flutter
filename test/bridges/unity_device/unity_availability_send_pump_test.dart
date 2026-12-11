@@ -7,6 +7,35 @@ import 'package:omao_app/bridges/unity_device/unity_device_availability_publishe
 import 'package:omao_app/core/platform/unity_host_protocol.dart';
 
 void main() {
+  test('bridge.availability.stale-ack-timer.ignores-completed-attempt', () {
+    fakeAsync((time) {
+      var now = 0;
+      final events = <void Function()>[];
+      final faults = <UnityHostStateEnvelope>[];
+      final publisher = UnityDeviceAvailabilityPublisher();
+      final completion = Completer<UnityHostSubmissionResult>();
+      late UnityHostStateEnvelope sent;
+      final pump = UnityAvailabilitySendPump(publisher: publisher,
+        nowMs: () => now, dispatch: events.add, onDeliveryUnknown: faults.add,
+        submit: (envelope) { sent = envelope; return completion.future; });
+      publisher.record(sessionGeneration: 1, visitToken: 1, playbackGeneration: 1,
+        connected: true, enabled: true, gateGeneration: 1, canAcceptStart: true,
+        reason: UnityAvailabilityReason.playback);
+      pump.bindHost(sessionGeneration: 1, visitToken: 1, hostVisitToken: 4, closedSyncGeneration: 1);
+      time.elapse(const Duration(seconds: 2));
+      completion.complete(UnityHostSubmissionResult(hostVisitToken: sent.hostVisitToken,
+        availabilityRevision: sent.availabilityRevision, attemptId: sent.attemptId,
+        status: UnityHostSubmissionStatus.queued));
+      time.flushMicrotasks();
+      expect(events, hasLength(2));
+      events.removeLast()();
+      now = 2000;
+      events.removeAt(0)();
+      expect(faults, isEmpty);
+      expect(pump.inFlightCount, 0);
+    });
+  });
+
   test('bridge.availability.slots.bound-pending-and-preserve-timeout', () {
     fakeAsync((async) {
       final publisher = UnityDeviceAvailabilityPublisher();

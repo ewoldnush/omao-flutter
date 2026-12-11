@@ -500,7 +500,7 @@ final class UnityChannelBridge: NSObject {
     }
   }
 
-  private func handleNativeMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  func handleNativeMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       switch call.method {

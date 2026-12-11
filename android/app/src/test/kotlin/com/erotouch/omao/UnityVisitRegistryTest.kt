@@ -3,9 +3,21 @@ package com.erotouch.omao
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 class UnityVisitRegistryTest {
+    @Test
+    fun reservedVisitHasStableTokenBeforeDisplayActivation() {
+        val registry = UnityVisitRegistry()
+        val reserved = registry.begin("1:1:1")
+        assertNotNull(reserved)
+        assertNull(registry.activeVisit())
+        assertEquals(reserved, registry.pendingVisit())
+        assertEquals(reserved, registry.begin("1:1:1"))
+        assertEquals(reserved, registry.activate("1:1:1"))
+    }
+
     @Test
     fun repeatedEntryKeepsTokenAcrossActivation() {
         val registry = UnityVisitRegistry()

@@ -6,6 +6,7 @@ import '../../features/device/application/control/device_control_target.dart';
 import '../../features/device/application/control/device_target_provider.dart';
 import 'compat/device_session_capability_adapter.dart';
 import 'device_cleanup_tracker.dart';
+import 'device_grant_ledger.dart';
 import 'story_unity_device_bridge.dart';
 
 /// Identity of one attempt, scoped to a visit and an exact physical session.
@@ -74,6 +75,7 @@ final class DevicePreparationCoordinator {
   final int Function() nowMs;
   final void Function(DevicePreparationEvent event) onEvent;
   final DeviceCleanupTracker cleanupTracker;
+  DeviceGrantLedger get grantLedger => cleanupTracker.grantLedger;
   final Duration timeout;
   final void Function(void Function()) dispatch;
   final Map<_PreparationKey, _Preparation> _operations = {};
@@ -122,9 +124,9 @@ final class DevicePreparationCoordinator {
         target is! DeviceTargetAvailable ||
         target.target.logicalDeviceId != identity.logicalDeviceId ||
         target.target.connectionSessionId != identity.connectionSessionId) return;
-    if (cleanupTracker.isIsolated(target.target)) return;
+    if (cleanupTracker.isIsolated(target.target) || grantLedger.isIsolated(target.target)) return;
     final hasOtherPreparation = _operations.values.any((other) =>
-        !identical(other, operation) && !other.terminal && other.request != null &&
+        !identical(other, operation) && (!other.terminal || other.terminating) && other.request != null &&
         other.identity.logicalDeviceId == identity.logicalDeviceId &&
         other.identity.connectionSessionId == identity.connectionSessionId);
     if (hasOtherPreparation) return;
@@ -186,15 +188,22 @@ final class DevicePreparationCoordinator {
     if (operation == null || operation.terminal) return false;
     operation.terminal = true;
     operation.timer?.cancel();
-    _cancelRequest(operation);
-    final grant = operation.grant;
-    if (grant != null) _releaseGrant(operation, grant);
-    _emit(DevicePreparationCancelled(identity));
+    operation.terminating = true;
+    try {
+      // Remove eligibility before Device cancellation can emit state changes.
+      _emit(DevicePreparationCancelled(identity));
+      _cancelRequest(operation);
+      final grant = operation.grant;
+      if (grant != null) _releaseGrant(operation, grant);
+    } finally {
+      operation.terminating = false;
+    }
     return true;
   }
 
   /// Cancels preparations belonging only to the supplied account and visit.
   void cancelVisit(UnityDeviceVisit visit) {
+    grantLedger.endVisit(visit);
     final operations = _operations.values.toList(growable: false);
     for (final operation in operations) {
       final owner = operation.identity.visit;
@@ -215,10 +224,16 @@ final class DevicePreparationCoordinator {
     if (operation.terminal || nowMs() < operation.identity.deadlineMs) return false;
     operation.terminal = true;
     operation.timer?.cancel();
-    _cancelRequest(operation);
-    final grant = operation.grant;
-    if (grant != null) _releaseGrant(operation, grant);
-    _emit(DevicePreparationTimeout(operation.identity));
+    operation.terminating = true;
+    try {
+      // The timeout event clears the pending route before cleanup side effects.
+      _emit(DevicePreparationTimeout(operation.identity));
+      _cancelRequest(operation);
+      final grant = operation.grant;
+      if (grant != null) _releaseGrant(operation, grant);
+    } finally {
+      operation.terminating = false;
+    }
     return true;
   }
 
@@ -229,18 +244,21 @@ final class DevicePreparationCoordinator {
   }
 
   void _result(_Preparation operation, DeviceOutputGrantResult result) {
-    final expired = _expireIfDue(operation);
-    if (operation.terminal || expired) {
-      if (result is DeviceOutputGranted) _releaseGrant(operation, result.grant);
-      final request = operation.request;
-      if (request != null) cleanupTracker.requestResultSettled(request);
-      return;
-    }
     if (result is DeviceOutputGranted &&
         (result.grant.owner != DeviceOutputOwner.story ||
             result.grant.target.logicalDeviceId != operation.identity.logicalDeviceId ||
             result.grant.target.connectionSessionId != operation.identity.connectionSessionId)) {
       _failure(operation, StateError('Grant does not match preparation identity'), StackTrace.current);
+      return;
+    }
+    if (result is DeviceOutputGranted) {
+      grantLedger.register(operation.identity.visit, result.grant);
+    }
+    final expired = _expireIfDue(operation);
+    if (operation.terminal || expired) {
+      if (result is DeviceOutputGranted) _releaseGrant(operation, result.grant);
+      final request = operation.request;
+      if (request != null) cleanupTracker.requestResultSettled(request);
       return;
     }
     operation.resultReceived = true;
@@ -287,7 +305,7 @@ final class DevicePreparationCoordinator {
     cleanupTracker.cancel(request, DeviceSignalControlTarget(
       logicalDeviceId: operation.identity.logicalDeviceId,
       connectionSessionId: operation.identity.connectionSessionId,
-    ));
+    ), onLateGrant: (grant) => _releaseGrant(operation, grant));
   }
 
   void _releaseGrant(_Preparation operation, DeviceOutputGrant grant) {
@@ -295,7 +313,8 @@ final class DevicePreparationCoordinator {
         grant.target.logicalDeviceId != operation.identity.logicalDeviceId ||
         grant.target.connectionSessionId != operation.identity.connectionSessionId ||
         !operation.releasedGrantIds.add(grant.id)) return;
-    cleanupTracker.release(grant);
+    grantLedger.register(operation.identity.visit, grant);
+    grantLedger.endRoute(grant);
   }
 
   static void _logFailure(Object error, StackTrace stack) {
@@ -314,5 +333,6 @@ final class _Preparation {
   bool cancelStarted = false;
   final Set<DeviceOutputGrantId> releasedGrantIds = {};
   bool terminal = false;
+  bool terminating = false;
   bool confirmed = false;
 }

@@ -12,6 +12,7 @@ import 'story_unity_device_bridge.dart';
 import 'compat/device_session_capability_adapter.dart';
 import 'device_preparation_coordinator.dart';
 import 'device_cleanup_tracker.dart';
+import 'device_grant_ledger.dart';
 import 'device_output_executor.dart';
 import 'device_output_dispatch.dart';
 import 'unity_ready_output.dart';
@@ -40,6 +41,7 @@ final class UnityDeviceTimeouts {
     this.startup = const Duration(seconds: 30),
     this.preparation = const Duration(seconds: 10),
     this.cleanup = const Duration(seconds: 2),
+    this.authorizationObservationRecovery = const Duration(seconds: 2),
     this.submit = const Duration(seconds: 2),
     this.stop = const Duration(seconds: 2),
     this.ack = const Duration(seconds: 2),
@@ -49,6 +51,7 @@ final class UnityDeviceTimeouts {
   final Duration startup;
   final Duration preparation;
   final Duration cleanup;
+  final Duration authorizationObservationRecovery;
   final Duration submit;
   final Duration stop;
   final Duration ack;
@@ -208,14 +211,17 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
     this.timeouts = const UnityDeviceTimeouts(),
     bool Function(int generation)? isActiveSession,
     List<UnityDeviceObservation> Function()? readDeviceObservations,
+    Map<String, int> Function()? readCatalogSessions,
   }) : _isActiveSession = isActiveSession,
-       _readDeviceObservations = readDeviceObservations;
+       _readDeviceObservations = readDeviceObservations,
+       _readCatalogSessions = readCatalogSessions;
 
   final UnityDeviceClock clock;
   final UnityDeviceAvailabilityPublisher availabilityPublisher = UnityDeviceAvailabilityPublisher();
   final UnityDeviceTimeouts timeouts;
   final bool Function(int generation)? _isActiveSession;
   final List<UnityDeviceObservation> Function()? _readDeviceObservations;
+  final Map<String, int> Function()? _readCatalogSessions;
   UnityDeviceVisit? _visit;
   UnityDeviceVisit? _latestVisit;
   int _invalidatedSessionGeneration = 0;
@@ -256,7 +262,9 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
   int? get startupDeadlineMs => _startupDeadlineMs;
   bool get shown => _shown;
   bool get connected => _visit != null && _readyOutputs.values.any(
-    (output) => output.executor.isUsable && !(_cleanupTracker?.isIsolated(output.grant.target) ?? true),
+    (output) => output.executor.isUsable &&
+        !(_cleanupTracker?.isIsolated(output.grant.target) ?? true) &&
+        !(_cleanupTracker?.grantLedger.isIsolated(output.grant.target) ?? true),
   );
   bool get playbackEnabled => _playbackEnabled;
   bool get entryIntent => _entryIntent;
@@ -278,6 +286,36 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
         connectionSessionId: value.connectionSessionId,
       )));
   bool isBindingCurrent(UnityOutputBinding binding) => _bindings.contains(binding);
+
+  /// Rechecks a captured branch without selecting a replacement target.
+  bool isOutputBindingCurrent(UnityOutputBinding binding) {
+    final currentVisit = _visit;
+    if (currentVisit == null ||
+        (_isActiveSession != null && !_isActiveSession(currentVisit.sessionGeneration)) ||
+        !_bindings.contains(binding)) return false;
+    final ready = _readyOutputs[binding.grant.target.key];
+    if (ready == null || !identical(ready.grant.id, binding.grant.id) ||
+        !_readyCurrentForIngress(ready)) return false;
+    return _bindings.contains(binding);
+  }
+
+  bool _readyCurrentForIngress(UnityReadyOutput ready) {
+    if (!ready.executor.isUsable || !_matches(ready.identity.visit)) return false;
+    final latest = _cleanupTracker?.grantLedger.currentState(ready.grant.target);
+    if (latest == null || latest.revision < ready.revision || !latest.isActive(ready.grant) ||
+        (_cleanupTracker?.isIsolated(ready.grant.target) ?? true) ||
+        (_cleanupTracker?.grantLedger.isIsolated(ready.grant.target) ?? true)) return false;
+    if (!isPreparationCurrent(ready.identity, ready.executor.capability) ||
+        !identical(_readyOutputs[ready.grant.target.key], ready) ||
+        (_isActiveSession != null && !_isActiveSession(ready.identity.visit.sessionGeneration))) {
+      return false;
+    }
+    final rechecked = _cleanupTracker?.grantLedger.currentState(ready.grant.target);
+    return rechecked != null && rechecked.revision >= ready.revision &&
+        rechecked.isActive(ready.grant) &&
+        !(_cleanupTracker?.isIsolated(ready.grant.target) ?? true) &&
+        !(_cleanupTracker?.grantLedger.isIsolated(ready.grant.target) ?? true);
+  }
 
   /// Checks the exact session and copied capability again at confirmation.
   bool isPreparationCurrent(
@@ -314,7 +352,8 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
   }
 
   bool isCurrentOperation(UnityDeviceOperationIdentity identity) =>
-      _matches(identity.visit) && identity.entryGeneration == _entryGeneration;
+      _matches(identity.visit) && identity.entryGeneration == _entryGeneration &&
+      (_isActiveSession == null || _isActiveSession(identity.visit.sessionGeneration));
 
   /// The sole synchronous mutation boundary. Side effects introduced later
   /// must return here with their captured operation identity.
@@ -322,6 +361,10 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
     final previousVisit = _visit;
     final outer = _reductionDepth++ == 0;
     try {
+      if (outer && event is! _CatalogSessionsEvent) {
+        final sessions = _readCatalogSessions?.call();
+        if (sessions != null) _observeCatalogSessions(sessions);
+      }
       final result = _reduceEvent(event);
       if (outer && result && (event is _VisitEvent || event is _SessionEvent ||
           event is _DeviceObservationsEvent)) {
@@ -720,12 +763,15 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
       DeviceOutputExecutor executor, DeviceOutputControlState state,
       DevicePreparationCoordinator preparations) {
     final tracker = _cleanupTracker;
+    final latest = preparations.grantLedger.currentState(grant.target);
     if (tracker == null || !identical(tracker, preparations.cleanupTracker) ||
         !preparations.isConfirmedGrant(identity, grant) ||
         grant.owner != DeviceOutputOwner.story || !state.isActive(grant) ||
+        (latest != null && latest.revision >= state.revision && !latest.isActive(grant)) ||
         state.revision < 0 || !executor.isUsable || !executor.hasSequencer ||
         !identical(executor.grant.id, grant.id) || executor.grant.target != grant.target ||
-        !isPreparationCurrent(identity, executor.capability) || tracker.isIsolated(grant.target)) {
+        !isPreparationCurrent(identity, executor.capability) || tracker.isIsolated(grant.target) ||
+        preparations.grantLedger.isIsolated(grant.target)) {
       return false;
     }
     final previous = _readyOutputs[grant.target.key];
@@ -735,7 +781,7 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
           (identical(previous.grant.id, grant.id) && !identical(previous.executor, executor))) return false;
       if (!identical(previous.grant.id, grant.id)) {
         _dropReady(previous);
-        if (tracker.isIsolated(grant.target)) return false;
+        if (tracker.isIsolated(grant.target) || preparations.grantLedger.isIsolated(grant.target)) return false;
       }
     }
     final output = UnityReadyOutput(
@@ -793,7 +839,7 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
     }
     _maybeCancelEntryIntent();
     output.executor.invalidate();
-    _cleanupTracker?.release(output.grant, baselineRevision: output.revision);
+    _cleanupTracker?.grantLedger.endRoute(output.grant);
   }
 
   /// Synchronous shadow ingress. No output resources exist at this stage.
@@ -805,6 +851,9 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
     final latest = _readDeviceObservations?.call();
     if (latest != null) _observeDeviceChanges(latest);
     final message = ingress.message;
+    final currentVisit = _visit;
+    final accountCurrent = currentVisit != null &&
+        (_isActiveSession == null || _isActiveSession(currentVisit.sessionGeneration));
     UnitySignal? signal;
     if (message.type == UnityToFlutterMessages.bluetoothSignal) {
       signal = UnitySignal.parse(message.data, ingress.dartReceivedAtMs);
@@ -830,7 +879,7 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
         (message.type == UnityToFlutterMessages.bluetoothToggle &&
             message.data['enabled'] == false);
     if (isStop) {
-      if (_gate.permitsStop(evidence)) {
+      if (accountCurrent && _gate.permitsStop(evidence)) {
         _lastIngressSnapshot = null;
         _lastStopAtMs = ingress.dartReceivedAtMs;
         if (message.type == UnityToFlutterMessages.bluetoothToggle) {
@@ -848,7 +897,7 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
         (message.type == UnityToFlutterMessages.bluetoothToggle &&
             message.data['enabled'] == true);
     if (!isStart) return false;
-    if (!_gate.permits(evidence) || !connected) {
+    if (!accountCurrent || !_gate.permits(evidence) || !connected) {
       _rejectedStarts++;
       return false;
     }
@@ -872,7 +921,7 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
       executors[output.grant.id] = output.executor;
     }
     final dispatch = DeviceOutputDispatch.capture(signal: signal!, snapshot: snapshot,
-      executors: executors, isCurrent: _bindings.contains);
+      executors: executors, isCurrent: isOutputBindingCurrent);
     for (final branch in dispatch.branches) { branch.executor.enqueue(branch); }
     return true;
   }
@@ -894,8 +943,7 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
     for (final candidate in candidates) {
       final current = _readyOutputs[candidate.grant.target.key];
       if (current != null && identical(current.grant.id, candidate.grant.id) &&
-          current.executor.isUsable && current.executor.hasSequencer &&
-          !(_cleanupTracker?.isIsolated(current.grant.target) ?? true)) {
+          current.executor.hasSequencer && _readyCurrentForIngress(current)) {
         selected.add(current);
       }
     }
@@ -1044,16 +1092,21 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
     final tracker = _cleanupTracker;
     if (tracker != null) {
       for (final entry in _preparations.entries) {
-        if (tracker.isIsolated(DeviceSignalControlTarget(
+        final target = DeviceSignalControlTarget(
           logicalDeviceId: entry.key.logicalDeviceId,
           connectionSessionId: entry.key.connectionSessionId,
-        ))) {
+        );
+        if (tracker.isIsolated(target) || tracker.grantLedger.isIsolated(target)) {
           _invalidatedInitialSessions.add(entry.key);
           _pendingInitialTargets.remove(entry.key);
         }
       }
       for (final output in _readyOutputs.values.toList(growable: false)) {
-        if (tracker.isIsolated(output.grant.target)) _dropReady(output);
+        final latest = tracker.grantLedger.currentState(output.grant.target);
+        if (tracker.isIsolated(output.grant.target) || tracker.grantLedger.isIsolated(output.grant.target) ||
+            (latest != null && latest.revision >= output.revision && !latest.isActive(output.grant))) {
+          _dropReady(output);
+        }
       }
     }
     _maybeCancelEntryIntent();
@@ -1070,10 +1123,12 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
       ..addAll(sessions);
     for (final entry in previous.entries) {
       if (sessions[entry.key] != entry.value) {
-        _cleanupTracker?.sessionEnded(DeviceSignalControlTarget(
+        final target = DeviceSignalControlTarget(
           logicalDeviceId: entry.key,
           connectionSessionId: entry.value,
-        ));
+        );
+        _cleanupTracker?.grantLedger.sessionEnded(target);
+        _cleanupTracker?.sessionEnded(target);
       }
     }
     return true;
@@ -1086,6 +1141,8 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
   }
 
   bool _observeDeviceChanges(List<UnityDeviceObservation> observations) {
+    final sessions = _readCatalogSessions?.call();
+    if (sessions != null) _observeCatalogSessions(sessions);
     final next = {for (final value in observations) value.logicalDeviceId: value};
     for (final entry in _preparations.entries) {
       final previous = _deviceObservations[entry.key.logicalDeviceId];
@@ -1146,10 +1203,18 @@ final unityDeviceBridgeProvider = Provider<UnityDeviceBridge>((ref) {
     clock: StopwatchUnityDeviceClock(),
     isActiveSession: lifecycle.isActiveGeneration,
     readDeviceObservations: () => ref.read(unityDeviceObservationsProvider),
+    readCatalogSessions: () => {
+      for (final device in ref.read(deviceConnectionRuntimeCatalogProvider).devices)
+        device.logicalDeviceId: device.connectionSessionId,
+    },
   );
   final transport = ref.read(unityBridgeProvider);
   bridge.observeDeviceChanges(ref.read(unityDeviceObservationsProvider));
   ref.listen(unityDeviceObservationsProvider, (_, next) {
+    final catalog = ref.read(deviceConnectionRuntimeCatalogProvider);
+    bridge.observeCatalogSessions({
+      for (final device in catalog.devices) device.logicalDeviceId: device.connectionSessionId,
+    });
     bridge.observeDeviceChanges(next);
   });
   final unregister = transport.setIngressEnvelopeReceiver(
@@ -1178,6 +1243,7 @@ final unityDeviceCleanupTrackerProvider = Provider<DeviceCleanupTracker>((ref) {
     onChanged: bridge.observeCleanupChanged,
     dispatch: bridge.dispatchAsyncEvent,
     timeout: bridge.timeouts.cleanup,
+    recoveryTimeout: bridge.timeouts.authorizationObservationRecovery,
   );
   bridge.attachCleanupTracker(tracker);
   Map<String, int> sessions(DeviceConnectionRuntimeCatalog catalog) => {
@@ -1189,4 +1255,26 @@ final unityDeviceCleanupTrackerProvider = Provider<DeviceCleanupTracker>((ref) {
   });
   ref.onDispose(tracker.dispose);
   return tracker;
+});
+
+/// Independent app-lifetime ledger. Production preparation is wired in C6b/A9.
+final unityDeviceGrantLedgerProvider = Provider<DeviceGrantLedger>((ref) {
+  final bridge = ref.watch(unityDeviceBridgeProvider);
+  final ledger = ref.watch(unityDeviceCleanupTrackerProvider).grantLedger;
+  Map<String, int> sessions(DeviceConnectionRuntimeCatalog catalog) => {
+    for (final device in catalog.devices) device.logicalDeviceId: device.connectionSessionId,
+  };
+  var previous = sessions(ref.read(deviceConnectionRuntimeCatalogProvider));
+  ref.listen(deviceConnectionRuntimeCatalogProvider, (_, next) {
+    final current = sessions(next);
+    for (final entry in previous.entries) {
+      if (current[entry.key] != entry.value) {
+        final target = DeviceSignalControlTarget(
+          logicalDeviceId: entry.key, connectionSessionId: entry.value);
+        bridge.dispatchAsyncEvent(() => ledger.sessionEnded(target));
+      }
+    }
+    previous = current;
+  });
+  return ledger;
 });

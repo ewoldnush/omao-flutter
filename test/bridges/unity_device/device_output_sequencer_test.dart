@@ -7,6 +7,7 @@ import 'package:omao_app/bridges/unity_device/device_output_dispatch.dart';
 import 'package:omao_app/bridges/unity_device/device_cleanup_tracker.dart';
 import 'package:omao_app/bridges/unity_device/device_output_executor.dart';
 import 'package:omao_app/bridges/unity_device/device_output_sequencer.dart';
+import 'package:omao_app/bridges/unity_device/story_unity_device_bridge.dart';
 import 'package:omao_app/bridges/unity_device/unity_output_binding.dart';
 import 'package:omao_app/bridges/unity_device/unity_signal.dart';
 import 'package:omao_app/core/devices/models/device_channel.dart';
@@ -33,13 +34,27 @@ final class _Output implements DeviceSignalOutput {
   }
 }
 
+final class _ManualTimer implements Timer {
+  _ManualTimer(this.callback);
+  final void Function() callback;
+  bool active = true;
+  @override
+  bool get isActive => active;
+  @override
+  int get tick => 0;
+  @override
+  void cancel() { active = false; }
+  void fire() { if (active) { active = false; callback(); } }
+}
+
 final class _CleanupActions implements DeviceControlActions {
   final released = <DeviceOutputGrant>[];
+  final states = StreamController<DeviceOutputControlState>.broadcast(sync: true);
   @override
   Future<void> releaseOutput(DeviceOutputGrant grant) async { released.add(grant); }
   @override
   Stream<DeviceOutputControlState> watchOutputState({required String logicalDeviceId,
-      required int connectionSessionId}) => const Stream.empty();
+      required int connectionSessionId}) => states.stream;
   @override
   DeviceOutputRequest requestOutput({required String logicalDeviceId, required int connectionSessionId,
       required DeviceOutputOwner owner, required String requestId}) => throw UnimplementedError();
@@ -47,6 +62,10 @@ final class _CleanupActions implements DeviceControlActions {
 
 final class _Fixture {
   _Fixture(String id) {
+    addTearDown(() {
+      _cleanup?.dispose();
+      return cleanupActions.states.close();
+    });
     final grant = DeviceOutputGrant.internal(
       id: DeviceOutputGrantId(),
       target: DeviceSignalControlTarget(logicalDeviceId: id, connectionSessionId: 1),
@@ -62,9 +81,16 @@ final class _Fixture {
   final output = _Output();
   final cleanupActions = _CleanupActions();
   DeviceCleanupTracker? _cleanup;
-  DeviceCleanupTracker cleanup(FakeAsync async) => _cleanup ??= DeviceCleanupTracker(
+  DeviceCleanupTracker cleanup(FakeAsync async) => attach(_cleanup ??= DeviceCleanupTracker(
     actions: cleanupActions, nowMs: () => async.elapsed.inMilliseconds, onChanged: () {},
-  );
+  ));
+  DeviceCleanupTracker attach(DeviceCleanupTracker tracker) {
+    if (!tracker.grantLedger.contains(executor.grant)) {
+      tracker.grantLedger.register(const UnityDeviceVisit(sessionGeneration: 1, token: 1), executor.grant);
+      cleanupActions.states.add(DeviceOutputControlState.granted(executor.grant, revision: 1));
+    }
+    return tracker;
+  }
   late final UnityOutputBinding binding;
   late final DeviceOutputExecutor executor;
 
@@ -76,6 +102,253 @@ final class _Fixture {
 }
 
 void main() {
+  test('bridge.output.frame-timer.stale-callback-cannot-reschedule-replacement', () {
+    fakeAsync((time) {
+      var now = 0;
+      final fixture = _Fixture('a');
+      final tracker = fixture.attach(DeviceCleanupTracker(actions: fixture.cleanupActions,
+        nowMs: () => now, onChanged: () {}));
+      final timers = <_ManualTimer>[];
+      final events = <void Function()>[];
+      final sequencer = DeviceOutputSequencer(executor: fixture.executor, cleanupTracker: tracker,
+        nowMs: () => now, isCurrent: (_) => true, dispatch: events.add,
+        scheduleTimer: (_, callback) { final timer = _ManualTimer(callback); timers.add(timer); return timer; },
+        onResult: (_, __) {}, onIdleRequired: (_) {}, onFailure: (_, __) {});
+      sequencer.enqueue(fixture.branch({'swing': 10, 'delayMs': 10}, 0));
+      timers.first.fire();
+      sequencer.enqueue(fixture.branch({'swing': 20, 'delayMs': 20}, 0));
+      final count = timers.length;
+      events.removeAt(0)();
+      expect(timers, hasLength(count));
+      expect(fixture.output.frames, isEmpty);
+      now = 20;
+      timers.last.fire();
+      events.removeAt(0)();
+      expect(fixture.output.frames.single.levelOf(WaveformChannel.swing), 20);
+      sequencer.dispose();
+      tracker.dispose();
+    });
+  });
+
+  test('bridge.output.submit-rechecks-frame-deadline-before-device-call', () {
+    fakeAsync((time) {
+      var now = 0;
+      final fixture = _Fixture('a');
+      final tracker = fixture.attach(DeviceCleanupTracker(actions: fixture.cleanupActions,
+        nowMs: () => now, onChanged: () {}));
+      final sequencer = DeviceOutputSequencer(executor: fixture.executor, cleanupTracker: tracker,
+        nowMs: () => now, isCurrent: (_) => true,
+        scheduleTimer: (_, callback) { now = 10; return _ManualTimer(callback); },
+        onResult: (_, __) {}, onIdleRequired: (_) {}, onFailure: (_, __) {});
+      sequencer.enqueue(fixture.branch({'swing': 20, 'durationMs': 10}, 0));
+      expect(fixture.output.frames, isEmpty);
+      sequencer.dispose();
+      tracker.dispose();
+    });
+  });
+
+  test('bridge.idle.rechecks-stop-deadline-before-device-call', () {
+    fakeAsync((time) {
+      var now = 0;
+      final fixture = _Fixture('a');
+      final tracker = fixture.attach(DeviceCleanupTracker(actions: fixture.cleanupActions,
+        nowMs: () => now, onChanged: () {}));
+      final failures = <Object>[];
+      final sequencer = DeviceOutputSequencer(executor: fixture.executor, cleanupTracker: tracker,
+        nowMs: () => now, isCurrent: (_) => true, onResult: (_, __) {},
+        onIdleRequired: (_) { now = 2000; }, onFailure: (error, _) => failures.add(error));
+      sequencer.enqueue(fixture.branch({'swing': 0}, 0));
+      expect(fixture.output.idleCompletions, isEmpty);
+      expect(failures.single, isA<TimeoutException>());
+      sequencer.dispose();
+      tracker.dispose();
+    });
+  });
+
+  test('bridge.idle.old-timer.cannot-reschedule-new-stop', () {
+    fakeAsync((time) {
+      final fixture = _Fixture('a');
+      final tracker = fixture.cleanup(time);
+      var now = 0;
+      final timers = <_ManualTimer>[];
+      final queue = <void Function()>[];
+      final sequencer = DeviceOutputSequencer(executor: fixture.executor, cleanupTracker: tracker,
+        nowMs: () => now, isCurrent: (_) => true, dispatch: queue.add,
+        scheduleTimer: (_, callback) { final timer = _ManualTimer(callback); timers.add(timer); return timer; },
+        onResult: (_, __) {}, onIdleRequired: (_) {}, onFailure: (_, __) {});
+      sequencer.enqueue(fixture.branch({'swing': 0}, 0));
+      timers.first.fire(); // Queued before completion, reduced afterwards.
+      fixture.output.idleCompletions.first.complete(const DeviceOutputSubmissionResult.accepted());
+      time.flushMicrotasks();
+      expect(queue, hasLength(2));
+      queue.removeLast()();
+      now = 2000;
+      sequencer.enqueue(fixture.branch({'swing': 0}, 2000));
+      expect(fixture.output.idleCompletions, hasLength(2));
+      final count = timers.length;
+      queue.removeAt(0)();
+      expect(timers, hasLength(count));
+      expect(fixture.executor.isUsable, isTrue);
+      sequencer.dispose();
+      tracker.dispose();
+    });
+  });
+
+  test('bridge.idle.new-playback.waits-for-original-stop', () {
+    fakeAsync((time) {
+      final fixture = _Fixture('a');
+      final tracker = fixture.cleanup(time);
+      final current = <UnityOutputBinding>{fixture.binding};
+      final sequencer = DeviceOutputSequencer(executor: fixture.executor, cleanupTracker: tracker,
+        nowMs: () => time.elapsed.inMilliseconds, isCurrent: current.contains,
+        onResult: (_, __) {}, onIdleRequired: (_) {}, onFailure: (_, __) {});
+      sequencer.enqueue(fixture.branch({'swing': 0}, 0));
+      final replacement = UnityOutputBinding(playbackGeneration: 2, grant: fixture.executor.grant);
+      current..clear()..add(replacement);
+      final next = DeviceOutputDispatch.capture(signal: UnitySignal.parse({'swing': 20}, 0)!,
+        snapshot: UnityOutputBindingSnapshot(dartReceivedAtMs: 0, bindings: [replacement]),
+        executors: {replacement.grant.id: fixture.executor}, isCurrent: current.contains).branches.single;
+      sequencer.enqueue(next);
+      expect(fixture.output.frames, isEmpty);
+      fixture.output.idleCompletions.single.complete(const DeviceOutputSubmissionResult.accepted());
+      time.flushMicrotasks();
+      expect(fixture.output.frames.single.levelOf(WaveformChannel.swing), 20);
+      sequencer.dispose();
+      tracker.dispose();
+    });
+  });
+
+  test('bridge.idle.earlier-stop.shortens-inflight-observation', () {
+    fakeAsync((time) {
+      final fixture = _Fixture('a');
+      final tracker = fixture.cleanup(time);
+      final sequencer = DeviceOutputSequencer(executor: fixture.executor, cleanupTracker: tracker,
+        nowMs: () => time.elapsed.inMilliseconds, isCurrent: (_) => true,
+        onResult: (_, __) {}, onIdleRequired: (_) {}, onFailure: (_, __) {});
+      time.elapse(const Duration(milliseconds: 500));
+      sequencer.enqueue(fixture.branch({'swing': 0}, 500));
+      expect(fixture.output.idleCompletions, hasLength(1));
+      time.elapse(const Duration(milliseconds: 100));
+      fixture.executor.requestStop(0);
+      final operations = tracker.grantLedger.grants.single.operations;
+      expect(operations, hasLength(2));
+      expect(operations.every((operation) => operation.deadlineMs == 2000), isTrue);
+      fixture.cleanupActions.states.add(DeviceOutputControlState.transitioning(fixture.executor.grant.target, revision: 2));
+      tracker.grantLedger.endRoute(fixture.executor.grant);
+      sequencer.dispose();
+      time.elapse(const Duration(milliseconds: 1400));
+      expect(operations.every((operation) => operation.expired), isTrue);
+      expect(fixture.cleanupActions.released, isEmpty);
+      tracker.dispose();
+    });
+  });
+
+  test('bridge.output.unregistered-grant.rejects-executor', () {
+    fakeAsync((time) {
+      final fixture = _Fixture('a');
+      final tracker = DeviceCleanupTracker(actions: fixture.cleanupActions,
+        nowMs: () => time.elapsed.inMilliseconds, onChanged: () {});
+      expect(() => DeviceOutputSequencer(executor: fixture.executor, cleanupTracker: tracker,
+        nowMs: () => time.elapsed.inMilliseconds, isCurrent: (_) => true,
+        onResult: (_, __) {}, onIdleRequired: (_) {}, onFailure: (_, __) {}), throwsStateError);
+      expect(fixture.cleanupActions.released, isEmpty);
+      tracker.dispose();
+    });
+  });
+
+  test('bridge.output.transitioning-idle.retains-deadline-and-cleans-once', () {
+    fakeAsync((time) {
+      final first = _Fixture('a');
+      final second = _Fixture('b');
+      final tracker = first.cleanup(time);
+      DeviceOutputSequencer create(_Fixture fixture) => DeviceOutputSequencer(
+        executor: fixture.executor, cleanupTracker: fixture.cleanup(time),
+        nowMs: () => time.elapsed.inMilliseconds, isCurrent: (_) => true,
+        onResult: (_, __) {}, onIdleRequired: (_) {}, onFailure: (_, __) {});
+      final a = create(first);
+      final b = create(second);
+      a.enqueue(first.branch({'swing': 0}, 0));
+      final record = tracker.grantLedger.grants.single;
+      expect(first.output.idleCompletions, hasLength(1));
+      time.elapse(const Duration(milliseconds: 500));
+      first.cleanupActions.states.add(DeviceOutputControlState.transitioning(first.executor.grant.target, revision: 2));
+      tracker.grantLedger.endRoute(first.executor.grant);
+      first.executor.invalidate();
+      a.dispose();
+      b.enqueue(second.branch({'swing': 40}, 500));
+      expect(second.output.frames, hasLength(1));
+      time.elapse(const Duration(milliseconds: 1500));
+      expect(record.operations.every((operation) => operation.deadlineMs == 2000), isTrue);
+      expect(record.cleanupUnknown, isTrue);
+      expect(record.operations.any((operation) => operation.pending), isTrue);
+      expect(first.cleanupActions.released, isEmpty);
+      first.cleanupActions.states.add(DeviceOutputControlState.granted(first.executor.grant, revision: 3));
+      expect(first.cleanupActions.released, [same(first.executor.grant)]);
+      first.output.idleCompletions.single.complete(const DeviceOutputSubmissionResult.accepted());
+      time.flushMicrotasks();
+      expect(first.output.frames, isEmpty);
+      expect(first.cleanupActions.released, hasLength(1));
+      expect(second.executor.isUsable, isTrue);
+      b.dispose();
+      tracker.dispose();
+      second.cleanup(time).dispose();
+    });
+  });
+
+  test('bridge.output.pending-stop.preserves-budget-after-route-loss', () {
+    fakeAsync((time) {
+      final fixture = _Fixture('a');
+      final tracker = fixture.cleanup(time);
+      final sequencer = DeviceOutputSequencer(executor: fixture.executor, cleanupTracker: tracker,
+        nowMs: () => time.elapsed.inMilliseconds, isCurrent: (_) => true,
+        onResult: (_, __) {}, onIdleRequired: (_) {}, onFailure: (_, __) {});
+      sequencer.enqueue(fixture.branch({'swing': 10}, 0));
+      time.elapse(const Duration(milliseconds: 500));
+      sequencer.enqueue(fixture.branch({'swing': 0}, 500));
+      final record = tracker.grantLedger.grants.single;
+      final stop = record.operations.singleWhere((operation) => operation.deadlineMs == 2500);
+      fixture.cleanupActions.states.add(DeviceOutputControlState.transitioning(fixture.executor.grant.target, revision: 2));
+      tracker.grantLedger.endRoute(fixture.executor.grant);
+      fixture.executor.invalidate();
+      sequencer.dispose();
+      time.elapse(const Duration(milliseconds: 1999));
+      expect(stop.expired, isFalse);
+      expect(fixture.cleanupActions.released, isEmpty);
+      time.elapse(const Duration(milliseconds: 1));
+      expect(stop.expired, isTrue);
+      expect(stop.pending, isFalse);
+      expect(fixture.output.idleCompletions, isEmpty);
+      expect(fixture.cleanupActions.released, isEmpty);
+      fixture.output.completions.single.complete(const DeviceOutputSubmissionResult.accepted());
+      time.flushMicrotasks();
+      expect(fixture.output.idleCompletions, isEmpty);
+      tracker.dispose();
+    });
+  });
+
+  test('bridge.output.late-safety-failure.retains-original-session-lock', () {
+    fakeAsync((time) {
+      final fixture = _Fixture('a');
+      final tracker = fixture.cleanup(time);
+      final sequencer = DeviceOutputSequencer(executor: fixture.executor, cleanupTracker: tracker,
+        nowMs: () => time.elapsed.inMilliseconds, isCurrent: (_) => true,
+        onResult: (_, __) {}, onIdleRequired: (_) {}, onFailure: (_, __) {});
+      sequencer.enqueue(fixture.branch({'swing': 0}, 0));
+      fixture.cleanupActions.states.add(DeviceOutputControlState.transitioning(fixture.executor.grant.target, revision: 2));
+      tracker.grantLedger.endRoute(fixture.executor.grant);
+      fixture.executor.invalidate();
+      sequencer.dispose();
+      fixture.output.idleCompletions.single.complete(DeviceOutputSubmissionResult.rejected(
+        DeviceOutputSubmissionStatus.safetyStopFailed));
+      time.flushMicrotasks();
+      fixture.cleanupActions.states.add(DeviceOutputControlState.idle(fixture.executor.grant.target, revision: 3));
+      expect(tracker.isIsolated(fixture.executor.grant.target), isTrue);
+      expect(fixture.cleanupActions.released, isEmpty);
+      expect(tracker.isIsolated(const DeviceSignalControlTarget(logicalDeviceId: 'a', connectionSessionId: 2)), isFalse);
+      tracker.dispose();
+    });
+  });
+
   test('bridge.sequencer.submit-result.enters-shared-reducer', () {
     fakeAsync((async) {
       final fixture = _Fixture('a');
@@ -88,6 +361,7 @@ void main() {
           reducing = true;
           try { callback(); } finally { reducing = false; }
         });
+      fixture.attach(tracker);
       final sequencer = DeviceOutputSequencer(executor: fixture.executor, cleanupTracker: tracker,
         nowMs: () => async.elapsed.inMilliseconds, isCurrent: (_) => true,
         onResult: (_, __) { expect(reducing, isTrue); results++; },
