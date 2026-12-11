@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/platform/unity_bridge.dart';
 import '../../core/platform/unity_ingress_message.dart';
 import '../../core/platform/unity_message.dart';
 import '../../core/session/session_lifecycle.dart';
@@ -79,6 +78,13 @@ final class _VisitEvent extends _BridgeEvent {
   const _VisitEvent(this.action, this.visit);
   final _VisitAction action;
   final UnityDeviceVisit visit;
+}
+
+final class _NextStoryTransactionEvent extends _BridgeEvent {
+  const _NextStoryTransactionEvent(this.visit, this.before, this.commit);
+  final UnityDeviceVisit visit;
+  final bool Function() before;
+  final bool Function(UnityDeviceOperationIdentity operation) commit;
 }
 
 final class _IngressEvent extends _BridgeEvent {
@@ -250,6 +256,7 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
   int _playbackGeneration = 0;
   int _reductionDepth = 0;
   void Function()? _preparationLifecycleListener;
+  bool Function(UnityDeviceVisit visit)? _resyncRequestHandler;
   bool _playbackEnabled = false;
   bool _entryIntent = false;
   final Map<String, int> _catalogSessions = {};
@@ -372,7 +379,7 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
         if (sessions != null) _observeCatalogSessions(sessions);
       }
       final result = _reduceEvent(event);
-      if (outer && result && (event is _VisitEvent || event is _SessionEvent ||
+      if (outer && result && (event is _VisitEvent || event is _NextStoryTransactionEvent || event is _SessionEvent ||
           event is _DeviceObservationsEvent)) {
         _preparationLifecycleListener?.call();
       }
@@ -391,6 +398,8 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
       _VisitAction.resync => _requestResync(visit),
       _VisitAction.end => _endVisit(visit),
     },
+    _NextStoryTransactionEvent(:final visit, :final before, :final commit) =>
+      _nextStoryTransaction(visit, before, commit),
     _IngressEvent(:final ingress) => _receive(ingress),
     _SessionEvent(:final snapshot) => _onSessionSnapshot(snapshot),
     _DeviceObservationsEvent(:final observations) =>
@@ -455,8 +464,8 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
         event is _IngressEvent && event.ingress.message.type == UnityToFlutterMessages.unityReady &&
         _gate.hostVisitToken != null &&
         event.ingress.nativeEvidence?.hostVisitToken == _gate.hostVisitToken;
-    final isEntry = event is _VisitEvent && handled &&
-        (event.action == _VisitAction.begin || event.action == _VisitAction.next);
+    final isEntry = handled && (event is _NextStoryTransactionEvent ||
+        event is _VisitEvent && (event.action == _VisitAction.begin || event.action == _VisitAction.next));
     final isForced = event is _ForceCloseEvent && handled ||
         previous != null && previous.enabled && !_playbackEnabled &&
         previous.gateGeneration != _gate.gateGeneration;
@@ -545,6 +554,27 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
 
   bool nextStory(UnityDeviceVisit visit) =>
       _reduce(_VisitEvent(_VisitAction.next, visit));
+
+  bool nextStoryTransaction(UnityDeviceVisit visit, {required bool Function() before,
+      required bool Function(UnityDeviceOperationIdentity) commit}) =>
+    _reduce(_NextStoryTransactionEvent(visit, before, commit));
+
+  bool _nextStoryTransaction(UnityDeviceVisit visit, bool Function() before,
+      bool Function(UnityDeviceOperationIdentity) commit) {
+    if (!_matches(visit)) return false;
+    if (!before()) {
+      final operation = currentOperation;
+      if (operation != null) _forceClose(operation, clock.elapsedMilliseconds);
+      return false;
+    }
+    if (!_nextStory(visit)) return false;
+    final operation = currentOperation!;
+    if (commit(operation)) return true;
+    // A rejected commit cannot leave the old gate admitting output for a
+    // story whose identity could not be synchronized.
+    _forceClose(operation, clock.elapsedMilliseconds);
+    return false;
+  }
 
   bool _nextStory(UnityDeviceVisit visit) {
     if (!_matches(visit)) return false;
@@ -694,8 +724,28 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
     ))).toList(growable: false));
   }
 
-  bool requestResync(UnityDeviceVisit visit) =>
-      _reduce(_VisitEvent(_VisitAction.resync, visit));
+  /// An app-lifetime host owner may turn an explicit resync into recovery.
+  void setResyncRequestHandler(bool Function(UnityDeviceVisit visit)? handler) {
+    _resyncRequestHandler = handler;
+  }
+
+  bool requestResync(UnityDeviceVisit visit) {
+    if (_disposed || !_matches(visit)) return false;
+    final handler = _resyncRequestHandler;
+    return handler == null ? recordResync(visit) : handler(visit);
+  }
+
+  /// Records a resync after the host owner has selected its recovery phase.
+  bool recordResync(UnityDeviceVisit visit) {
+    final event = _VisitEvent(_VisitAction.resync, visit);
+    final nested = _reductionDepth > 0;
+    final previous = _visit;
+    final accepted = _reduce(event);
+    // Recovery selects a new phase within an outer reduction. Publish its
+    // fresh revision before the send pump is rebound to that phase.
+    if (nested && accepted) _recordAvailability(event, previous, true);
+    return accepted;
+  }
 
   bool _requestResync(UnityDeviceVisit visit) {
     if (!_matches(visit)) return false;
@@ -1227,7 +1277,6 @@ final unityDeviceBridgeProvider = Provider<UnityDeviceBridge>((ref) {
     readDeviceObservations: () => ref.read(unityDeviceObservationsProvider),
     readCatalogSessions: readCatalogSessions,
   );
-  final transport = ref.read(unityBridgeProvider);
   bridge.observeDeviceChanges(ref.read(unityDeviceObservationsProvider));
   ref.listen(unityDeviceObservationsProvider, (_, next) {
     final catalog = ref.read(deviceConnectionRuntimeCatalogProvider);
@@ -1236,14 +1285,9 @@ final unityDeviceBridgeProvider = Provider<UnityDeviceBridge>((ref) {
     });
     bridge.observeDeviceChanges(next);
   });
-  final unregister = transport.setIngressEnvelopeReceiver(
-    clock: () => bridge.clock.elapsedMilliseconds,
-    receiver: bridge.receive,
-  );
   final sessionSubscription = lifecycle.changes.listen(
     bridge.onSessionSnapshot,
   );
-  ref.onDispose(unregister);
   ref.onDispose(() => unawaited(sessionSubscription.cancel()));
   ref.onDispose(bridge.dispose);
   return bridge;

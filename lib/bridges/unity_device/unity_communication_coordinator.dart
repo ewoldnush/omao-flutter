@@ -31,6 +31,7 @@ final class UnityCommunicationCoordinator {
   final Duration relayTimeout;
   final void Function(UnityCommunicationFault fault)? onFault;
   void Function(UnityCommunicationFault fault)? _hostLifecycleFault;
+  bool Function()? _hostRecoveryRequested;
   late final UnityAvailabilitySendPump pump;
   UnityDeviceOperationIdentity? _operation;
   String? _entryId;
@@ -42,6 +43,8 @@ final class UnityCommunicationCoordinator {
   bool _initialClosed = false;
   int? _closedRelayRevision;
   bool _failed = false;
+  bool _recovering = false;
+  bool _hostUnavailableAfterFault = false;
   UnityHostEvent? _earlyHost;
   int? _earlyHostAtMs;
   UnityHostStateEnvelope? _target;
@@ -58,11 +61,24 @@ final class UnityCommunicationCoordinator {
   int get closedSyncGeneration => _closeGeneration;
   String? get entryOperationId => _entryId;
   int? get relayDeadlineMs => _relayDeadline;
+  bool get isRecovering => _recovering;
 
   /// The app-lifetime host lifecycle uses this to cancel the exact native
   /// entry on startup failure without waiting for the handshake Future.
   void setHostLifecycleFaultHandler(void Function(UnityCommunicationFault fault)? handler) {
     _hostLifecycleFault = handler;
+  }
+
+  void setHostRecoveryHandler(bool Function()? handler) {
+    _hostRecoveryRequested = handler;
+  }
+
+  /// A cancelled native reservation cannot be reused by a later recovery.
+  void hostReservationCancelled(UnityDeviceOperationIdentity operation) {
+    if (!_failed || !identical(_operation, operation)) return;
+    _hostToken = null;
+    _hostReady = false;
+    pump.unbindHost();
   }
 
   /// Called at accepted entry, before starting the native handshake.
@@ -80,6 +96,8 @@ final class UnityCommunicationCoordinator {
     _initialClosed = false;
     _closedRelayRevision = null;
     _failed = false;
+    _recovering = false;
+    _hostUnavailableAfterFault = false;
     fault = null;
     _earlyHost = null;
     _earlyHostAtMs = null;
@@ -94,6 +112,31 @@ final class UnityCommunicationCoordinator {
 
   bool _current() => _operation != null && bridge.isCurrentOperation(_operation!);
 
+  bool canAdvance(UnityDeviceOperationIdentity operation) =>
+      identical(_operation, operation) && _current();
+
+  /// Before changing the story identity, settle budgets belonging to the
+  /// currently active communication phase, even if their timers are delayed.
+  void settleDueBeforeEntry() {
+    if (_failed || !_current()) return;
+    final now = nowMs();
+    final startup = !_hostReady ? _startupDeadline : null;
+    final ack = pump.earliestCurrentAckDeadlineMs;
+    final relay = !_relayCompleted ? _relayDeadline : null;
+    if (startup != null && now >= startup && (ack == null || startup <= ack) &&
+        (relay == null || startup <= relay)) {
+      _fail(UnityCommunicationFault.startupUnknown);
+      return;
+    }
+    if (ack != null && now >= ack && (relay == null || ack <= relay)) {
+      pump.settleDueAttempts();
+      return;
+    }
+    if (relay != null && now >= relay) {
+      _fail(UnityCommunicationFault.relayUnknown);
+    }
+  }
+
   /// Flutter next-story changes the entry operation, not the native host cycle.
   bool continueEntry(UnityDeviceOperationIdentity operation) {
     final previous = _operation;
@@ -107,8 +150,7 @@ final class UnityCommunicationCoordinator {
       _relayTimer = null;
       _startRelayObservation();
     }
-    if (_failed) return false;
-    deviceReadyChanged();
+    if (!_failed) deviceReadyChanged();
     return true;
   }
 
@@ -172,7 +214,23 @@ final class UnityCommunicationCoordinator {
   }
 
   void _handleHostEvent(UnityHostEvent event, {required int receivedAtMs}) {
-    if (!_startupValid() || event.entryOperationId != _entryId) return;
+    if (!_current() || event.entryOperationId != _entryId) return;
+    if (_failed) {
+      if (event.type != UnityHostEventType.hostState || _hostToken == null ||
+          event.hostVisitToken != _hostToken) return;
+      if (event.canRelay == false) {
+        _hostReady = false;
+        _hostUnavailableAfterFault = true;
+      } else if (event.canRelay == true && _hostUnavailableAfterFault) {
+        _hostUnavailableAfterFault = false;
+        if (_hostRecoveryRequested?.call() == true && !_failed &&
+            event.entryOperationId == _entryId && event.hostVisitToken == _hostToken) {
+          _hostBecameReady(receivedAtMs: receivedAtMs);
+        }
+      }
+      return;
+    }
+    if (!_startupValid()) return;
     if (_hostToken == null) {
       if (event.type == UnityHostEventType.hostState) {
         _earlyHost = event;
@@ -183,7 +241,11 @@ final class UnityCommunicationCoordinator {
     if (event.hostVisitToken != _hostToken) return;
     if (event.type == UnityHostEventType.hostState) {
       if (event.canRelay == true) { _hostBecameReady(receivedAtMs: receivedAtMs); }
-      else if (_hostReady) { _fail(UnityCommunicationFault.relayUnknown); }
+      else if (_hostReady) {
+        _hostReady = false;
+        _hostUnavailableAfterFault = true;
+        _fail(UnityCommunicationFault.relayUnknown);
+      }
       return;
     }
     final target = _target;
@@ -288,6 +350,8 @@ final class UnityCommunicationCoordinator {
     if (!_hostReady) _hostBecameReady();
     if (_failed) return;
     _relayCompleted = true;
+    if (_recovering) fault = null;
+    _recovering = false;
     _relayTimer?.cancel();
     _relayTimer = null;
     if (!_initialClosed && !_targetEnabled) {
@@ -322,25 +386,38 @@ final class UnityCommunicationCoordinator {
   void _fail(UnityCommunicationFault reason) {
     if (_failed || !_current()) return;
     _failed = true;
+    _recovering = false;
     fault = reason;
     _startupTimer?.cancel();
     _relayTimer?.cancel();
     pump.enterFault();
     bridge.forceClose(_operation!, receivedAtMs: nowMs());
+    if (reason == UnityCommunicationFault.startupUnknown) {
+      // The lifecycle cancels this native reservation. A recovery must obtain
+      // a new entry identity rather than revive the cancelled host token.
+      _hostToken = null;
+      _hostReady = false;
+      pump.unbindHost();
+    }
     _hostLifecycleFault?.call(reason);
     onFault?.call(reason);
   }
 
   /// Recovery creates a fresh close phase; old Futures retain their slots.
   bool recover(UnityDeviceOperationIdentity operation) {
-    if (!_failed || !_current() || !identical(operation, _operation)) return false;
+    if (!_current() || !identical(operation, _operation)) return false;
+    if (_recovering) return true;
+    if (!_failed) return false;
+    final hostWasReady = _hostReady;
     _failed = false;
-    fault = null;
+    _recovering = true;
+    _hostUnavailableAfterFault = false;
     _initialClosed = false;
     _closedRelayRevision = null;
-    _hostReady = false;
+    _hostReady = hostWasReady;
     _closeGeneration++;
     _resetRelay();
+    if (hostWasReady) _readyAt = nowMs();
     pump.unbindHost();
     if (!bridge.restartHandshake(operation, newEntryId: _hostToken == null)) return false;
     _entryId = bridge.entryOperationId;
@@ -351,8 +428,8 @@ final class UnityCommunicationCoordinator {
       bridge.updateIngressGate(visit: operation.visit, canAcceptStart: false,
         closedSyncGeneration: _closeGeneration, minimumRelayRevision: 0);
     }
-    bridge.requestResync(operation.visit);
-    _armStartup();
+    bridge.recordResync(operation.visit);
+    if (!hostWasReady) _armStartup();
     pump.recover(closedSyncGeneration: _closeGeneration);
     if (host != null) {
       pump.bindHost(sessionGeneration: operation.visit.sessionGeneration, visitToken: operation.visit.token,
@@ -366,15 +443,13 @@ final class UnityCommunicationCoordinator {
     _relayTimer?.cancel();
     pump.unbindHost();
     _operation = null;
+    _recovering = false;
+    _hostUnavailableAfterFault = false;
     _hostToken = null;
     _earlyHost = null;
     _earlyHostAtMs = null;
   }
 }
-
-/// F4 routes device ingress and preparation through the app-lifetime Bridge.
-/// The legacy path remains selectable until it is removed in F5.
-final unityDeviceIngressCutoverProvider = Provider<bool>((ref) => true);
 
 /// App-root owns this provider so its slots survive route and data rebuilds.
 final unityDeviceCommunicationProvider = Provider<UnityCommunicationCoordinator>((ref) {
@@ -385,15 +460,10 @@ final unityDeviceCommunicationProvider = Provider<UnityCommunicationCoordinator>
     submit: transport.submitUnityState,
     nowMs: () => bridge.clock.elapsedMilliseconds,
   );
-  final unregisterIngress = ref.read(unityDeviceIngressCutoverProvider)
-      ? transport.setIngressConsumer(
-          clock: () => bridge.clock.elapsedMilliseconds,
-          consumer: coordinator.consumeDeviceIngress,
-        )
-      : transport.setIngressEnvelopeReceiver(
-          clock: () => bridge.clock.elapsedMilliseconds,
-          receiver: coordinator.receive,
-        );
+  final unregisterIngress = transport.setIngressConsumer(
+    clock: () => bridge.clock.elapsedMilliseconds,
+    consumer: coordinator.consumeDeviceIngress,
+  );
   final unregisterHost = transport.setHostEventReceiver(coordinator.handleHostEvent);
   ref.onDispose(() {
     unregisterHost();

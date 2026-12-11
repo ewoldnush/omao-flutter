@@ -7,6 +7,44 @@ import 'package:omao_app/bridges/unity_device/unity_device_availability_publishe
 import 'package:omao_app/core/platform/unity_host_protocol.dart';
 
 void main() {
+  test('bridge.availability.expired-attempt.stale-timer-keeps-recovery', () {
+    fakeAsync((time) {
+      var now = 0;
+      final events = <void Function()>[];
+      final faults = <UnityHostStateEnvelope>[];
+      final envelopes = <UnityHostStateEnvelope>[];
+      final completions = <Completer<UnityHostSubmissionResult>>[];
+      final publisher = UnityDeviceAvailabilityPublisher();
+      final pump = UnityAvailabilitySendPump(publisher: publisher, nowMs: () => now,
+        dispatch: events.add, onDeliveryUnknown: faults.add, submit: (envelope) {
+          envelopes.add(envelope);
+          final completion = Completer<UnityHostSubmissionResult>();
+          completions.add(completion);
+          return completion.future;
+        });
+      publisher.record(sessionGeneration: 1, visitToken: 1, playbackGeneration: 1,
+        connected: true, enabled: true, gateGeneration: 1, canAcceptStart: true,
+        reason: UnityAvailabilityReason.playback);
+      pump.bindHost(sessionGeneration: 1, visitToken: 1, hostVisitToken: 4, closedSyncGeneration: 1);
+      time.elapse(const Duration(seconds: 2)); // Timer callback is queued, not reduced.
+      now = 2000;
+      pump.settleDueAttempts();
+      expect(faults, hasLength(1));
+      pump.recover(closedSyncGeneration: 2);
+      final old = envelopes.single;
+      completions.single.complete(UnityHostSubmissionResult(hostVisitToken: old.hostVisitToken,
+        availabilityRevision: old.availabilityRevision, attemptId: old.attemptId,
+        status: UnityHostSubmissionStatus.queued));
+      time.flushMicrotasks();
+      events.removeLast()();
+      expect(envelopes, hasLength(2));
+      events.removeAt(0)();
+      expect(faults, hasLength(1));
+      expect(pump.faulted, isFalse);
+      expect(pump.inFlightCount, 1);
+    });
+  });
+
   test('bridge.availability.stale-ack-timer.ignores-completed-attempt', () {
     fakeAsync((time) {
       var now = 0;

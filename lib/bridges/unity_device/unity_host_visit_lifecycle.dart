@@ -16,7 +16,9 @@ final class _HostEntry {
   UnityDeviceOperationIdentity operation;
   final String entryId;
   late Future<bool> handshake;
+  final Completer<void> stopped = Completer<void>();
   bool cancelled = false;
+  bool shown = false;
 }
 
 /// Owns one native handshake. Cancellation is sent immediately with its
@@ -25,6 +27,8 @@ final class UnityHostVisitLifecycle {
   UnityHostVisitLifecycle({required this.bridge, required this.communication,
     required this.handshake, required this.show, required this.cancel}) {
     communication.setHostLifecycleFaultHandler(_onCommunicationFault);
+    communication.setHostRecoveryHandler(_recoverCurrent);
+    bridge.setResyncRequestHandler(_requestResync);
   }
 
   final UnityDeviceBridge bridge;
@@ -83,19 +87,68 @@ final class UnityHostVisitLifecycle {
   Future<bool> showVisit(UnityDeviceVisit visit) async {
     final entry = _entry;
     if (entry == null || !_sameVisit(entry.operation.visit, visit) || !_current(entry)) return false;
-    if (!await entry.handshake || !_current(entry)) return false;
+    if (!await Future.any<bool>([entry.handshake, entry.stopped.future.then((_) => false)]) ||
+        !_current(entry) || entry.stopped.isCompleted) return false;
     var mayShow = false;
     bridge.dispatchAsyncEvent(() {
       mayShow = _current(entry) && communication.isStartupCurrent(entry.operation);
     });
     if (!mayShow) return false;
+    if (entry.shown) {
+      return Future.any<bool>([
+        _showNative(entry, visit, null),
+        entry.stopped.future.then((_) => false),
+      ]);
+    }
+    final deadline = bridge.startupDeadlineMs;
+    if (deadline == null) return false;
+    final remaining = deadline - bridge.clock.elapsedMilliseconds;
+    if (remaining <= 0) {
+      bridge.dispatchAsyncEvent(() {
+        if (_current(entry)) communication.startupFailed(entry.operation);
+      });
+      return false;
+    }
+    late Timer timer;
+    void armDisplayDeadline() {
+      final delay = deadline - bridge.clock.elapsedMilliseconds;
+      timer = Timer(Duration(milliseconds: delay > 0 ? delay : 0), () => bridge.dispatchAsyncEvent(() {
+        if (!_current(entry) || entry.stopped.isCompleted) return;
+        if (bridge.clock.elapsedMilliseconds < deadline) {
+          armDisplayDeadline();
+        } else {
+          communication.startupFailed(entry.operation);
+          _stopWaiting(entry);
+        }
+      }));
+    }
+    armDisplayDeadline();
+    try {
+      return await Future.any<bool>([
+        _showNative(entry, visit, deadline),
+        entry.stopped.future.then((_) => false),
+      ]);
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  Future<bool> _showNative(_HostEntry entry, UnityDeviceVisit visit, int? deadline) async {
     try {
       await show(entry.entryId);
       var confirmed = false;
       bridge.dispatchAsyncEvent(() {
-        if (!_current(entry) || !communication.isStartupCurrent(entry.operation)) return;
+        if (!_current(entry) || entry.stopped.isCompleted) return;
+        if (deadline != null && bridge.clock.elapsedMilliseconds >= deadline) {
+          communication.startupFailed(entry.operation);
+          return;
+        }
+        if (!communication.isStartupCurrent(entry.operation)) return;
         confirmed = bridge.confirmShown(visit);
-        if (confirmed) communication.deviceReadyChanged();
+        if (confirmed) {
+          entry.shown = true;
+          communication.deviceReadyChanged();
+        }
       });
       if (!confirmed) {
         unawaited(_cancelNative(entry.entryId));
@@ -113,6 +166,38 @@ final class UnityHostVisitLifecycle {
 
   bool continueEntry(UnityDeviceVisit visit) => _reduce(() => _continueEntry(visit));
 
+  /// Accepts a next-story identity and its communication context together.
+  bool nextStory(UnityDeviceVisit visit) {
+    final entry = _entry;
+    if (entry == null || !_sameVisit(entry.operation.visit, visit)) {
+      final operation = bridge.currentOperation;
+      if (operation != null && _sameVisit(operation.visit, visit)) {
+        bridge.forceClose(operation, receivedAtMs: bridge.clock.elapsedMilliseconds);
+      }
+      return false;
+    }
+    final accepted = bridge.nextStoryTransaction(visit, before: () {
+      if (!_current(entry) || !communication.canAdvance(entry.operation)) return false;
+      communication.settleDueBeforeEntry();
+      return _current(entry) && communication.canAdvance(entry.operation);
+    }, commit: (operation) {
+      entry.operation = operation;
+      return communication.continueEntry(operation);
+    });
+    if (!accepted) return false;
+    if (communication.fault != null && !communication.isRecovering) {
+      if (!recover(visit)) {
+        final operation = bridge.currentOperation;
+        if (operation != null && _sameVisit(operation.visit, visit)) {
+          bridge.forceClose(operation, receivedAtMs: bridge.clock.elapsedMilliseconds);
+        }
+      }
+    } else {
+      communication.deviceReadyChanged();
+    }
+    return true;
+  }
+
   bool _continueEntry(UnityDeviceVisit visit) {
     final entry = _entry;
     final operation = bridge.currentOperation;
@@ -127,6 +212,18 @@ final class UnityHostVisitLifecycle {
   /// issued for the old attempt. The old Future keeps its original identity.
   bool recover(UnityDeviceVisit visit) => _reduce(() => _recover(visit));
 
+  bool _recoverCurrent() {
+    final entry = _entry;
+    return entry != null && recover(entry.operation.visit);
+  }
+
+  bool _requestResync(UnityDeviceVisit visit) {
+    final entry = _entry;
+    if (entry == null || !_sameVisit(entry.operation.visit, visit) || !_current(entry)) return false;
+    if (communication.fault != null || communication.isRecovering) return recover(visit);
+    return bridge.recordResync(visit);
+  }
+
   bool _recover(UnityDeviceVisit visit) {
     final previous = _entry;
     if (previous == null || !_sameVisit(previous.operation.visit, visit) || !_current(previous) ||
@@ -135,6 +232,7 @@ final class UnityHostVisitLifecycle {
     if (entryId == null) return false;
     if (entryId != previous.entryId) {
       previous.cancelled = true;
+      _stopWaiting(previous);
       unawaited(_cancelNative(previous.entryId));
       final replacement = _HostEntry(previous.operation, entryId);
       _entry = replacement;
@@ -161,11 +259,16 @@ final class UnityHostVisitLifecycle {
   void _cancel(_HostEntry entry) {
     if (entry.cancelled) return;
     entry.cancelled = true;
+    _stopWaiting(entry);
     if (identical(_entry, entry)) {
       _entry = null;
       communication.end();
     }
     unawaited(_cancelNative(entry.entryId));
+  }
+
+  void _stopWaiting(_HostEntry entry) {
+    if (!entry.stopped.isCompleted) entry.stopped.complete();
   }
 
   Future<void> _cancelNative(String entryId) async {
@@ -174,7 +277,10 @@ final class UnityHostVisitLifecycle {
 
   void _onCommunicationFault(UnityCommunicationFault fault) {
     final entry = _entry;
-    if (fault == UnityCommunicationFault.startupUnknown && entry != null && !entry.cancelled) {
+    if (entry != null && !entry.cancelled &&
+        (fault == UnityCommunicationFault.startupUnknown || !entry.shown)) {
+      _stopWaiting(entry);
+      communication.hostReservationCancelled(entry.operation);
       unawaited(_cancelNative(entry.entryId));
     }
   }
@@ -190,6 +296,8 @@ final class UnityHostVisitLifecycle {
     final entry = _entry;
     if (entry != null) _cancel(entry);
     communication.setHostLifecycleFaultHandler(null);
+    communication.setHostRecoveryHandler(null);
+    bridge.setResyncRequestHandler(null);
   }
 }
 

@@ -34,7 +34,6 @@ final class _TrackedPreparation {
 }
 
 /// Visit-scoped registration over app-lifetime cleanup and exact-session facts.
-/// Activation remains explicit until the old Story grant path is switched off.
 final class UnityPreparationLifecycle {
   UnityPreparationLifecycle({required this.bridge, required this.preparations,
       required this.readFacts, required this.onGranted, this.onRevalidate, this.onDisabled});
@@ -144,7 +143,7 @@ final class UnityPreparationLifecycle {
   }
 }
 
-/// Constructed at app root; activation remains part of the production cutover.
+/// Constructed and activated at app root.
 final unityPreparationLifecycleProvider = Provider<UnityPreparationLifecycle>((ref) {
   final bridge = ref.read(unityDeviceBridgeProvider);
   final tracker = ref.read(unityDeviceCleanupTrackerProvider);
@@ -168,7 +167,7 @@ final unityPreparationLifecycleProvider = Provider<UnityPreparationLifecycle>((r
         preparations.cancel(identity);
       }
     });
-  if (ref.read(unityDeviceIngressCutoverProvider)) lifecycle.enable();
+  lifecycle.enable();
   ref.listen(unityPreparationFactsProvider, (_, __) => lifecycle.factsChanged());
   ref.onDispose(() { lifecycle.disable(); installer.dispose(); });
   return lifecycle;

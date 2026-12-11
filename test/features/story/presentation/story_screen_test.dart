@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:omao_app/bridges/unity_device/unity_device_bridge.dart';
-import 'package:omao_app/bridges/unity_device/unity_communication_coordinator.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/platform/unity_bridge.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
@@ -483,6 +482,8 @@ void main() {
     final unityBridge = UnityBridge();
     final manager = _FakeBleConnectionManager();
     final lifecycle = SessionLifecycle()..beginSession('story-user');
+    final leaseCoordinator = StoryControlLeaseCoordinator(sessionLifecycle: lifecycle,
+      enterStoryControl: () {}, exitStoryControl: () {});
     final services = <StoryBridgeService>[];
     final surfaceTransitions = <String>[];
     var showUnityCalls = 0;
@@ -532,7 +533,7 @@ void main() {
 
     container = ProviderContainer(
       overrides: [
-        unityDeviceIngressCutoverProvider.overrideWithValue(false),
+        storyControlLeaseCoordinatorProvider.overrideWithValue(leaseCoordinator),
         userStorageNotifierProvider.overrideWith(() => storageNotifier),
         unityBridgeProvider.overrideWithValue(unityBridge),
         storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
@@ -545,6 +546,7 @@ void main() {
     addTearDown(() async {
       router.dispose();
       container.dispose();
+      await leaseCoordinator.dispose();
       unityBridge.dispose();
       manager.dispose();
       lifecycle.dispose();

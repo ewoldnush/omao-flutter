@@ -140,6 +140,27 @@ final class UnityAvailabilitySendPump {
       _session == attempt.snapshot.sessionGeneration && _visit == attempt.snapshot.visitToken &&
       _closedSync == attempt.envelope.closedSyncGeneration;
 
+  int? get earliestCurrentAckDeadlineMs {
+    int? deadline;
+    for (final attempt in [_ordinary, _closing]) {
+      if (attempt != null && !attempt.timedOut && _isCurrent(attempt) &&
+          (deadline == null || attempt.deadlineMs < deadline)) {
+        deadline = attempt.deadlineMs;
+      }
+    }
+    return deadline;
+  }
+
+  /// Settle only current attempts whose absolute ACK budget has elapsed.
+  void settleDueAttempts() {
+    for (final attempt in [_ordinary, _closing]) {
+      if (attempt != null && !attempt.timedOut && _isCurrent(attempt) &&
+          nowMs() >= attempt.deadlineMs) {
+        _timeout(attempt);
+      }
+    }
+  }
+
   void _timeout(_Attempt attempt) {
     if (attempt.timedOut ||
         (!identical(_ordinary, attempt) && !identical(_closing, attempt))) return;

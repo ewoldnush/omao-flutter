@@ -79,7 +79,7 @@ void main() {
     });
   });
 
-  Future<void> verifyProductionIngress(bool cutover) async {
+  Future<void> verifyProductionIngress() async {
       const channel = MethodChannel('com.omao/unity');
       final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final transport = UnityBridge();
@@ -87,7 +87,6 @@ void main() {
       final container = ProviderContainer(overrides: [
         unityBridgeProvider.overrideWith((ref) => transport),
         unityDeviceBridgeProvider.overrideWithValue(bridge),
-        if (!cutover) unityDeviceIngressCutoverProvider.overrideWithValue(false),
       ]);
       container.read(unityDeviceCommunicationProvider);
       final broadcast = <String>[];
@@ -109,14 +108,9 @@ void main() {
       }
       await Future<void>.delayed(Duration.zero);
       expect(bridge.rejectedStarts, 2);
-      expect(broadcast, cutover
-          ? [UnityToFlutterMessages.unityReady, UnityToFlutterMessages.requestExit]
-          : [UnityToFlutterMessages.bluetoothToggle, UnityToFlutterMessages.bluetoothSignal,
-             UnityToFlutterMessages.bluetoothSignalEnded, UnityToFlutterMessages.unityReady,
-             UnityToFlutterMessages.requestExit]);
+      expect(broadcast, [UnityToFlutterMessages.unityReady, UnityToFlutterMessages.requestExit]);
   }
-  test('bridge.communication.production-cutover.consumes-device-messages', () => verifyProductionIngress(true));
-  test('bridge.communication.production-shadow.preserves-legacy-broadcast', () => verifyProductionIngress(false));
+  test('bridge.communication.production-cutover.consumes-device-messages', verifyProductionIngress);
 
   test('bridge.communication.device-consumer.stops-legacy-broadcast', () async {
     const channel = MethodChannel('com.omao/unity');

@@ -1,9 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import '../../../../core/devices/models/device_channel.dart';
-import '../../../device/application/control/device_control_actions.dart';
-import '../../../device/application/control/device_output_contract.dart';
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/unity_message.dart';
 import '../../../../core/session/session_lifecycle.dart';
@@ -20,33 +17,27 @@ class StoryBridgeService {
     required Future<void> Function() showFlutter,
     required Future<void> Function() initUnityEngine,
     required StoryRepository storyRepository,
-    DeviceSignalOutput? storyOutput,
     Future<void> Function()? pauseResonancePlayback,
-    Future<void> Function()? enterStoryControl,
-    FutureOr<void> Function()? exitStoryControl,
     required void Function(String characterId, String storyId)
     invalidateStoryProgress,
     required void Function(String storyId) invalidateStoryCheckpoints,
-    Future<void> Function()? onAfterUnityShown,
     void Function()? onNextStoryAccepted,
     void Function(bool visible)? onUnitySurfaceVisibilityChanged,
     SessionLifecycle? sessionLifecycle,
+    Object? Function()? currentVisit,
     bool listenToUnityMessages = true,
   }) : _sendToUnity = sendToUnity,
        _showUnity = showUnity,
        _showFlutter = showFlutter,
        _initUnityEngine = initUnityEngine,
        _storyRepository = storyRepository,
-       _storyOutput = storyOutput,
        _pauseResonancePlayback = pauseResonancePlayback,
-       _enterStoryControl = enterStoryControl,
-       _exitStoryControl = exitStoryControl,
        _invalidateStoryProgress = invalidateStoryProgress,
        _invalidateStoryCheckpoints = invalidateStoryCheckpoints,
-       _onAfterUnityShown = onAfterUnityShown,
        _onNextStoryAccepted = onNextStoryAccepted,
        _onUnitySurfaceVisibilityChanged = onUnitySurfaceVisibilityChanged,
        _sessionLifecycle = sessionLifecycle,
+       _currentVisit = currentVisit,
        instanceId = ++_nextInstanceId {
     if (listenToUnityMessages) {
       _unitySubscription = unityMessages.listen(
@@ -67,17 +58,14 @@ class StoryBridgeService {
   final Future<void> Function() _showFlutter;
   final Future<void> Function() _initUnityEngine;
   final StoryRepository _storyRepository;
-  final DeviceSignalOutput? _storyOutput;
   final Future<void> Function()? _pauseResonancePlayback;
-  final Future<void> Function()? _enterStoryControl;
-  final FutureOr<void> Function()? _exitStoryControl;
   final void Function(String characterId, String storyId)
   _invalidateStoryProgress;
   final void Function(String storyId) _invalidateStoryCheckpoints;
-  final Future<void> Function()? _onAfterUnityShown;
   final void Function()? _onNextStoryAccepted;
   final void Function(bool visible)? _onUnitySurfaceVisibilityChanged;
   final SessionLifecycle? _sessionLifecycle;
+  final Object? Function()? _currentVisit;
 
   static var _nextInstanceId = 0;
 
@@ -89,45 +77,36 @@ class StoryBridgeService {
   _StorySession? _activeSession;
   Future<void>? _exitInFlight;
   bool _storyControlActive = false;
-  bool _bluetoothEnabled = true;
   String? _lastAnimationState;
-  bool? _lastBluetoothConnected;
-  String? _lastBluetoothDeviceModel;
 
-  bool get bluetoothEnabled => _bluetoothEnabled;
   String? get lastAnimationState => _lastAnimationState;
   int get unityVisitCount => _unityVisitCount;
 
-  /// 每次 Flutter 侧显示 Unity 容器时递增，便于区分同一次测试中的第几次进入。
-  void onUnitySurfaceShown() {
-    _unityVisitCount += 1;
-    AppLogger().info(
-      '[BT-Sync] onUnitySurfaceShown visit=$_unityVisitCount '
-      'bluetoothEnabled=$_bluetoothEnabled '
-      'cachedConnected=$_lastBluetoothConnected '
-      'hasActiveSession=${_activeSession != null} '
-      'ts=${DateTime.now().toIso8601String()}',
-    );
-  }
-
-  /// Resets Flutter-side forwarding state before each Unity session.
-  void resetBluetoothForwardingForUnity() {
-    _bluetoothEnabled = true;
-    AppLogger().info(
-      '[BT-Sync] resetBluetoothForwardingForUnity visit=$_unityVisitCount '
-      'ts=${DateTime.now().toIso8601String()}',
-    );
-  }
-
-  /// Device authorization is delivered through the Story participant. There
-  /// is no BLE/session preparation API for Features to call.
-  void prepareSignalSenderForUnity() {}
+  /// Tracks Unity surface visits for progress publishing.
+  void onUnitySurfaceShown() { _unityVisitCount += 1; }
 
   int _unityVisitCount = 0;
   int? _configProgressPublishedVisit;
   int? _configProgressSyncingVisit;
   Future<bool>? _configProgressSyncInFlight;
   int _progressPublishEpoch = 0;
+  int _sceneEntryGeneration = 0;
+  bool _disposed = false;
+
+  _SceneEntryGuard? _beginSceneEntry() {
+    final generation = ++_sceneEntryGeneration;
+    final lease = _sessionLifecycle?.activeLease;
+    final visit = _currentVisit?.call();
+    final progress = _captureProgressPublishGuard();
+    if (_disposed || (_sessionLifecycle != null && lease == null) ||
+        (_currentVisit != null && visit == null) || progress == null) return null;
+    return _SceneEntryGuard(generation, lease, visit, progress);
+  }
+
+  bool _sceneCurrent(_SceneEntryGuard guard) => !_disposed &&
+      guard.generation == _sceneEntryGeneration &&
+      (guard.lease == null || guard.lease!.isCurrent) &&
+      (_currentVisit == null || _currentVisit() == guard.visit);
 
   /// Invalidates all account-scoped progress publishing continuations.
   ///
@@ -136,6 +115,7 @@ class StoryBridgeService {
   /// before its next asynchronous continuation.
   void invalidateUserProgressPublishing({required String reason}) {
     _progressPublishEpoch += 1;
+    _sceneEntryGeneration += 1;
     AppLogger().info(
       '[StorySync] invalidate progress publishing reason=$reason '
       'visit=$_unityVisitCount epoch=$_progressPublishEpoch',
@@ -147,6 +127,8 @@ class StoryBridgeService {
   /// Show Unity's story main page (hero Live2D + chapter menu) without
   /// entering a specific story. Unity handles story selection internally.
   Future<void> showStoryMenu() async {
+    final scene = _beginSceneEntry();
+    if (scene == null) return;
     try {
       await _initUnityEngine();
     } catch (error, stackTrace) {
@@ -155,8 +137,11 @@ class StoryBridgeService {
         error: error,
         stackTrace: stackTrace,
       );
-      throw StateError('Unity 引擎初始化失败：$error');
+      if (_sceneCurrent(scene)) throw StateError('Unity 引擎初始化失败：$error');
+      return;
     }
+
+    if (!_sceneCurrent(scene)) return;
 
     try {
       await _pauseResonancePlayback?.call();
@@ -166,9 +151,10 @@ class StoryBridgeService {
       );
     }
 
+    if (!_sceneCurrent(scene)) return;
+
     // No active session — the user picks a story from Unity's menu.
     _activeSession = null;
-    await _enterStoryControl?.call();
     _storyControlActive = true;
 
     try {
@@ -179,10 +165,15 @@ class StoryBridgeService {
         error: error,
         stackTrace: stackTrace,
       );
-      _storyControlActive = false;
-      _exitStoryControl?.call();
-      throw StateError('打开 Unity 视图失败：$error');
+      if (_sceneCurrent(scene)) {
+        _storyControlActive = false;
+        throw StateError('打开 Unity 视图失败：$error');
+      }
+      return;
     }
+    if (!_sceneCurrent(scene)) return;
+    onUnitySurfaceShown();
+    _onUnitySurfaceVisibilityChanged?.call(true);
   }
 
   Future<void> enterScene({
@@ -192,6 +183,9 @@ class StoryBridgeService {
     int? unityStoryId,
     List<String> permissions = const [],
   }) async {
+    final scene = _beginSceneEntry();
+    if (scene == null) return;
+    final scenePermissions = List<String>.unmodifiable(permissions);
     // Unity 相关调用都捕获异常并向上抛统一信息，避免 MethodChannel 未实现、
     // Unity 场景加载失败等底层错误直接让 APP 闪退。
     try {
@@ -202,8 +196,11 @@ class StoryBridgeService {
         error: error,
         stackTrace: stackTrace,
       );
-      throw StateError('Unity 引擎初始化失败：$error');
+      if (_sceneCurrent(scene)) throw StateError('Unity 引擎初始化失败：$error');
+      return;
     }
+
+    if (!_sceneCurrent(scene)) return;
 
     try {
       await _pauseResonancePlayback?.call();
@@ -216,12 +213,13 @@ class StoryBridgeService {
       );
     }
 
+    if (!_sceneCurrent(scene)) return;
+
     _activeSession = _StorySession(
       characterId: characterId,
       storyId: storyId,
       unityStoryId: unityStoryId,
     );
-    await _enterStoryControl?.call();
     _storyControlActive = true;
 
     try {
@@ -232,37 +230,44 @@ class StoryBridgeService {
         error: error,
         stackTrace: stackTrace,
       );
-      _activeSession = null;
-      _storyControlActive = false;
-      _exitStoryControl?.call();
-      throw StateError('打开 Unity 视图失败：$error');
+      if (_sceneCurrent(scene)) {
+        _activeSession = null;
+        _storyControlActive = false;
+        throw StateError('打开 Unity 视图失败：$error');
+      }
+      return;
     }
 
+    if (!_sceneCurrent(scene)) return;
+
+    onUnitySurfaceShown();
+    _onUnitySurfaceVisibilityChanged?.call(true);
+
     if (storyId != null) {
-      await _syncStoryProgressBeforeEnter(storyId);
+      await _syncStoryProgressBeforeEnter(storyId, scene: scene);
     }
+
+    if (!_sceneCurrent(scene)) return;
 
     await _sendEnterSceneBootstrap(
       characterId: characterId,
       sceneId: sceneId,
       storyId: storyId,
       unityStoryId: unityStoryId,
-      permissions: permissions,
+      permissions: scenePermissions,
+      scene: scene,
     );
   }
 
   /// Ends the Flutter-side story session exactly once.
   ///
-  /// A Unity-originated [requestExit] has already switched the native surface
-  /// back to Flutter. The BLE hand-off must therefore complete before, and
-  /// independently from, any optional native UI call. Otherwise a missing or
-  /// failed MethodChannel call can leave the Story output lease active after
-  /// the user is visibly back in Flutter.
+  /// The app-lifetime lease coordinator owns device and host cleanup.
   Future<void> exitScene({
     bool notifyUnity = true,
     bool releaseStoryControl = true,
     bool Function()? canFinishExit,
   }) {
+    if (canFinishExit != null && !canFinishExit()) return Future.value();
     if (!notifyUnity && releaseStoryControl && !_storyControlActive) {
       AppLogger().warning(
         '[BT-Sync] exitScene ignored: no active story control '
@@ -273,11 +278,11 @@ class StoryBridgeService {
     }
     final inFlight = _exitInFlight;
     if (inFlight != null) return inFlight;
+    _sceneEntryGeneration++;
 
     late final Future<void> exit;
     exit = _exitScene(
       notifyUnity: notifyUnity,
-      releaseStoryControl: releaseStoryControl,
       canFinishExit: canFinishExit,
     ).whenComplete(() {
       if (identical(_exitInFlight, exit)) {
@@ -290,24 +295,19 @@ class StoryBridgeService {
 
   Future<void> _exitScene({
     required bool notifyUnity,
-    required bool releaseStoryControl,
     bool Function()? canFinishExit,
   }) async {
     if (canFinishExit != null && !canFinishExit()) return;
     AppLogger().info(
       '[BT-Sync] exitScene service=$instanceId visit=$_unityVisitCount '
       'notifyUnity=$notifyUnity '
-      'bluetoothEnabledBefore=$_bluetoothEnabled '
       'ts=${DateTime.now().toIso8601String()}',
     );
     _activeSession = null;
     _storyControlActive = false;
     _lastAnimationState = null;
-    _bluetoothEnabled = true;
-    _submitIdleOutput(reason: 'exit-scene');
-    if (releaseStoryControl) await _exitStoryControl?.call();
     AppLogger().info(
-      '[BT-Sync] exitScene reset bluetoothEnabled=true '
+      '[Story] exitScene completed '
       'visit=$_unityVisitCount ts=${DateTime.now().toIso8601String()}',
     );
 
@@ -429,10 +429,12 @@ class StoryBridgeService {
     required String? storyId,
     int? unityStoryId,
     required List<String> permissions,
+    required _SceneEntryGuard scene,
   }) async {
     if (storyId == null) return;
 
     final checkpoints = await _storyRepository.getCheckpoints(storyId);
+    if (!_sceneCurrent(scene)) return;
     _logCheckpointPayload(
       reason: 'enterScene',
       storyId: storyId,
@@ -459,16 +461,18 @@ class StoryBridgeService {
       storyId: storyId,
       unityStoryId: unityStoryId,
       checkpoints: checkpoints,
-      guard: _captureProgressPublishGuard(),
+      guard: scene.progress,
+      characterId: characterId,
+      scene: scene,
     );
-    await _sendCachedBluetoothState();
   }
 
-  Future<void> _syncStoryProgressBeforeEnter(String storyId) async {
+  Future<void> _syncStoryProgressBeforeEnter(String storyId, {_SceneEntryGuard? scene}) async {
     try {
       final checkpoints = await _storyRepository.syncStoryProgressFromServer(
         storyId,
       );
+      if (scene != null && !_sceneCurrent(scene)) return;
       _logCheckpointPayload(
         reason: 'preEnterSync',
         storyId: storyId,
@@ -484,57 +488,20 @@ class StoryBridgeService {
     }
   }
 
-  Future<void> syncBluetoothState({
-    required bool connected,
-    String? deviceModel,
-  }) {
-    AppLogger().info(
-      '[BT-Sync] syncBluetoothState send connected=$connected '
-      'deviceModel=$deviceModel cached=$_lastBluetoothConnected '
-      'ts=${DateTime.now().toIso8601String()}',
-    );
-    _lastBluetoothConnected = connected;
-    _lastBluetoothDeviceModel = deviceModel;
-    return _sendToUnity(
-      UnityMessage(
-        type: FlutterToUnityMessages.bluetoothState,
-        data: {'connected': connected, 'deviceModel': deviceModel},
-      ),
-    );
-  }
-
-  /// Pushes cached [bluetoothState] + [bluetoothToggle] to Unity (e.g. after
-  /// Unity is visible or sends [unityReady]).
-  Future<void> publishBluetoothUiStateToUnity() => _sendCachedBluetoothState();
-
-  Future<void> setBluetoothEnabled(bool enabled) async {
-    _bluetoothEnabled = enabled;
-
-    await _sendToUnity(
-      UnityMessage(
-        type: FlutterToUnityMessages.bluetoothToggle,
-        data: {'enabled': enabled},
-      ),
-    );
-
-    if (!enabled) {
-      _submitIdleOutput(reason: 'flutter-bluetooth-toggle-off');
-    }
-  }
-
   Future<void> _sendUserProgressPayload({
     required String storyId,
     int? unityStoryId,
     String? characterId,
     required List<StoryCheckpoint> checkpoints,
     _ProgressPublishGuard? guard,
+    _SceneEntryGuard? scene,
   }) async {
     final effectiveGuard = guard ?? _captureProgressPublishGuard();
-    if (effectiveGuard == null ||
+    if ((scene != null && !_sceneCurrent(scene)) || effectiveGuard == null ||
         !_isProgressPublishGuardCurrent(effectiveGuard)) {
       return;
     }
-    final effectiveUnityStoryId = unityStoryId ?? _activeSession?.unityStoryId;
+    final effectiveUnityStoryId = scene == null ? unityStoryId ?? _activeSession?.unityStoryId : unityStoryId;
     final effectiveCharacterId =
         characterId ?? _activeSession?.characterId ?? '';
     final completedSections =
@@ -569,7 +536,8 @@ class StoryBridgeService {
     await _sendToUnity(
       UnityMessage(type: FlutterToUnityMessages.userProgress, data: payload),
     );
-    if (!_isProgressPublishGuardCurrent(effectiveGuard)) return;
+    if (!_isProgressPublishGuardCurrent(effectiveGuard) ||
+        (scene != null && !_sceneCurrent(scene))) return;
     await _sendToUnity(
       UnityMessage(
         type: FlutterToUnityMessages.restoreUnlockProgress,
@@ -586,31 +554,6 @@ class StoryBridgeService {
             'checkpoints': unityCheckpoints,
           }),
         },
-      ),
-    );
-  }
-
-  Future<void> _sendCachedBluetoothState() async {
-    final connected = _lastBluetoothConnected ?? false;
-    AppLogger().info(
-      '[BT-Sync] _sendCachedBluetoothState connected=$connected '
-      'deviceModel=$_lastBluetoothDeviceModel enabled=$_bluetoothEnabled '
-      'ts=${DateTime.now().toIso8601String()}',
-    );
-    await _sendToUnity(
-      UnityMessage(
-        type: FlutterToUnityMessages.bluetoothState,
-        data: {
-          'connected': connected,
-          'deviceModel': _lastBluetoothDeviceModel,
-        },
-      ),
-    );
-
-    await _sendToUnity(
-      UnityMessage(
-        type: FlutterToUnityMessages.bluetoothToggle,
-        data: {'enabled': _bluetoothEnabled},
       ),
     );
   }
@@ -648,32 +591,10 @@ class StoryBridgeService {
     if (message.type == UnityToFlutterMessages.enterSceneAck) {
       return true;
     }
-    if (message.type == UnityToFlutterMessages.bluetoothSignal ||
-        message.type == UnityToFlutterMessages.bluetoothSignalEnded ||
-        message.type == UnityToFlutterMessages.bluetoothToggle) {
-      AppLogger().info(
-        '[BT-Sync] handleUnityMessage dispatch type=${message.type} '
-        'visit=$_unityVisitCount bluetoothEnabled=$_bluetoothEnabled '
-        'hasActiveSession=${_activeSession != null} '
-        'ts=${DateTime.now().toIso8601String()}',
-      );
-    }
     try {
       var handled = true;
       switch (message.type) {
-        case UnityToFlutterMessages.bluetoothSignal:
-          _handleBluetoothSignal(message.data);
-          break;
-        case UnityToFlutterMessages.bluetoothToggle:
-          await _handleBluetoothToggle(message.data);
-          break;
         case UnityToFlutterMessages.unityReady:
-          AppLogger().info(
-            '[Story] Unity ready visit=$_unityVisitCount '
-            'bluetoothEnabled=$_bluetoothEnabled '
-            'hasActiveSession=${_activeSession != null}',
-          );
-          await _onAfterUnityShown?.call();
           break;
         case UnityToFlutterMessages.configReady:
           handled = await _handleConfigReady();
@@ -684,13 +605,6 @@ class StoryBridgeService {
             'storyId',
           ]);
           await publishMenuUserProgressToUnity(storyId: storyCode);
-          break;
-        case UnityToFlutterMessages.bluetoothSignalEnded:
-          AppLogger().info(
-            '[BT-Sync] bluetoothSignalEnded release story source '
-            'ts=${DateTime.now().toIso8601String()}',
-          );
-          _submitIdleOutput(reason: 'unity-signal-ended');
           break;
         case UnityToFlutterMessages.sectionComplete:
           await _handleSectionComplete(message.data);
@@ -813,96 +727,6 @@ class StoryBridgeService {
       }
     }
 
-    try {
-      await _onAfterUnityShown?.call();
-    } catch (error, stackTrace) {
-      AppLogger().warning(
-        '[Story] sync bluetooth UI after storyEntered failed: $error',
-      );
-      AppLogger().debug(
-        '[Story] storyEntered bluetooth stackTrace: $stackTrace',
-      );
-    }
-  }
-
-  Future<void> _handleBluetoothToggle(Map<String, dynamic> data) async {
-    final enabled = _readBool(data, const ['enabled']) ?? true;
-    AppLogger().info(
-      '[BT-Sync] _handleBluetoothToggle visit=$_unityVisitCount '
-      'enabled=$enabled was=$_bluetoothEnabled '
-      'ts=${DateTime.now().toIso8601String()}',
-    );
-    _bluetoothEnabled = enabled;
-    if (!enabled) {
-      _submitIdleOutput(reason: 'unity-bluetooth-toggle-off');
-    } else {
-      prepareSignalSenderForUnity();
-    }
-  }
-
-  void _handleBluetoothSignal(Map<String, dynamic> data) {
-    final swing = _readInt(data, const ['swing']) ?? 0;
-    final vibration = _readInt(data, const ['vibration']) ?? 0;
-    final durationMs = _readInt(data, const ['durationMs', 'signalDurationMs']);
-    final delayMs = _readInt(data, const ['delayMs', 'signalDelayMs']);
-    final isActiveSignal = swing > 0 || vibration > 0;
-
-    if (!_storyControlActive) {
-      AppLogger().info(
-        '[BT-Sync] _handleBluetoothSignal DROPPED inactive Story control '
-        'visit=$_unityVisitCount data=$data',
-      );
-      return;
-    }
-
-    // Unity may send bluetoothToggle(false) from timeline StopEvent while local
-    // BlueEnable stays true and PlayBlue still fires. Forward active signals
-    // whenever Unity emits them; rely on Unity to stop emitting when the user
-    // disables Bluetooth in-game.
-    if (isActiveSignal && !_bluetoothEnabled) {
-      AppLogger().info(
-        '[BT-Sync] _handleBluetoothSignal re-enable forwarding visit=$_unityVisitCount '
-        'swing=$swing vibration=$vibration '
-        'ts=${DateTime.now().toIso8601String()}',
-      );
-      _bluetoothEnabled = true;
-    }
-
-    if (!isActiveSignal && !_bluetoothEnabled) {
-      AppLogger().info(
-        '[BT-Sync] _handleBluetoothSignal DROPPED idle visit=$_unityVisitCount '
-        'bluetoothEnabled=false data=$data '
-        'ts=${DateTime.now().toIso8601String()}',
-      );
-      return;
-    }
-
-    AppLogger().info(
-      '[BT-Sync] _handleBluetoothSignal ACCEPT visit=$_unityVisitCount '
-      'swing=$swing vibration=$vibration durationMs=$durationMs delayMs=$delayMs '
-      'ts=${DateTime.now().toIso8601String()}',
-    );
-
-    final output = _storyOutput;
-    if (output == null) {
-      AppLogger().warning(
-        '[BT-Sync] _handleBluetoothSignal dropped: no authorized Story output '
-        'visit=$_unityVisitCount swing=$swing vibration=$vibration',
-      );
-      return;
-    }
-    unawaited(
-      output.submit(
-        DeviceSignalFrame(
-          levels: {
-            WaveformChannel.swing: swing.clamp(0, 100),
-            WaveformChannel.vibration: vibration.clamp(0, 100),
-          },
-          durationMs: durationMs,
-          delayMs: delayMs,
-        ),
-      ),
-    );
   }
 
   Future<void> _handleSectionComplete(Map<String, dynamic> data) async {
@@ -1055,7 +879,6 @@ class StoryBridgeService {
       ),
     );
     _invalidateStoryProgress(session.characterId, storyId);
-    _submitIdleOutput(reason: 'story-complete');
   }
 
   Future<void> _handleRequestNextStory(Map<String, dynamic> data) async {
@@ -1095,15 +918,16 @@ class StoryBridgeService {
     }
 
     final next = entries[idx + 1];
+    final scene = _beginSceneEntry();
+    if (scene == null) return;
     _onNextStoryAccepted?.call();
+    if (!_sceneCurrent(scene)) return;
     AppLogger().info(
       '[Story] requestNextStory: transitioning '
       '$currentStoryId → ${next.storyId} (unityId=${next.unityStoryId})',
     );
 
-    _submitIdleOutput(reason: 'next-story');
     _lastAnimationState = null;
-    _bluetoothEnabled = true;
 
     _activeSession = _StorySession(
       characterId: next.characterId,
@@ -1111,7 +935,8 @@ class StoryBridgeService {
       unityStoryId: next.unityStoryId,
     );
 
-    await _syncStoryProgressBeforeEnter(next.storyId);
+    await _syncStoryProgressBeforeEnter(next.storyId, scene: scene);
+    if (!_sceneCurrent(scene)) return;
 
     AppLogger().info('[Story] requestNextStory: sending enterScene');
     await _sendEnterSceneBootstrap(
@@ -1120,6 +945,7 @@ class StoryBridgeService {
       storyId: next.storyId,
       unityStoryId: next.unityStoryId,
       permissions: [next.permission],
+      scene: scene,
     );
     AppLogger().info('[Story] requestNextStory: enterScene sent');
   }
@@ -1225,18 +1051,9 @@ class StoryBridgeService {
   }
 
   void dispose() {
+    _disposed = true;
+    _sceneEntryGeneration++;
     unawaited(_unitySubscription?.cancel() ?? Future<void>.value());
-    _submitIdleOutput(reason: 'bridge-dispose');
-  }
-
-  void _submitIdleOutput({required String reason}) {
-    final output = _storyOutput;
-    if (output == null) return;
-    AppLogger().info(
-      '[BT-Sync] submit Story idle output reason=$reason '
-      'visit=$_unityVisitCount',
-    );
-    unawaited(output.submitIdle());
   }
 
   _ProgressPublishGuard? _captureProgressPublishGuard() {
@@ -1258,6 +1075,14 @@ class StoryBridgeService {
     return guard.epoch == _progressPublishEpoch &&
         (guard.lease == null || guard.lease!.isCurrent);
   }
+}
+
+final class _SceneEntryGuard {
+  const _SceneEntryGuard(this.generation, this.lease, this.visit, this.progress);
+  final int generation;
+  final SessionLease? lease;
+  final Object? visit;
+  final _ProgressPublishGuard progress;
 }
 
 class _ProgressPublishGuard {

@@ -13,7 +13,7 @@
 
 Flutter 与 Unity 通过 `com.omao/unity` MethodChannel 通信：`UnityBridge` 将 Flutter 发出的 `UnityMessage` 作为 JSON 交给原生 `sendToUnity`，并把原生回调 `onUnityMessage` 解析后广播给订阅者。原生 Android/iOS 层负责 Unity 引擎初始化、显示/隐藏 Unity 窗口和消息转发；Flutter 不直接管理 Unity 场景内容。
 
-`StoryBridgeService` 是 Flutter 侧的业务桥：进入菜单或指定剧情时先初始化引擎、暂停共鸣音频、进入剧情蓝牙独占并显示 Unity；指定剧情还会同步进度并依次发送 `enterScene`、`userProgress`、`restoreUnlockProgress` 和缓存的蓝牙状态。它还处理 Unity 回传的退出、蓝牙信号/开关、进度、章节完成、剧情完成、下一剧情和 Unity 就绪等事件。
+`StoryBridgeService` 负责剧情进入、进度同步、数据消息和页面收尾；设备信号、授权与蓝牙状态发布由应用级 Unity Device Bridge 负责。
 
 <br>
 <br>
@@ -25,8 +25,8 @@ Flutter 与 Unity 通过 `com.omao/unity` MethodChannel 通信：`UnityBridge` �
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
+| `story.entry.scene-bootstrap.sends-progress-without-device-state` | 进入剧情按顺序发送进入和进度消息，不由 Story 服务发布设备状态 | Service + fake Repository | ⬜ | `test/features/story/application/story_next_entry_test.dart` |
 | `story.signal.protocol.encodes-timing-fields` | 剧情信号的 swing=14、vibration=15、duration=`0x1234`、delay=100 必须编码为 `[14, 15, 0x12, 0x34, 100]`，保持字节级协议兼容 | Golden/Domain | ✅ | `test/core/bluetooth/ble_device_protocol_golden_test.dart` |
-| `story.entry.scene-bootstrap-sends-progress-and-cached-bluetooth-state` | 直接进入指定剧情时，完成进度同步后依次发送 `enterScene`、`userProgress`、`restoreUnlockProgress` 及缓存的蓝牙状态；消息包含角色、场景、剧情、权限和检查点合同 | Service + fake Unity bridge + fake Repository | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
 | `story.bridge.story-entered-restores-progress-for-menu-entry` | Unity 从菜单进入已知剧情并发送 `storyEntered` 时，Flutter 建立正确会话、同步服务端进度并回传两种解锁进度消息 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
 | `story.bridge.config-ready-and-request-progress-publish-correct-scope` | Unity `configReady` 或 `requestUserProgress` 时，有活动剧情则始终推送该剧情进度；仅菜单态按请求的 `storyId` 推送，不混入其他剧情 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
 | `story.bridge.progress-events-persist-and-invalidate-correctly` | `sectionComplete`、`checkpointReached`、`checkpointProgress`、`storyComplete` 分别保存本地进度/检查点、触发对应缓存失效，并在上传失败时保留本地可恢复状态 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
@@ -85,24 +85,13 @@ Flutter 与 Unity 通过 `com.omao/unity` MethodChannel 通信：`UnityBridge` �
 | `story.entry.legacy-binding.blocks-offline-fallback` | 远程设备历史不可用时，身份仍为 legacy 的本地 binding 不能放行剧情，必须继续展示去连接提示 | Widget + fake Provider | ✅ | 同上 |
 | `story.screen.direct-route-runs-remote-verification-and-device-history-gates` | 直达 `/story` 路由仍依次完成远程实名认证与远程设备历史校验，二者通过后才启动 Unity | Router/Widget + fake Unity bridge/Provider | ✅ | `test/features/story/presentation/story_screen_test.dart` |
 | `story.entry.menu-initializes-pauses-and-enters-exclusive-control` | 打开 Unity 剧情菜单时按“初始化引擎 → 暂停共鸣音频 → 进入剧情独占 → 显示 Unity”执行；Unity 首包前不允许旧来源恢复输出 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
-| `story.entry.scene-bootstrap-sends-progress-and-cached-bluetooth-state` | 直接进入指定剧情时，完成进度同步后依次发送 `enterScene`、`userProgress`、`restoreUnlockProgress` 及缓存的蓝牙状态；消息包含角色、场景、剧情、权限和检查点合同 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
 | `story.entry.init-or-show-failure-releases-exclusive-control` | Unity 初始化或显示失败时，向调用方返回可恢复错误；不保留活动剧情会话或剧情蓝牙独占 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
 | `story.exit.unity-request-releases-exclusive-control` | Unity 发出 `requestExit` 后切回 Flutter、不回发 `exitScene`，并释放剧情独占与授权 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
 | `story.exit.flutter-return-releases-exclusive-control` | Flutter 主动返回时向 Unity 发送 `exitScene`、切回 Flutter，并释放剧情独占与授权 | Service + fake Unity bridge + fake BLE 仲裁器 | ✅ | 同上 |
-| `story.bridge.bluetooth-state-and-toggle-stay-synchronized` | Flutter 连接状态变化及 Unity `unityReady` 后，Unity 收到缓存的 `bluetoothState` 与 `bluetoothToggle`；Unity 关闭蓝牙或结束当前信号时，经 `DeviceStorySignalOutput` 提交双零空闲帧且保留剧情控制权，后续有效剧情信号可恢复转发 | Service + fake Unity bridge + fake Device 输出 | ✅ | 同上 |
-| `story.bridge.grant-output-converts-unity-frame-and-timing` | 已获 Device grant 时，Unity 信号和 `prepare` 只能走该 target/session 的逻辑输出，并完整保留强度、duration、delay；不得隐式写全局 arbitrator。 | Service + fake Unity bridge + fake Device 输出 | 无 | 🟡 | 待补充 |
-| `story.output-grant.scopes-output-and-revocation` | Story 未获 grant 时拒绝输出；授权后仅写入该 target/session，释放写空闲帧；替换 session 后仅新 grant 可接收输出。 | Service + recording Device output | 无 | ✅ | `test/features/story/application/story_device_signal_output_test.dart` |
-| `story.output-grant.avoids-device-domain-and-ble-dependencies` | Bridge 只依赖 Device grant/output 契约；不得反查 Device 内部控制状态、保存 BLE lease 或 import BLE arbitrator/`DeviceSignal`。 | Architecture contract | 无 | ✅ | `test/features/story/application/story_output_access_dependency_test.dart` |
-| `story.control-state.hides-device-arbitration-facts` | Story 面向 Unity/UI 的来源状态只能公开本来源的授权结果；不得泄露 Device control state、active owner/grant 或内部请求代次。 | 静态投影契约 | 无 | ✅ | 同上 |
-| `story.bridge.bluetooth-signal-without-grant-is-dropped` | 未获 Story grant 时，Unity `bluetoothSignal` 必须被丢弃，不能回退为其他来源输出或重启外设。 | Service + fake Unity bridge + fake Device 输出 | 无 | 🟡 | 待补充 |
-| `story.bridge.exit-stops-output-and-drops-late-unity-signal` | Story 退出时先提交空闲帧；退出后的迟到 Unity 信号不得再写入原输出目标 | Service + fake Unity bridge + fake Device 输出 | ✅ | 同上 |
-| `story.bridge.story-complete-stops-current-output` | Unity 声明当前剧情完成后，Flutter 保存进度并提交空闲帧，避免完成页仍维持外设非零输出 | Service + fake Unity bridge + fake Device 输出 | ✅ | 同上 |
 | `core.platform.activity-lifecycle.native-owned` | Android/iOS Activity 前后台切换与返回手势分发由原生宿主负责；Flutter 仅消费桥接后的结果 | Patrol + 原生测试/人工真机回归 | ⏸️ | `android/`、`ios/`、Patrol 真机回归 |
 | `core.platform.unity-surface-lifecycle.native-owned` | Unity Surface 创建、销毁、恢复和跨 Activity 复用由原生 Unity 宿主负责 | Android/iOS 原生测试 + 人工真机回归 | ⏸️ | `android/`、`ios/`、Unity 工程 |
 | `core.platform.native-resource-release.native-owned` | Unity 引擎、Surface、音频及 Android/iOS 原生资源的最终释放由宿主层验证 | Android/iOS 原生测试 + 内存/生命周期真机回归 | ⏸️ | 同上 |
-| `story.bridge.unity-ready-prepares-one-ble-session-per-visit` | 同一次 Unity 显示会话中，`showUnity` 与 `unityReady` 重复触发时只共享一次成功的 BLE 就绪准备；失败后允许后续重试 | Provider + fake native bridge + fake BLE | ✅ | `test/features/story/application/story_providers_test.dart` |
-| `story.bridge.unity-ready.processes-before-account-session` | `unityReady` 属于 Unity 生命周期消息；账号 session 尚未激活时仍应完成当前 Unity visit 的 BLE 就绪准备 | Provider + fake native bridge + fake BLE | ✅ | 同上 |
-| `story.bridge.startup.defers-user-storage-service` | App 根部创建常驻 Unity 入站监听时，不得提前创建依赖用户数据库的剧情 service；用户存储仍为 `AsyncLoading` 时协调器必须可安全创建 | Provider + mock MethodChannel | ✅ | 同上 |
+| `story.bridge.startup.defers-user-storage-service` | App 根部创建常驻 Unity 入站监听时，不得提前创建依赖用户数据库的剧情 service；用户存储仍为 `AsyncLoading` 时协调器必须可安全创建 | Provider + mock MethodChannel | ✅ | `test/features/story/application/story_providers_test.dart` |
 | `story.bridge.config-ready.publishes-account-progress` | 活跃账号会话收到 Unity `configReady` 后，协调器常驻监听并为目录全部剧情依次发送 `userProgress` 与 `restoreUnlockProgress`，不依赖剧情页面是否已创建 | Provider + mock MethodChannel + fake Repository | ✅ | 同上 |
 | `story.bridge.account-session.progress-request.suppresses-when-inactive` | 匿名或终止中的会话收到 Unity `requestUserProgress` 时，协调器不得向 Unity 发送任何账号剧情进度消息 | Provider + mock MethodChannel + fake Repository | ✅ | 同上 |
 | `story.bridge.account-session.termination.blocks-inflight-publish` | Unity 请求进度后，若服务端同步尚未返回账号会话已终止，旧会话 continuation 不得发送 `userProgress` 或 `restoreUnlockProgress` | Provider + mock MethodChannel + 可控 fake Repository | ✅ | 同上 |
@@ -152,23 +141,17 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 
 ### 3.3 剧情控制租约 `StoryControlLeaseCoordinator`
 
-2026-12-08 目标设计改为所有 ready 设备分别输出，见 [设计 2.3](../implementation/UnityBridge剧情通信.md)。本节唯一目标/多设备拒绝用例的 ✅ 仅记录现有代码通过的历史结果，实施时由 3.4 新契约替换，不能继续作为目标验收要求。
+目标设计改为所有 ready 设备分别输出，见 [设计 2.3](../implementation/UnityBridge剧情通信.md)。旧 Story 单设备目标用例已移除；设备选择和输出合同由 Bridge 测试覆盖。
 
 `StoryControlLeaseCoordinator` 是 app/session 常驻的蓝牙独占控制所有者；它用 token 与 session generation 隔离 visit 和账号，不依赖可重建的用户存储服务。
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `story.control.provider.owns-session-lifetime-device-grant` | app-lifetime Provider 将租约的 enter/exit 回调接到 Device `story` grant；session terminating 时由同一常驻租约归还授权。 | Provider + Device actions fake + SessionLifecycle | ✅ | `test/features/story/application/story_providers_test.dart` |
-| `story.host-cutover.lease-owns-exact-native-entry` | 切换模式下租约登记发起原身份握手、退出先关 visit 并精确取消；迟到显示不恢复 | Provider + 可控宿主 | ⬜ | 同上 |
+| `story.device-boundary.excludes-legacy-output-and-state-publishers` | Story Provider 与数据服务不再持有设备输出、授权或蓝牙状态直发入口 | Architecture contract | ⬜ | `test/features/story/application/story_output_access_dependency_test.dart` |
+| `story.host-cutover.lease-owns-exact-native-entry` | 切换模式下租约登记发起原身份握手、退出先关 visit 并精确取消；迟到显示不恢复 | Provider + 可控宿主 | ⬜ | `test/features/story/application/story_providers_test.dart` |
 | `story.host-cutover.native-exit.reentrant-new-visit-survives-without-service` | 无数据 service 时，页面退出与原生退出重入、新 visit 和旧显示迟到交错，旧退出不能释放或取消新 visit；后续当前退出仍能清理 | Provider + 可控宿主 + MethodChannel | ⬜ | 同上 |
 | `story.host-cutover.show-uses-reserved-native-entry` | Story 显示使用已预留宿主身份，直达剧情保留数据消息且不发送旧蓝牙状态 | Provider + 可控宿主 / MethodChannel | ⬜ | 同上 |
 | `story.host-cutover.account-switch.cancels-only-old-entry` | 切号时取消旧宿主身份，迟到旧握手不能绑定或取消新 visit | Provider + 可控宿主 | ⬜ | 同上 |
-| `story.target-policy.rejects-ambiguous-ready-devices` | Unity 没有设备选择器时，Story 仅在恰有一个 ready/output-capable Device target 时可用；多个 ready 设备必须明确不可用，不能按列表顺序回退选择。 | Provider + RuntimeCatalog fake | ✅ | 同上 |
-| `story.target-policy.resolves-the-only-ready-device` | 恰有一个 ready/output-capable Device 时，Story 必须请求并返回该逻辑设备的 exact-session target，不得构造全局或匿名 target。 | Provider + RuntimeCatalog/target fake | ✅ | 同上 |
-| `story.output-grant.acquires-the-only-ready-exact-target` | Story 取得控制租约后，必须只为唯一 ready Device 的 exact target 申请 `story` grant，不能使用匿名或全局输出。 | Provider + RuntimeCatalog/target/actions fake + SessionLifecycle | ✅ | 同上 |
-| `story.output-grant.same-owner-new-grant-detaches-unity-output` | Device 状态即使仍为 `story` owner，只要 active grant ID 已不匹配当前 Unity 绑定，Story 必须立即解除输出绑定并向 UI 投影未授权；不得继续向旧 grant 发送。 | Provider + controllable Device actions state stream + SessionLifecycle | ⬜ | 同上 |
-| `story.control-state.projects-requesting-and-target-unavailable` | Story 申请输出时先投影 `requesting`；Device 以 `targetUnavailable` 拒绝后，状态必须转为 `unavailable`、保留拒绝原因且不能让 Unity 输出视为已授权。 | Provider + controllable Device actions + SessionLifecycle | ⬜ | 同上 |
-| `story.control.late-grant.releases-old-without-touching-new-visit` | 旧请求在退出及新 visit 获授权后才返回时，只释放旧 grant 并保留新 visit 的授权 | Provider + controllable Device actions + SessionLifecycle | ⬜ | 同上 |
 | `story.control.app-root.creates-lease-coordinator-before-story-route` | 挂载真实 `OmaoApp`、剧情路由尚未创建时，app-root 必须创建控制租约 Provider；移除根部 watch 时测试失败。 | App/Widget + mock Router | ✅ | 同上 |
 | `story.control.provider.storage-transition-preserves-active-lease` | 用户存储从 `AsyncLoading` 切换为可用时，已取得的控制租约对象、token 与 Device 授权状态保持不变；不得发生额外 acquire/release 或 coordinator 重建。 | Provider + controllable UserStorage + SessionLifecycle | ✅ | 同上 |
 | `story.control.request-exit.releases-durable-lease-after-service-recreation` | `UserStorage` 重建出没有私有剧情状态的新 service 后，Unity `requestExit` 仍先释放原 app-lifetime 租约；不得依赖新 service 的 `_storyControlActive`。 | Provider + controllable UserStorage + mock MethodChannel | ✅ | 同上 |
@@ -263,7 +246,6 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | `bridge.communication.relay-before-ack.accepts-current-proof` | relay 完成先于 queued 回执时独立确认关闭同步，不提前释放请求槽 | Service + 可控时间 | ⬜ | `test/bridges/unity_device/unity_communication_coordinator_test.dart` |
 | `bridge.communication.device-consumer.stops-legacy-broadcast` | 同步消费者接管三类设备消息，门槛拒绝也不转发旧链路；非设备消息继续广播 | 平台通道 + Service | ⬜ | 同上 |
 | `bridge.communication.production-cutover.consumes-device-messages` | 生产默认接线同步消费设备消息，非设备消息继续广播，旧链路收不到设备消息 | 平台通道 + Provider | ⬜ | 同上 |
-| `bridge.communication.production-shadow.preserves-legacy-broadcast` | 显式选择旧模式时保留影子观察和旧链路消息广播，供 F5 移除前的兼容测试使用 | 平台通道 + Provider | ⬜ | 同上 |
 | `bridge.communication.cold-start.observes-relay-after-ready` | 冷启动期间不启动 relay 限期，就绪后按原期限故障并以新关闭代次恢复 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.communication.handshake-timeout.rejects-late-token` | 启动期限涵盖握手，逾期后拒绝迟到 token | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.communication.early-host-state.waits-for-matching-handshake` | 提前到达的宿主可 relay 事实只在匹配握手后采用；无 token 时不提交状态 | Service + 可控时间 | ⬜ | 同上 |
@@ -272,7 +254,11 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | `bridge.host.handshake-after-exit.cannot-bind-new-visit` | 退出后迟到的旧握手只取消原进入身份，不绑定或关闭新 visit | Service + 可控时间 | ⬜ | `test/bridges/unity_device/unity_host_visit_lifecycle_test.dart` |
 | `bridge.host.handshake.binds-while-show-pending` | Dart 宿主协调器在显示 Future 未完成时绑定握手并保持关闭状态 | Service + 可控 Future | ⬜ | 同上 |
 | `bridge.host.handshake-timeout.cancels-original-entry` | 握手挂起至启动期限时立即取消原生原进入身份，不占状态提交槽 | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.host.handshake-timeout.releases-original-lease-and-keeps-new-visit` | 握手永久挂起时按启动期限结束显示等待并释放原租约；迟到握手不能影响新 visit | Service + 可控时钟 / 宿主 / 租约 | ⬜ | 同上 |
+| `bridge.host.display-timeout.releases-wait-after-host-ready` | 宿主已 ready 但显示 Future 挂起时仍按原进入期限结束等待，迟到显示不能确认 | Service + 可控时钟 / 宿主 | ⬜ | 同上 |
 | `bridge.host.recovery.replaces-unbound-handshake-identity` | 无 token 的恢复重新签发进入身份，迟到旧握手只取消原操作 | Service + 可控 Future | ⬜ | 同上 |
+| `bridge.host.resync.recovers-same-visit-after-closed-relay` | 同 visit 显式重同步及宿主不可 relay 后恢复均建立新关闭代次；重复请求不续期，旧证明不放行，完整新证明后才解除故障 | Service + 可控时钟 / 宿主 | ⬜ | 同上 |
+| `bridge.host.resync.ready-host-starts-original-relay-budget` | 宿主仍可 relay 时恢复直接开始 queued 后的原 relay 预算，重复重同步不延长期限 | Service + 可控时钟 / 宿主 | ⬜ | 同上 |
 | `bridge.host.late-show.checks-original-startup-deadline` | 显示 Future 迟到时主动检查原启动期限，不确认过期显示 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.host.inactive-account.rejects-handshake-before-session-event` | 账号失效后，即使会话事件尚未归约，迟到握手也不能绑定宿主 | Service + 可控 Future | ⬜ | 同上 |
 | `bridge.host.show-after-exit.cancels-only-original-entry` | 显示 Future 迟到时只收尾原宿主进入操作，不确认新 visit 已显示 | Service + 可控时间 | ⬜ | 同上 |
@@ -363,6 +349,16 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | `bridge.cleanup.initial-safety-failure.retains-lock` | 首次观察即为安全失败时保留原 session 安全锁 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.cleanup.catalog.replacement-ends-exact-session` | Catalog 中 session 替换只终结旧清理绑定，清理变化进入 Bridge 归约 | Service + 可控时间 | ⬜ | 同上 |
 | `story.next-entry.accepted.notifies-before-enter` | 无效下一篇请求不通知；有效请求在发送 enterScene 前通知 Bridge | Service | ✅ | `test/features/story/application/story_next_entry_test.dart` |
+| `story.next-entry.superseded-task.never-sends-old-scene` | 进度同步或检查点读取挂起期间接受下一篇，旧任务恢复后不发送旧场景或附带进度 | Service + 可控 Repository | ⬜ | 同上 |
+| `story.next-entry.superseded-send.skips-old-progress` | 旧场景已提交但 Future 未返回时接受新场景，旧场景后续不补发进度 | Service + 可控传输 | ⬜ | 同上 |
+| `story.next-entry.exit.cancels-unsubmitted-scene` | 等待进度时退出 visit，迟到任务不得发送旧场景 | Service + 可控 Repository | ⬜ | 同上 |
+| `story.next-entry.superseded-progress.skips-old-restore` | 旧 userProgress 已提交但未返回时进入新剧情，旧 restoreUnlockProgress 不再发送 | Service + 可控传输 | ⬜ | 同上 |
+| `story.entry.same-story.newer-task-suppresses-old` | 同一剧情重复进入也使用不同代次，旧引擎准备完成后不得重复发送场景 | Service + 可控 Future | ⬜ | 同上 |
+| `story.next-entry.lifecycle-change.suppresses-stale-scene` | visit 替换、账号切换或服务销毁后，原进度任务完成不得发送旧场景 | Service + 可控 Repository / 账号 | ⬜ | 同上 |
+| `bridge.next-entry.deadline.settles-current-phase-before-advancing` | 在启动、ACK、relay 期限前、相等及之后切篇，先按原阶段结算已到期事件 | Service + 可控时钟 / 宿主 | ⬜ | `test/bridges/unity_device/unity_host_visit_lifecycle_test.dart` |
+| `bridge.next-entry.expired-ack.late-result-keeps-new-recovery` | 到期 ACK 的迟到回执只释放原槽，不改变下一篇恢复阶段 | Service + 可控 Future / 宿主 | ⬜ | 同上 |
+| `bridge.availability.expired-attempt.stale-timer-keeps-recovery` | 提前结算原 ACK 后，已排队的旧 Timer 不影响新恢复阶段及在途槽 | Service + 可控时钟 / 归约队列 | ⬜ | `test/bridges/unity_device/unity_availability_send_pump_test.dart` |
+| `bridge.next-entry.recovery-keeps-latest-intent-and-stop-barrier` | 故障后连续切篇只消费最新意向；恢复期间 false 可取消意向，旧 idle 未完成前新帧不提交 | Bridge + 可控宿主 / Device | ⬜ | `test/bridges/unity_device/unity_ready_projection_test.dart` |
 | `story.exit.stale-after-send.does-not-hide-new-visit` | 旧 exitScene 发送挂起期间出现新 visit 时，旧退出不再调用 Flutter 容器切换 | Service + controllable transport | ⬜ | 同上 |
 | `bridge.signal.aliases.preserve-original-window` | 解析强度限幅和 timing 别名，并保留原接收时间窗口 | Service | ✅ | `test/bridges/unity_device/unity_signal_test.dart` |
 | `bridge.signal.invalid-timing.is-rejected` | 非法时序或强度输入拒绝，缺省通道为零 | Service | ✅ | 同上 |
