@@ -74,6 +74,43 @@ final class _Output implements DeviceSignalOutput {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('bridge.preparation.container-dispose.ignores-late-cleanup-callbacks', () async {
+    final actions = _Actions();
+    final container = ProviderContainer(overrides: [
+      deviceConnectionRuntimeCatalogProvider.overrideWithValue(_Catalog([_device(1)])),
+      deviceControlActionsProvider.overrideWithValue(actions),
+      deviceSessionCapabilityProvider('a').overrideWith((ref) => UnityDeviceCapabilitySnapshot(
+        logicalDeviceId: 'a', connectionSessionId: 1, capabilityVersion: 1,
+        supportedChannels: const {WaveformChannel.swing})),
+      deviceTargetProvider('a').overrideWith((ref) => const DeviceTargetAvailable(
+        target: DeviceSignalControlTarget(logicalDeviceId: 'a', connectionSessionId: 1),
+        product: OmaoProductId.omaoMio)),
+    ]);
+    final account = container.read(sessionLifecycleProvider)..beginSession('a');
+    final bridge = container.read(unityDeviceBridgeProvider);
+    container.read(unityPreparationLifecycleProvider).enable();
+    final visit = UnityDeviceVisit(sessionGeneration: account.generation, token: 1);
+    bridge.beginVisit(visit);
+    await container.pump();
+    final request = actions.requests[1]!;
+    final grant = DeviceOutputGrant.internal(id: DeviceOutputGrantId(),
+      target: const DeviceSignalControlTarget(logicalDeviceId: 'a', connectionSessionId: 1),
+      owner: DeviceOutputOwner.story, output: _Output());
+    request.completion.complete(DeviceOutputGranted(grant));
+    await container.pump();
+    actions.states.add(DeviceOutputControlState.granted(grant, revision: 1));
+    await container.pump();
+    expect(bridge.readyOutputs.single.grant, same(grant));
+    container.dispose();
+    await Future<void>.value();
+    await Future<void>.value();
+    var invoked = false;
+    bridge.dispatchAsyncEvent(() => invoked = true);
+    expect(invoked, isFalse);
+    expect(bridge.beginVisit(visit), isFalse);
+    await actions.states.close();
+  });
+
   test('bridge.preparation.catalog-replacement.retains-original-result-identity', () async {
     final actions = _Actions();
     final source = StateProvider<List<DeviceRuntimeSnapshot>>((ref) => [_device(1)]);

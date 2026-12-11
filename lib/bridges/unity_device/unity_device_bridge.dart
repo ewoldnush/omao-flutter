@@ -211,7 +211,7 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
     this.timeouts = const UnityDeviceTimeouts(),
     bool Function(int generation)? isActiveSession,
     List<UnityDeviceObservation> Function()? readDeviceObservations,
-    Map<String, int> Function()? readCatalogSessions,
+    Map<String, int>? Function()? readCatalogSessions,
   }) : _isActiveSession = isActiveSession,
        _readDeviceObservations = readDeviceObservations,
        _readCatalogSessions = readCatalogSessions;
@@ -221,7 +221,8 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
   final UnityDeviceTimeouts timeouts;
   final bool Function(int generation)? _isActiveSession;
   final List<UnityDeviceObservation> Function()? _readDeviceObservations;
-  final Map<String, int> Function()? _readCatalogSessions;
+  final Map<String, int>? Function()? _readCatalogSessions;
+  bool _disposed = false;
   UnityDeviceVisit? _visit;
   UnityDeviceVisit? _latestVisit;
   int _invalidatedSessionGeneration = 0;
@@ -322,7 +323,7 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
     DevicePreparationIdentity identity,
     UnityDeviceCapabilitySnapshot capability,
   ) {
-    if (!_matches(identity.visit) ||
+    if (_disposed || !_matches(identity.visit) ||
         capability.logicalDeviceId != identity.logicalDeviceId ||
         capability.connectionSessionId != identity.connectionSessionId ||
         (_isActiveSession != null && !_isActiveSession(identity.visit.sessionGeneration))) {
@@ -352,17 +353,22 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
   }
 
   bool isCurrentOperation(UnityDeviceOperationIdentity identity) =>
-      _matches(identity.visit) && identity.entryGeneration == _entryGeneration &&
+      !_disposed && _matches(identity.visit) && identity.entryGeneration == _entryGeneration &&
       (_isActiveSession == null || _isActiveSession(identity.visit.sessionGeneration));
 
   /// The sole synchronous mutation boundary. Side effects introduced later
   /// must return here with their captured operation identity.
   bool _reduce(_BridgeEvent event) {
+    if (_disposed) return false;
     final previousVisit = _visit;
     final outer = _reductionDepth++ == 0;
     try {
       if (outer && event is! _CatalogSessionsEvent) {
-        final sessions = _readCatalogSessions?.call();
+        final reader = _readCatalogSessions;
+        final sessions = reader?.call();
+        // The provider container may already be disposing before this
+        // provider's own onDispose runs. Do not reduce against stale facts.
+        if (reader != null && sessions == null) return false;
         if (sessions != null) _observeCatalogSessions(sessions);
       }
       final result = _reduceEvent(event);
@@ -426,6 +432,9 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
   /// The caller retains the original operation identity in [callback] and
   /// must recheck it before mutating state or starting another side effect.
   void dispatchAsyncEvent(void Function() callback) => _reduce(_AsyncReductionEvent(callback));
+
+  /// Invalidates late app-lifetime callbacks after the owning provider ends.
+  void dispose() { _disposed = true; }
 
   void setPreparationLifecycleListener(void Function()? listener) {
     _preparationLifecycleListener = listener;
@@ -1199,14 +1208,24 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
 
 final unityDeviceBridgeProvider = Provider<UnityDeviceBridge>((ref) {
   final lifecycle = ref.read(sessionLifecycleProvider);
+  Map<String, int>? readCatalogSessions() {
+    try {
+      return {
+        for (final device in ref.read(deviceConnectionRuntimeCatalogProvider).devices)
+          device.logicalDeviceId: device.connectionSessionId,
+      };
+    } on StateError catch (error) {
+      if (error.message == 'Tried to read a provider from a ProviderContainer that was already disposed') {
+        return null;
+      }
+      rethrow;
+    }
+  }
   final bridge = UnityDeviceBridge(
     clock: StopwatchUnityDeviceClock(),
     isActiveSession: lifecycle.isActiveGeneration,
     readDeviceObservations: () => ref.read(unityDeviceObservationsProvider),
-    readCatalogSessions: () => {
-      for (final device in ref.read(deviceConnectionRuntimeCatalogProvider).devices)
-        device.logicalDeviceId: device.connectionSessionId,
-    },
+    readCatalogSessions: readCatalogSessions,
   );
   final transport = ref.read(unityBridgeProvider);
   bridge.observeDeviceChanges(ref.read(unityDeviceObservationsProvider));
@@ -1226,6 +1245,7 @@ final unityDeviceBridgeProvider = Provider<UnityDeviceBridge>((ref) {
   );
   ref.onDispose(unregister);
   ref.onDispose(() => unawaited(sessionSubscription.cancel()));
+  ref.onDispose(bridge.dispose);
   return bridge;
 });
 

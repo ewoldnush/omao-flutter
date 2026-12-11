@@ -251,6 +251,7 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | `bridge.preparation.exit-before-first-state.keeps-original-cleanup` | 已获 grant 但首包未到时退出，匹配首包触发原 grant 清理，其他 grant 首包仅确认旧授权终结 | Service + 可控授权流 | ⬜ | 同上 |
 | `bridge.preparation.late-first-state.cannot-beat-absolute-deadline` | 即使超时计时回调尚未执行，超出准备原期限的首包也不能安装 ready，只能按事实清理 | Service + 可控时间 / 授权流 | ⬜ | 同上 |
 | `bridge.preparation.catalog-replacement.retains-original-result-identity` | 真实准备 Provider 经 Catalog 替换精确取消旧申请，迟到 grant 属于旧 session，新 session 可独立安装和清理 | Provider + 可控 Device | ⬜ | `test/bridges/unity_device/unity_preparation_provider_test.dart` |
+| `bridge.preparation.container-dispose.ignores-late-cleanup-callbacks` | 活动授权的 Provider 容器销毁时清理观察；取消完成后的异步回调及后续事件不得读取已销毁容器或执行归约 | Provider + 可控 Device | ⬜ | 同上 |
 | `bridge.preparation.catalog-exit.does-not-release-ended-session` | Catalog 更新尚未通知监听者时同步退出，仍先确认旧 session 终结，不误释放旧 grant | Provider + 可控 Device | ⬜ | 同上 |
 | `bridge.preparation.account-switch.isolates-late-old-grant` | 切换账号后旧申请的迟到 grant 留在原身份台账，不能安装到新 visit | Provider + 可控 Device | ⬜ | 同上 |
 | `bridge.availability.projection.keeps-latest-and-orders-payloads` | 最新投影、普通停止延后反馈、关闭与开启顺序及匹配入队回执 | Service | ⬜ | `test/bridges/unity_device/unity_device_availability_publisher_test.dart` |
