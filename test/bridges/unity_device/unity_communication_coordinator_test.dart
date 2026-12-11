@@ -87,7 +87,7 @@ void main() {
       final container = ProviderContainer(overrides: [
         unityBridgeProvider.overrideWith((ref) => transport),
         unityDeviceBridgeProvider.overrideWithValue(bridge),
-        if (cutover) unityDeviceIngressCutoverProvider.overrideWithValue(true),
+        if (!cutover) unityDeviceIngressCutoverProvider.overrideWithValue(false),
       ]);
       container.read(unityDeviceCommunicationProvider);
       final broadcast = <String>[];

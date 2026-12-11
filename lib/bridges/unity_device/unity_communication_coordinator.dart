@@ -372,9 +372,9 @@ final class UnityCommunicationCoordinator {
   }
 }
 
-/// F4 cutover remains disabled until its implementation-plan gates are met.
-/// Tests can override this at container construction to exercise both paths.
-final unityDeviceIngressCutoverProvider = Provider<bool>((ref) => false);
+/// F4 routes device ingress and preparation through the app-lifetime Bridge.
+/// The legacy path remains selectable until it is removed in F5.
+final unityDeviceIngressCutoverProvider = Provider<bool>((ref) => true);
 
 /// App-root owns this provider so its slots survive route and data rebuilds.
 final unityDeviceCommunicationProvider = Provider<UnityCommunicationCoordinator>((ref) {

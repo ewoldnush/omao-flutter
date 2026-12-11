@@ -235,6 +235,7 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | `bridge.projection.entry-without-device.has-no-intent` | 无设备进入时不保留开启意向或报告连接与播放 | Service | ⬜ | 同上 |
 | `bridge.projection.local-loss.preserves-other-ready` | 单设备失效只撤销对应 ready，最后一个失效才报告未连接 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.playback.last-active-loss.keeps-inactive-ready-closed` | 最后活动设备失效时保留其他 ready、拒绝旧门槛及非零信号，等待新 true | Service + 可控时间 | ⬜ | 同上 |
+| `bridge.playback.relay-timeout.blocks-late-proof-and-old-signal` | 准备成功后关闭 relay 到期仍未证明时，统一归约取消进入意向；迟到证明与此前信号不能恢复播放或提交输出 | Service + 可控时钟 / 宿主 / Device | ⬜ | 同上 |
 | `bridge.playback.transitioning-loss.preserves-healthy-branch` | 一台设备 transitioning 且 idle 挂起时保留健康活动分支；未知授权不释放，最后分支失效后强制关闭并发布 | Service + 可控授权流 / Future | ⬜ | 同上 |
 | `bridge.playback.stale-submit.closes-exact-ready-route` | 原账号失效后迟到 submit 只关闭原 ready 路由并推进门槛，不恢复播放 | Service + 可控 Future | ⬜ | 同上 |
 | `bridge.playback.normal-stop.recovers-original-scope` | 进入意向需完整关闭证明；普通停止和 idle 不换门槛，局部失效保留其他分支，强制关闭使旧证据失效且禁止信号自动恢复 | Service + 可控时间 | ⬜ | 同上 |
@@ -261,8 +262,8 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 | `bridge.availability.visit-change.retains-original-slots` | 切换 visit 不释放旧请求槽，旧请求结束后仅发送新 visit 的最新状态 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.communication.relay-before-ack.accepts-current-proof` | relay 完成先于 queued 回执时独立确认关闭同步，不提前释放请求槽 | Service + 可控时间 | ⬜ | `test/bridges/unity_device/unity_communication_coordinator_test.dart` |
 | `bridge.communication.device-consumer.stops-legacy-broadcast` | 同步消费者接管三类设备消息，门槛拒绝也不转发旧链路；非设备消息继续广播 | 平台通道 + Service | ⬜ | 同上 |
-| `bridge.communication.production-cutover.consumes-device-messages` | 测试覆盖生产 Provider 的切换接线，设备消息仅同步消费一次，数据消息继续广播 | 平台通道 + Provider | ⬜ | 同上 |
-| `bridge.communication.production-shadow.preserves-legacy-broadcast` | 默认关闭生产切换时保留影子观察和旧链路消息广播 | 平台通道 + Provider | ⬜ | 同上 |
+| `bridge.communication.production-cutover.consumes-device-messages` | 生产默认接线同步消费设备消息，非设备消息继续广播，旧链路收不到设备消息 | 平台通道 + Provider | ⬜ | 同上 |
+| `bridge.communication.production-shadow.preserves-legacy-broadcast` | 显式选择旧模式时保留影子观察和旧链路消息广播，供 F5 移除前的兼容测试使用 | 平台通道 + Provider | ⬜ | 同上 |
 | `bridge.communication.cold-start.observes-relay-after-ready` | 冷启动期间不启动 relay 限期，就绪后按原期限故障并以新关闭代次恢复 | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.communication.handshake-timeout.rejects-late-token` | 启动期限涵盖握手，逾期后拒绝迟到 token | Service + 可控时间 | ⬜ | 同上 |
 | `bridge.communication.early-host-state.waits-for-matching-handshake` | 提前到达的宿主可 relay 事实只在匹配握手后采用；无 token 时不提交状态 | Service + 可控时间 | ⬜ | 同上 |

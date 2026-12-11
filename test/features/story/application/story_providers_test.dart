@@ -179,13 +179,12 @@ void main() {
       submit: (envelope) async => UnityHostSubmissionResult(
         hostVisitToken: envelope.hostVisitToken, availabilityRevision: envelope.availabilityRevision,
         attemptId: envelope.attemptId, status: UnityHostSubmissionStatus.queued));
-    final harness = await _StorageTransitionHarness.create(additionalOverrides: [
+    final harness = await _StorageTransitionHarness.create(cutover: true, additionalOverrides: [
       deviceControlActionsProvider.overrideWithValue(actions),
       deviceConnectionRuntimeCatalogProvider.overrideWithValue(const _StoryRuntimeCatalog([])),
       unityDeviceObservationsProvider.overrideWithValue(const []),
       unityDeviceBridgeProvider.overrideWithValue(bridge),
       unityDeviceCommunicationProvider.overrideWithValue(communication),
-      unityDeviceIngressCutoverProvider.overrideWithValue(true),
       unityHostNativeBridgeProvider.overrideWithValue(native),
     ]);
     addTearDown(harness.dispose);
@@ -317,6 +316,7 @@ void main() {
     final actions = _StoryRecordingActions();
     final container = ProviderContainer(
       overrides: [
+        unityDeviceIngressCutoverProvider.overrideWithValue(false),
         sessionLifecycleProvider.overrideWithValue(lifecycle),
         deviceConnectionRuntimeCatalogProvider.overrideWithValue(
           _StoryRuntimeCatalog([
@@ -353,6 +353,7 @@ void main() {
       final actions = _StoryRecordingActions();
       final container = ProviderContainer(
         overrides: [
+          unityDeviceIngressCutoverProvider.overrideWithValue(false),
           sessionLifecycleProvider.overrideWithValue(lifecycle),
           deviceConnectionRuntimeCatalogProvider.overrideWithValue(
             _StoryRuntimeCatalog([
@@ -411,6 +412,7 @@ void main() {
             ..pendingResult = Completer<DeviceOutputGrantResult>();
       final container = ProviderContainer(
         overrides: [
+          unityDeviceIngressCutoverProvider.overrideWithValue(false),
           sessionLifecycleProvider.overrideWithValue(lifecycle),
           deviceConnectionRuntimeCatalogProvider.overrideWithValue(
             _StoryRuntimeCatalog([
@@ -482,7 +484,8 @@ void main() {
   test('story.control.provider.owns-session-lifetime-ble-handoff', () async {
     final lifecycle = SessionLifecycle()..beginSession('story-user');
     final container = ProviderContainer(
-      overrides: [sessionLifecycleProvider.overrideWithValue(lifecycle)],
+      overrides: [sessionLifecycleProvider.overrideWithValue(lifecycle),
+        unityDeviceIngressCutoverProvider.overrideWithValue(false)],
     );
     addTearDown(() {
       container.dispose();
@@ -509,6 +512,7 @@ void main() {
     final oldResult = Completer<DeviceOutputGrantResult>();
     actions.pendingResult = oldResult;
     final container = ProviderContainer(overrides: [
+      unityDeviceIngressCutoverProvider.overrideWithValue(false),
       sessionLifecycleProvider.overrideWithValue(lifecycle),
       deviceConnectionRuntimeCatalogProvider.overrideWithValue(
         _StoryRuntimeCatalog([_readyStoryDevice('one', OmaoProductId.omaoOne)])),
@@ -538,7 +542,8 @@ void main() {
     () async {
       final lifecycle = SessionLifecycle()..beginSession('account-a');
       final container = ProviderContainer(
-        overrides: [sessionLifecycleProvider.overrideWithValue(lifecycle)],
+        overrides: [sessionLifecycleProvider.overrideWithValue(lifecycle),
+          unityDeviceIngressCutoverProvider.overrideWithValue(false)],
       );
       addTearDown(() {
         container.dispose();
@@ -1449,6 +1454,7 @@ class _StorageTransitionHarness {
 
   static Future<_StorageTransitionHarness> create({
     List<Override> additionalOverrides = const [],
+    bool cutover = false,
   }) async {
     final resources = TestResources();
     final fixture = resources.own(
@@ -1468,6 +1474,7 @@ class _StorageTransitionHarness {
         unityBridgeProvider.overrideWithValue(bridge),
         storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
         sessionLifecycleProvider.overrideWithValue(lifecycle),
+        unityDeviceIngressCutoverProvider.overrideWithValue(cutover),
         ...additionalOverrides,
       ],
     );
