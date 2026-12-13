@@ -4,34 +4,303 @@ import XCTest
 @testable import Runner
 
 class RunnerTests: XCTestCase {
+  func testContinuousVisitsKeepResultHistoryBounded() {
+    let registry = UnityVisitRegistry()
+    registry.observeWindow("flutter")
+    var first: UnityVisitRegistry.Visit?
+    for index in 1...10000 {
+      let visit = registry.beginForTest("1:\(index):\(index)")!
+      if first == nil { first = visit }
+      _ = registry.activate(visit.entryOperationId)
+      let incarnation = registry.snapshot().incarnation
+      XCTAssertEqual(registry.advanceStoryScene(visit.entryOperationId, token: visit.token,
+        incarnation: incarnation, generation: 1), .registered)
+      XCTAssertEqual(registry.startStoryDispatch(visit.entryOperationId, token: visit.token,
+        generation: 1, sequence: 1, digest: "payload"), "started")
+      registry.finishStoryDispatch("relayed")
+      let terminal = registry.startTerminal(visit.entryOperationId, token: visit.token, notify: false)!
+      registry.completeTerminal(terminal)
+      XCTAssertEqual(registry.cancel(visit.entryOperationId), .active)
+      registry.observeWindow("flutter")
+      XCTAssertEqual(registry.snapshot().status, "idle")
+      XCTAssertLessThanOrEqual(registry.completedResultCount, 32)
+    }
+    XCTAssertNil(registry.active)
+    XCTAssertNil(registry.pending)
+    XCTAssertNil(registry.beginForTest(first!.entryOperationId))
+    XCTAssertEqual(registry.startStoryDispatch(first!.entryOperationId, token: first!.token,
+      generation: 1, sequence: 1, digest: "payload"), "invalid_host")
+  }
+  func testOldDispatchKeepsSlotAcrossVisitReplacement() {
+    let registry = UnityVisitRegistry()
+    registry.observeWindow("flutter")
+    let old = registry.beginForTest("1:1:1")!
+    _ = registry.activate(old.entryOperationId)
+    XCTAssertEqual(registry.startStoryDispatch(old.entryOperationId, token: old.token,
+      generation: 1, sequence: 1, digest: "old"), "started")
+    _ = registry.cancel(old.entryOperationId)
+    registry.observeWindow("flutter")
+    let current = registry.beginForTest("1:2:2")!
+    _ = registry.activate(current.entryOperationId)
+    XCTAssertEqual(registry.startStoryDispatch(old.entryOperationId, token: old.token,
+      generation: 1, sequence: 2, digest: "old-late"), "invalid_host")
+    XCTAssertEqual(registry.startStoryDispatch(current.entryOperationId, token: current.token,
+      generation: 0, sequence: 2, digest: "new"), "busy")
+    registry.finishStoryDispatch("unknown")
+    XCTAssertEqual(registry.active, current)
+    XCTAssertEqual(registry.startStoryDispatch(current.entryOperationId, token: current.token,
+      generation: 0, sequence: 2, digest: "new"), "started")
+    registry.finishStoryDispatch("relayed")
+    XCTAssertEqual(registry.startStoryDispatch(current.entryOperationId, token: current.token,
+      generation: 0, sequence: 2, digest: "new"), "relayed")
+  }
+  func testCheckpointProgressRemainsValidWhenSceneAdvances() {
+    let registry = UnityVisitRegistry()
+    registry.observeWindow("flutter")
+    let visit = registry.beginForTest("1:1:1")!
+    _ = registry.activate(visit.entryOperationId)
+    let incarnation = registry.snapshot().incarnation
+    XCTAssertEqual(registry.advanceStoryScene(visit.entryOperationId, token: visit.token,
+      incarnation: incarnation, generation: 1), .registered)
+    XCTAssertEqual(registry.storyCatalogGate(visit.entryOperationId, token: visit.token,
+      incarnation: incarnation), .registered)
+    XCTAssertEqual(registry.startStoryDispatch(visit.entryOperationId, token: visit.token,
+      generation: 0, sequence: 1, digest: "checkpoint"), "started")
+    registry.finishStoryDispatch("relayed")
+    XCTAssertEqual(registry.advanceStoryScene(visit.entryOperationId, token: visit.token,
+      incarnation: incarnation, generation: 2), .registered)
+    XCTAssertEqual(registry.storySceneGate(visit.entryOperationId, token: visit.token,
+      incarnation: incarnation, generation: 1), .stale)
+    XCTAssertEqual(registry.storyCatalogGate(visit.entryOperationId, token: visit.token,
+      incarnation: incarnation), .registered)
+    XCTAssertEqual(registry.startStoryDispatch(visit.entryOperationId, token: visit.token,
+      generation: 0, sequence: 2, digest: "checkpoint-restore"), "started")
+    registry.finishStoryDispatch("relayed")
+  }
+  func testCatalogAndSceneShareWatermarkAndEnableProtectedData() {
+    let registry = UnityVisitRegistry()
+    registry.observeWindow("flutter")
+    let visit = registry.beginForTest("1:1:1")!
+    _ = registry.activate(visit.entryOperationId)
+    let incarnation = registry.snapshot().incarnation
+    XCTAssertFalse(registry.requiresProtectedStoryData(visit.token))
+    XCTAssertEqual(registry.storyCatalogGate(visit.entryOperationId, token: visit.token, incarnation: "old-incarnation"), .invalidHost)
+    XCTAssertFalse(registry.requiresProtectedStoryData(visit.token))
+    XCTAssertEqual(registry.storyCatalogGate(visit.entryOperationId, token: visit.token, incarnation: incarnation), .registered)
+    XCTAssertTrue(registry.requiresProtectedStoryData(visit.token))
+    XCTAssertEqual(registry.startStoryDispatch(visit.entryOperationId, token: visit.token, generation: 0, sequence: 4, digest: "same"), "started")
+    registry.finishStoryDispatch("relayed")
+    XCTAssertEqual(registry.advanceStoryScene(visit.entryOperationId, token: visit.token, incarnation: incarnation, generation: 1), .registered)
+    XCTAssertEqual(registry.startStoryDispatch(visit.entryOperationId, token: visit.token, generation: 1, sequence: 4, digest: "same"), "identity_conflict")
+    XCTAssertEqual(registry.startStoryDispatch(visit.entryOperationId, token: visit.token, generation: 1, sequence: 3, digest: "same"), "retired_unknown")
+    XCTAssertEqual(registry.startStoryDispatch(visit.entryOperationId, token: visit.token, generation: 1, sequence: 5, digest: "same"), "started")
+    registry.finishStoryDispatch("relayed")
+    _ = registry.cancel(visit.entryOperationId)
+    XCTAssertFalse(registry.requiresProtectedStoryData(visit.token))
+  }
+  func testUnityPauseRequiresFreshClosedRelayBeforeIngressReopens() {
+    let state = UnityAvailabilityState()
+    state.begin(1); state.activateIngress(1)
+    _ = state.register(availabilitySnapshot(1)); state.complete(state.takeNext()!, success: true)
+    _ = state.register(availabilitySnapshot(2, enabled: true))
+    XCTAssertEqual(state.gateSnapshot(1)?.allowed, true)
+    state.suspendIngress()
+    XCTAssertEqual(state.captureIngress().gate?.allowed, false)
+    state.resumeIngress()
+    XCTAssertEqual(state.gateSnapshot(1)?.allowed, false)
+    func next(_ revision: Int64, enabled: Bool) -> UnityAvailabilityState.Snapshot {
+      UnityAvailabilityState.Snapshot(hostVisitToken: 1, revision: revision,
+        closedSyncGeneration: 2, gateGeneration: 2, canAcceptStart: enabled,
+        enabled: enabled, bluetoothState: "state", bluetoothToggle: enabled ? "true" : "false")
+    }
+    _ = state.register(next(3, enabled: false)); state.complete(state.takeNext()!, success: true)
+    _ = state.register(next(4, enabled: true))
+    XCTAssertEqual(state.gateSnapshot(1)?.allowed, true)
+  }
 
-  func testUnityNativeHandshakeReturnsBeforeDisplayIsRequested() {
+  func testDispatchCacheIsBoundedAndNeverRepeatsRetiredOperations() {
+    let registry = UnityVisitRegistry()
+    registry.observeWindow("flutter")
+    let visit = registry.beginForTest("1:1:1")!
+    _ = registry.activate(visit.entryOperationId)
+    func start(_ sequence: Int64, _ digest: String = "digest") -> String {
+      registry.startStoryDispatch(visit.entryOperationId, token: visit.token,
+        generation: 1, sequence: sequence, digest: digest)
+    }
+    XCTAssertEqual(start(2), "started")
+    XCTAssertEqual(start(2), "in_progress")
+    XCTAssertEqual(start(2, "other"), "identity_conflict")
+    XCTAssertEqual(start(3), "busy")
+    registry.finishStoryDispatch("unknown")
+    XCTAssertEqual(start(2), "unknown")
+    XCTAssertEqual(start(1), "retired_unknown")
+    for sequence in 3...33 {
+      XCTAssertEqual(start(Int64(sequence)), "started")
+      registry.finishStoryDispatch("relayed")
+    }
+    XCTAssertEqual(registry.completedResultCount, 32)
+    XCTAssertEqual(start(2), "unknown")
+    XCTAssertEqual(start(34), "started")
+    registry.finishStoryDispatch("relayed")
+    XCTAssertEqual(start(2), "retired_unknown")
+    XCTAssertEqual(start(Int64.max), "started")
+    registry.finishStoryDispatch("not_ready")
+    XCTAssertEqual(start(Int64.max), "not_ready")
+    let terminal = registry.startTerminal(visit.entryOperationId, token: visit.token, notify: true)!
+    XCTAssertEqual(registry.storySceneGate(visit.entryOperationId, token: visit.token,
+      incarnation: registry.snapshot().incarnation, generation: 1), .invalidHost)
+    registry.completeTerminal(terminal)
+    XCTAssertEqual(registry.completedResultCount, 32)
+    XCTAssertEqual(start(Int64.max), "invalid_host")
+  }
+
+  func testStorySceneGenerationIsMonotonicAndScopedToExactHost() {
+    let registry = UnityVisitRegistry()
+    registry.observeWindow("flutter")
+    let visit = registry.beginForTest("1:1:1")!
+    let incarnation = registry.snapshot().incarnation
+    XCTAssertEqual(registry.advanceStoryScene(visit.entryOperationId, token: visit.token,
+      incarnation: incarnation, generation: 1), .registered)
+    XCTAssertEqual(registry.storySceneGate(visit.entryOperationId, token: visit.token,
+      incarnation: incarnation, generation: 1), .invalidHost)
+    _ = registry.activate(visit.entryOperationId)
+    XCTAssertTrue(registry.claimStoryDispatch(visit.entryOperationId, token: visit.token, sequence: 2))
+    XCTAssertFalse(registry.claimStoryDispatch(visit.entryOperationId, token: visit.token, sequence: 2))
+    XCTAssertFalse(registry.claimStoryDispatch(visit.entryOperationId, token: visit.token, sequence: 1))
+    XCTAssertFalse(registry.claimStoryDispatch(visit.entryOperationId, token: visit.token + 1, sequence: 3))
+    XCTAssertTrue(registry.claimStoryDispatch(visit.entryOperationId, token: visit.token, sequence: 3))
+    XCTAssertEqual(registry.advanceStoryScene(visit.entryOperationId, token: visit.token,
+      incarnation: incarnation, generation: 2), .registered)
+    XCTAssertEqual(registry.advanceStoryScene(visit.entryOperationId, token: visit.token,
+      incarnation: incarnation, generation: 1), .stale)
+    XCTAssertEqual(registry.storySceneGate(visit.entryOperationId, token: visit.token,
+      incarnation: incarnation, generation: 1), .stale)
+    XCTAssertEqual(registry.storySceneGate(visit.entryOperationId, token: visit.token,
+      incarnation: incarnation, generation: 3), .notRegistered)
+    XCTAssertEqual(registry.advanceStoryScene(visit.entryOperationId, token: visit.token,
+      incarnation: "old", generation: 3), .invalidHost)
+    _ = registry.cancel(visit.entryOperationId)
+    XCTAssertEqual(registry.storySceneGate(visit.entryOperationId, token: visit.token,
+      incarnation: incarnation, generation: 2), .invalidHost)
+  }
+
+  func testUnityAdmissionSnapshotExpiresAfterPendingVisitRetires() {
+    let registry = UnityVisitRegistry()
+    registry.observeWindow("flutter")
+    let snapshot = registry.snapshot()
+    let first = registry.begin("1:1:1", incarnation: snapshot.incarnation, revision: snapshot.revision)!
+    XCTAssertEqual(registry.cancel(first.entryOperationId), .pending)
+    let current = registry.snapshot()
+    XCTAssertNil(registry.begin("1:2:2", incarnation: snapshot.incarnation, revision: snapshot.revision))
+    XCTAssertEqual(registry.snapshot().revision, current.revision)
+    XCTAssertNotNil(registry.begin("1:2:2", incarnation: current.incarnation, revision: current.revision))
+    XCTAssertNil(registry.activate(first.entryOperationId))
+  }
+
+  func testUnityWindowUnknownAndOldTerminalDoNotReleaseCurrentVisit() {
+    let registry = UnityVisitRegistry()
+    registry.observeWindow("flutter")
+    let old = registry.beginForTest("1:1:1")!
+    _ = registry.activate(old.entryOperationId)
+    XCTAssertEqual(registry.cancel(old.entryOperationId), .active)
+    registry.observeWindow("unknown")
+    XCTAssertEqual(registry.snapshot().status, "returning")
+    XCTAssertNil(registry.beginForTest("1:2:2"))
+    registry.observeWindow("flutter")
+    let current = registry.beginForTest("1:2:2")!
+    _ = registry.activate(current.entryOperationId)
+    XCTAssertNil(registry.startTerminal(old.entryOperationId, token: old.token, notify: true))
+    XCTAssertEqual(registry.cancel(old.entryOperationId), .none)
+    XCTAssertEqual(registry.active, current)
+  }
+
+  func testUnityTerminalCacheEvictionPreservesRetirementWatermark() {
+    let registry = UnityVisitRegistry()
+    registry.observeWindow("flutter")
+    var first: UnityVisitRegistry.Visit?
+    for index in 1...40 {
+      let entry = "1:\(index):\(index)"
+      let visit = registry.beginForTest(entry)!
+      if index == 1 { first = visit }
+      let terminal = registry.startTerminal(entry, token: visit.token, notify: false)!
+      registry.completeTerminal(terminal)
+      XCTAssertEqual(registry.cancel(entry), .pending)
+    }
+    XCTAssertNil(registry.terminal(first!.entryOperationId))
+    XCTAssertNil(registry.startTerminal(first!.entryOperationId, token: first!.token, notify: true))
+    XCTAssertNil(registry.beginForTest(first!.entryOperationId))
+    XCTAssertNotNil(registry.terminal("1:9:9"))
+    XCTAssertNotNil(registry.terminal("1:40:40"))
+    XCTAssertEqual((1...40).filter { registry.terminal("1:\($0):\($0)") != nil }.count, 32)
+  }
+
+  func testUnityRegistryRecreationRejectsOldIncarnation() {
+    let old = UnityVisitRegistry()
+    let fresh = UnityVisitRegistry()
+    old.observeWindow("flutter")
+    fresh.observeWindow("flutter")
+    let stale = old.snapshot()
+    let current = fresh.snapshot()
+    XCTAssertNotEqual(stale.incarnation, current.incarnation)
+    XCTAssertNil(fresh.begin("1:1:1", incarnation: stale.incarnation, revision: stale.revision))
+    XCTAssertEqual(fresh.snapshot().revision, current.revision)
+  }
+
+  func testUnityTerminalKeepsFirstDecisionAndRejectsOtherToken() {
+    let registry = UnityVisitRegistry()
+    registry.observeWindow("flutter")
+    let visit = registry.beginForTest("1:1:1")!
+    _ = registry.activate(visit.entryOperationId)
+    XCTAssertNil(registry.startTerminal(visit.entryOperationId, token: visit.token + 1, notify: true))
+    let terminal = registry.startTerminal(visit.entryOperationId, token: visit.token, notify: true)!
+    XCTAssertTrue(terminal === registry.startTerminal(visit.entryOperationId, token: visit.token, notify: false))
+    XCTAssertTrue(terminal.notificationRequested)
+    terminal.notification = "relayed"
+    registry.completeTerminal(terminal)
+    _ = registry.cancel(visit.entryOperationId)
+    XCTAssertTrue(terminal === registry.startTerminal(visit.entryOperationId, token: visit.token, notify: false))
+  }
+
+  func testUnityAdmissionRejectsStaleSnapshotAndOldIncarnation() {
+    let registry = UnityVisitRegistry()
+    XCTAssertEqual(registry.snapshot().status, "unknown")
+    registry.observeWindow("flutter")
+    let idle = registry.snapshot()
+    XCTAssertNil(registry.begin("1:1:1", incarnation: "old", revision: idle.revision))
+    let first = registry.begin("1:1:1", incarnation: idle.incarnation, revision: idle.revision)
+    XCTAssertNotNil(first)
+    XCTAssertNil(registry.begin("1:2:2", incarnation: idle.incarnation, revision: idle.revision))
+    XCTAssertEqual(registry.activate("1:1:1"), first)
+    XCTAssertEqual(registry.cancel("1:1:1"), .active)
+    XCTAssertEqual(registry.snapshot().status, "returning")
+    registry.observeWindow("unknown")
+    XCTAssertNil(registry.beginForTest("1:2:2"))
+    registry.observeWindow("flutter")
+    XCTAssertNotNil(registry.beginForTest("1:2:2"))
+  }
+
+  func testUnityNativeAdmissionQueryIsReadOnly() {
     let bridge = UnityChannelBridge.shared
-    let entry = "999999:1:1"
-    let replied = expectation(description: "native handshake")
-    var payload: [String: Any]?
-    bridge.handleNativeMethodCall(FlutterMethodCall(methodName: "beginUnityVisit",
-      arguments: ["entryOperationId": entry])) { value in
-        payload = value as? [String: Any]
+    let replied = expectation(description: "native admission snapshot")
+    bridge.handleNativeMethodCall(FlutterMethodCall(methodName: "queryUnityHostAdmission",
+      arguments: nil)) { value in
+        let payload = value as? [String: Any]
+        XCTAssertNotNil(payload?["nativeIncarnation"] as? String)
+        XCTAssertNotNil(payload?["admissionRevision"] as? Int64)
+        XCTAssertNotNil(payload?["status"] as? String)
         replied.fulfill()
       }
     wait(for: [replied], timeout: 2)
-    XCTAssertEqual(payload?["entryOperationId"] as? String, entry)
-    XCTAssertNotNil(payload?["hostVisitToken"] as? Int64)
-    XCTAssertEqual(payload?["canRelay"] as? Bool, false)
-    let cancelled = expectation(description: "cancel pending visit")
-    bridge.handleNativeMethodCall(FlutterMethodCall(methodName: "cancelUnityVisit",
-      arguments: ["entryOperationId": entry])) { _ in cancelled.fulfill() }
-    wait(for: [cancelled], timeout: 2)
   }
 
   func testUnityReservedVisitHasStableTokenBeforeDisplayActivation() {
     let registry = UnityVisitRegistry()
-    let reserved = registry.begin("1:1:1")
+    registry.observeWindow("flutter")
+    let reserved = registry.beginForTest("1:1:1")
     XCTAssertNotNil(reserved)
     XCTAssertNil(registry.active)
     XCTAssertEqual(registry.pending, reserved)
-    XCTAssertEqual(registry.begin("1:1:1"), reserved)
+    XCTAssertEqual(registry.beginForTest("1:1:1"), reserved)
     XCTAssertEqual(registry.activate("1:1:1"), reserved)
   }
 
@@ -190,12 +459,39 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(state.register(availabilitySnapshot(4, enabled: true)), .conflict)
   }
 
+  func testUnityHostEvidenceRequiresMatchingLifecycleAndRuntime() {
+    XCTAssertFalse(UnityHostEvidence.presented(visitMatches: false, runtimeMatches: true,
+      windowMatches: true, windowVisibleAndKey: true, controllerAttached: true, appActive: true))
+    XCTAssertFalse(UnityHostEvidence.presented(visitMatches: true, runtimeMatches: false,
+      windowMatches: true, windowVisibleAndKey: true, controllerAttached: true, appActive: true))
+    XCTAssertFalse(UnityHostEvidence.presented(visitMatches: true, runtimeMatches: true,
+      windowMatches: true, windowVisibleAndKey: true, controllerAttached: true, appActive: false))
+    XCTAssertTrue(UnityHostEvidence.presented(visitMatches: true, runtimeMatches: true,
+      windowMatches: true, windowVisibleAndKey: true, controllerAttached: true, appActive: true))
+    XCTAssertFalse(UnityHostEvidence.canRelay(presented: false, runtimeReady: true, relayAttached: true))
+    XCTAssertFalse(UnityHostEvidence.canRelay(presented: true, runtimeReady: false, relayAttached: true))
+    XCTAssertTrue(UnityHostEvidence.canRelay(presented: true, runtimeReady: true, relayAttached: true))
+  }
+
+  func testRetainedUnityWindowRequiresCurrentRuntimeAndVisitEvidence() {
+    XCTAssertFalse(UnityHostEvidence.presented(visitMatches: false, runtimeMatches: true,
+      windowMatches: true, windowVisibleAndKey: true, controllerAttached: true, appActive: true))
+    XCTAssertFalse(UnityHostEvidence.presented(visitMatches: true, runtimeMatches: false,
+      windowMatches: true, windowVisibleAndKey: true, controllerAttached: true, appActive: true))
+    XCTAssertFalse(UnityHostEvidence.canRelay(presented: true, runtimeReady: false, relayAttached: true))
+    XCTAssertTrue(UnityHostEvidence.canRelay(presented: true, runtimeReady: true, relayAttached: true))
+    XCTAssertFalse(UnityHostEvidence.presented(visitMatches: true, runtimeMatches: true,
+      windowMatches: true, windowVisibleAndKey: true, controllerAttached: true, appActive: false))
+  }
+
   func testUnityHostEventsKeepOriginalVisitAndRelayIdentity() {
     let visit = UnityVisitRegistry.Visit(entryOperationId: "1:2:3", token: 1)
-    let state = UnityHostEventFactory.hostState(visit: visit, canRelay: false)
+    let state = UnityHostEventFactory.hostState(visit: visit, hostPresented: false, canRelay: false, hostStateRevision: 4)
     XCTAssertEqual(state["entryOperationId"] as? String, "1:2:3")
     XCTAssertEqual(state["hostVisitToken"] as? Int64, 1)
     XCTAssertEqual(state["canRelay"] as? Bool, false)
+    XCTAssertEqual(state["hostPresented"] as? Bool, false)
+    XCTAssertEqual(state["hostStateRevision"] as? Int64, 4)
     let failed = UnityHostEventFactory.relayResult(
       visit: visit, snapshot: availabilitySnapshot(4), attempt: 5, success: false
     )
@@ -370,13 +666,16 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(state.takeNext(), next)
   }
 
-  func testUnityVisitOldActiveCancellationPreservesNewPendingEntry() {
+  func testUnityVisitActiveBlocksNewPendingEntry() {
     let registry = UnityVisitRegistry()
-    _ = registry.begin("1:1:1")
+    registry.observeWindow("flutter")
+    _ = registry.beginForTest("1:1:1")
     _ = registry.activate("1:1:1")
-    let pending = registry.begin("1:2:2")!
+    XCTAssertNil(registry.beginForTest("1:2:2"))
     XCTAssertEqual(registry.cancel("1:1:1"), .active)
-    XCTAssertEqual(registry.activate("1:2:2"), pending)
+    XCTAssertEqual(registry.snapshot().status, "returning")
+    registry.observeWindow("flutter")
+    XCTAssertNotNil(registry.beginForTest("1:2:2"))
   }
 
   func testUnityAvailabilityManyUpdatesKeepOnlyLatestPending() {
@@ -417,43 +716,50 @@ class RunnerTests: XCTestCase {
 
   func testUnityVisitRepeatedEntryRetainsHostIdentity() {
     let registry = UnityVisitRegistry()
-    let first = registry.begin("1:1:1")
+    registry.observeWindow("flutter")
+    let first = registry.beginForTest("1:1:1")
     XCTAssertNotNil(first)
-    XCTAssertEqual(first, registry.begin("1:1:1"))
+    XCTAssertEqual(first, registry.beginForTest("1:1:1"))
     XCTAssertEqual(first, registry.activate("1:1:1"))
-    XCTAssertEqual(first, registry.begin("1:1:1"))
+    XCTAssertEqual(first, registry.beginForTest("1:1:1"))
     XCTAssertEqual(first, registry.activate("1:1:1"))
   }
 
   func testUnityVisitOldCancellationPreservesNewVisit() {
     let registry = UnityVisitRegistry()
-    let old = registry.begin("1:1:1")!
+    registry.observeWindow("flutter")
+    let old = registry.beginForTest("1:1:1")!
     XCTAssertEqual(old, registry.activate("1:1:1"))
-    let next = registry.begin("1:2:2")!
+    XCTAssertNil(registry.beginForTest("1:2:2"))
+    XCTAssertEqual(registry.cancel("1:1:1"), .active)
+    registry.observeWindow("flutter")
+    let next = registry.beginForTest("1:2:2")!
     XCTAssertNotEqual(old.token, next.token)
     XCTAssertEqual(next, registry.activate("1:2:2"))
     XCTAssertEqual(registry.cancel("1:1:1"), .none)
     XCTAssertEqual(registry.active, next)
-    XCTAssertNil(registry.begin("1:1:1"))
+    XCTAssertNil(registry.beginForTest("1:1:1"))
   }
 
   func testUnityVisitCancellationBeforeEntryRejectsLateHandshake() {
     let registry = UnityVisitRegistry()
+    registry.observeWindow("flutter")
     XCTAssertEqual(registry.cancel("1:1:1"), .none)
-    XCTAssertNil(registry.begin("1:1:1"))
-    let next = registry.begin("1:2:2")!
+    XCTAssertNil(registry.beginForTest("1:1:1"))
+    let next = registry.beginForTest("1:2:2")!
     XCTAssertEqual(registry.cancel("1:2:2"), .pending)
     XCTAssertNil(registry.activate("1:2:2"))
-    XCTAssertNil(registry.begin("1:2:2"))
+    XCTAssertNil(registry.beginForTest("1:2:2"))
     XCTAssertNotNil(next)
   }
 
   func testUnityVisitMalformedIdentityCannotReplaceCurrent() {
     let registry = UnityVisitRegistry()
-    let current = registry.begin("2:3:4")!
-    XCTAssertNil(registry.begin("bad-entry"))
-    XCTAssertNil(registry.begin("0:4:5"))
-    XCTAssertNil(registry.begin("2:4:3"))
+    registry.observeWindow("flutter")
+    let current = registry.beginForTest("2:3:4")!
+    XCTAssertNil(registry.beginForTest("bad-entry"))
+    XCTAssertNil(registry.beginForTest("0:4:5"))
+    XCTAssertNil(registry.beginForTest("2:4:3"))
     XCTAssertEqual(registry.activate("2:3:4"), current)
   }
 
@@ -469,5 +775,12 @@ private final class RecordingUnityFramework: NSObject {
     message: UnsafePointer<CChar>
   ) {
     calls.append("\(String(cString: gameObject))|\(String(cString: functionName))|\(String(cString: message))")
+  }
+}
+
+private extension UnityVisitRegistry {
+  func beginForTest(_ entry: String) -> Visit? {
+    let state = snapshot()
+    return begin(entry, incarnation: state.incarnation, revision: state.revision)
   }
 }

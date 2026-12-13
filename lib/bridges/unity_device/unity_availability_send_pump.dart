@@ -14,6 +14,7 @@ final class _Attempt {
   final int deadlineMs;
   Timer? timer;
   bool timedOut = false;
+  bool observeAfterSuspend = false;
 }
 
 /// Two application-lifetime slots and one coalesced latest pending projection.
@@ -45,6 +46,9 @@ final class UnityAvailabilitySendPump {
   bool _pending = false;
   bool _pendingClose = false;
   bool _faulted = false;
+  int? _observedSession;
+  int? _observedVisit;
+  int? _observedHost;
 
   int get inFlightCount => (_ordinary == null ? 0 : 1) + (_closing == null ? 0 : 1);
   bool get hasPending => _pending;
@@ -58,6 +62,9 @@ final class UnityAvailabilitySendPump {
       required int hostVisitToken, required int closedSyncGeneration}) {
     if (sessionGeneration <= 0 || visitToken <= 0 || hostVisitToken < 0 || closedSyncGeneration < 0) {
       throw ArgumentError('Invalid host state identity');
+    }
+    if (_observedSession != sessionGeneration || _observedVisit != visitToken || _observedHost != hostVisitToken) {
+      _observedSession = null; _observedVisit = null; _observedHost = null;
     }
     _session = sessionGeneration;
     _visit = visitToken;
@@ -73,12 +80,23 @@ final class UnityAvailabilitySendPump {
   }
 
   void unbindHost() {
+    _observedSession = null; _observedVisit = null; _observedHost = null;
     _session = null;
     _visit = null;
     _hostToken = null;
     _closedSync = null;
     _pending = false;
     _pendingClose = false;
+  }
+
+  /// Stop new submissions, but retain the original ACK observations.
+  void suspendHost() {
+    _observedSession = _session; _observedVisit = _visit; _observedHost = _hostToken;
+    for (final attempt in [_ordinary, _closing]) {
+      if (attempt != null && _isCurrent(attempt)) attempt.observeAfterSuspend = true;
+    }
+    _session = null; _visit = null; _hostToken = null; _closedSync = null;
+    _pending = false; _pendingClose = false;
   }
 
   /// Only an explicit recovery/resynchronization can retry after a fault.
@@ -139,11 +157,14 @@ final class UnityAvailabilitySendPump {
   bool _isCurrent(_Attempt attempt) => _hostToken == attempt.envelope.hostVisitToken &&
       _session == attempt.snapshot.sessionGeneration && _visit == attempt.snapshot.visitToken &&
       _closedSync == attempt.envelope.closedSyncGeneration;
+  bool _isObserved(_Attempt attempt) => _isCurrent(attempt) ||
+      (attempt.observeAfterSuspend && _observedSession == attempt.snapshot.sessionGeneration &&
+       _observedVisit == attempt.snapshot.visitToken && _observedHost == attempt.envelope.hostVisitToken);
 
   int? get earliestCurrentAckDeadlineMs {
     int? deadline;
     for (final attempt in [_ordinary, _closing]) {
-      if (attempt != null && !attempt.timedOut && _isCurrent(attempt) &&
+      if (attempt != null && !attempt.timedOut && _isObserved(attempt) &&
           (deadline == null || attempt.deadlineMs < deadline)) {
         deadline = attempt.deadlineMs;
       }
@@ -154,7 +175,7 @@ final class UnityAvailabilitySendPump {
   /// Settle only current attempts whose absolute ACK budget has elapsed.
   void settleDueAttempts() {
     for (final attempt in [_ordinary, _closing]) {
-      if (attempt != null && !attempt.timedOut && _isCurrent(attempt) &&
+      if (attempt != null && !attempt.timedOut && _isObserved(attempt) &&
           nowMs() >= attempt.deadlineMs) {
         _timeout(attempt);
       }
@@ -170,7 +191,7 @@ final class UnityAvailabilitySendPump {
       return;
     }
     attempt.timedOut = true;
-    if (_isCurrent(attempt)) {
+    if (_isObserved(attempt)) {
       _faulted = true;
       _pending = true;
       onDeliveryUnknown(attempt.envelope);
@@ -197,6 +218,11 @@ final class UnityAvailabilitySendPump {
         onDeliveryUnknown(attempt.envelope);
         return;
       }
+    } else if (!attempt.timedOut && _isObserved(attempt) && !queued) {
+      _faulted = true;
+      _pending = true;
+      onDeliveryUnknown(attempt.envelope);
+      return;
     }
     // A late or failed completion cannot itself trigger a retry after fault.
     if (!attempt.timedOut && queued || !_isCurrent(attempt)) _drain();

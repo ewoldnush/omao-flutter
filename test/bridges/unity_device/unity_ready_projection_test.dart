@@ -113,7 +113,7 @@ void main() {
             status: UnityHostSubmissionStatus.queued);
         });
       final host = UnityHostVisitLifecycle(bridge: bridge, communication: communication,
-        handshake: (id) async => UnityHostHandshake(entryOperationId: id, hostVisitToken: 7, canRelay: true),
+        handshake: (id) async => UnityHostHandshake(entryOperationId: id, hostVisitToken: 7, canRelay: true, hostPresented: true, hostStateRevision: 0),
         show: (_) async {}, cancel: (_) async {});
       const visit = UnityDeviceVisit(sessionGeneration: 1, token: 1);
       const target = DeviceSignalControlTarget(logicalDeviceId: 'a', connectionSessionId: 1);
@@ -156,7 +156,7 @@ void main() {
       expect(bridge.playbackEnabled, isTrue);
       final oldPhase = sent.last;
       communication.handleHostEvent(UnityHostEvent.fromMap({
-        'type': 'hostState', 'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'canRelay': false,
+        'type': 'hostState', 'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'hostPresented': true, 'hostStateRevision': 1, 'canRelay': false,
       }));
       expect(communication.fault, UnityCommunicationFault.relayUnknown);
       expect(output.stops, hasLength(1));
@@ -182,7 +182,7 @@ void main() {
         expect(bridge.entryIntent, isFalse);
       }
       communication.handleHostEvent(UnityHostEvent.fromMap({
-        'type': 'hostState', 'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'canRelay': true,
+        'type': 'hostState', 'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'hostPresented': true, 'hostStateRevision': 2, 'canRelay': true,
       }));
       time.flushMicrotasks();
       final closed = sent.last;
@@ -252,7 +252,7 @@ void main() {
       communication.begin(operation);
       bridge.confirmShown(visit);
       communication.bindHandshake(operation, const UnityHostHandshake(
-        entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: true));
+        entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: true, hostPresented: true, hostStateRevision: 0));
       time.flushMicrotasks();
       final identity = preparations.register(visit: visit, logicalDeviceId: 'a', connectionSessionId: 1);
       bridge.trackInitialPreparation(identity, preparations);

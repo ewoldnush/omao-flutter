@@ -12,13 +12,31 @@ void main() {
     final calls = <MethodCall>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
+      if (call.method == 'queryUnityHostAdmission') {
+        return {
+          'status': 'idle',
+          'nativeIncarnation': 'a',
+          'admissionRevision': 1,
+        };
+      }
+      if (call.method == 'beginUnityVisit') {
+        return {
+          'entryOperationId': '1:2:3',
+          'hostVisitToken': 1,
+          'canRelay': false,
+        };
+      }
       return null;
     });
-    await NativeBridge().showUnityVisit('1:2:3');
-    expect(calls.single.method, 'showUnityVisit');
-    expect(calls.single.arguments, {'entryOperationId': '1:2:3'});
-    expect(() => NativeBridge().showUnityVisit(' '), throwsFormatException);
-    expect(calls, hasLength(1));
+    final bridge = NativeBridge();
+    await bridge.beginUnityVisit('1:2:3');
+    await bridge.showUnityVisit('1:2:3');
+    expect(calls.last.method, 'showUnityVisit');
+    expect(calls.last.arguments, {
+      'entryOperationId': '1:2:3',
+      'nativeIncarnation': 'a',
+    });
+    await bridge.cancelUnityVisit('1:2:3');
   });
 
   test('core.platform.host-handshake.identity.matches-entry', () async {
@@ -27,6 +45,13 @@ void main() {
     final calls = <MethodCall>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
+      if (call.method == 'queryUnityHostAdmission') {
+        return {
+          'status': 'idle',
+          'nativeIncarnation': 'a',
+          'admissionRevision': 1,
+        };
+      }
       if (call.method == 'beginUnityVisit') {
         return {
           'entryOperationId': 'entry-1',
@@ -41,7 +66,10 @@ void main() {
     expect(handshake.hostVisitToken, 3);
     expect(handshake.canRelay, isFalse);
     await bridge.cancelUnityVisit('entry-1');
-    expect(calls.last.arguments, {'entryOperationId': 'entry-1'});
+    expect(calls.last.arguments, {
+      'entryOperationId': 'entry-1',
+      'nativeIncarnation': 'a',
+    });
   });
 
   test('core.platform.host-handshake.invalid-reply.is-rejected', () async {
@@ -49,11 +77,18 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       channel,
-      (_) async => {
-        'entryOperationId': 'old',
-        'hostVisitToken': 3,
-        'canRelay': false,
-      },
+      (call) async =>
+          call.method == 'queryUnityHostAdmission'
+              ? {
+                'status': 'idle',
+                'nativeIncarnation': 'a',
+                'admissionRevision': 1,
+              }
+              : {
+                'entryOperationId': 'old',
+                'hostVisitToken': 3,
+                'canRelay': false,
+              },
     );
     await expectLater(
       NativeBridge().beginUnityVisit('new'),

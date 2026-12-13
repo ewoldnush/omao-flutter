@@ -69,6 +69,9 @@ class _OmaoAppState extends ConsumerState<OmaoApp> with WidgetsBindingObserver {
     ref.watch(storyUnitySyncCoordinatorProvider);
     // BLE control ownership must survive story route/data-service recreation.
     ref.watch(storyControlLeaseCoordinatorProvider);
+    ref.watch(storyEntryCoordinatorProvider);
+    ref.watch(storyDataBindingRegistryProvider);
+    ref.watch(storyEntryBindingPublisherProvider);
     ref.watch(appUpdateCheckerProvider);
     ref.watch(waveformConfigSyncLauncherProvider);
     final updateUi = ref.watch(appUpdateCoordinatorProvider);

@@ -25,6 +25,18 @@ internal class UnityAvailabilityState {
     private var activeIngressToken: Long? = null
     private var legacyIngress = false
     private var ingressSequence: Long = 0
+    private var foreground = true
+    private var requiresFreshClose = false
+    private var suspendedCloseGeneration = 0L
+
+    @Synchronized fun suspendIngress() {
+        if (!foreground) return
+        foreground = false
+        requiresFreshClose = true
+        suspendedCloseGeneration = latest?.closedSyncGeneration ?: 0L
+    }
+    @Synchronized fun resumeIngress() { foreground = true }
+    @Synchronized fun isSuspended(): Boolean = !foreground
 
     @Synchronized
     fun ownsHost(token: Long): Boolean = hostToken == token
@@ -68,6 +80,7 @@ internal class UnityAvailabilityState {
         relayedRevision = null
         closedRelayGeneration = null
         closedRelayRevision = null
+        requiresFreshClose = false
     }
 
     @Synchronized fun end(token: Long) {
@@ -129,7 +142,7 @@ internal class UnityAvailabilityState {
         val state = latest ?: return null
         if (hostToken != token || state.hostVisitToken != token) return null
         val proof = closedRelayRevision.takeIf { closedRelayGeneration == state.closedSyncGeneration }
-        return GateSnapshot(token, state.gateGeneration, state.canAcceptStart && proof != null,
+        return GateSnapshot(token, state.gateGeneration, foreground && !requiresFreshClose && state.canAcceptStart && proof != null,
             state.closedSyncGeneration, proof)
     }
 
@@ -140,6 +153,7 @@ internal class UnityAvailabilityState {
             latest?.closedSyncGeneration == snapshot.closedSyncGeneration) {
             closedRelayGeneration = snapshot.closedSyncGeneration
             closedRelayRevision = maxOf(closedRelayRevision ?: snapshot.revision, snapshot.revision)
+            if (foreground && snapshot.closedSyncGeneration > suspendedCloseGeneration) requiresFreshClose = false
         }
         if (hostToken != snapshot.hostVisitToken || latest != snapshot) return
         if (success) {
@@ -179,11 +193,25 @@ internal object UnityAvailabilityPump {
     }
 }
 
+/** Lifecycle facts must refer to the exact active Activity binding. */
+internal object UnityHostEvidence {
+    fun presented(visitToken: Long, activeToken: Long?, activityToken: Long?,
+        resumed: Boolean, activityAttached: Boolean): Boolean =
+        activeToken == visitToken && activityToken == visitToken && resumed && activityAttached
+
+    fun canRelay(presented: Boolean, visitToken: Long, readyVisitToken: Long?,
+        relayAttached: Boolean): Boolean =
+        presented && readyVisitToken == visitToken && relayAttached
+}
+
 internal object UnityHostEventFactory {
-    fun hostState(visit: UnityVisitRegistry.Visit, canRelay: Boolean): Map<String, Any> = mapOf(
+    fun hostState(visit: UnityVisitRegistry.Visit, hostPresented: Boolean,
+        canRelay: Boolean, hostStateRevision: Long): Map<String, Any> = mapOf(
         "type" to "hostState",
         "entryOperationId" to visit.entryOperationId,
         "hostVisitToken" to visit.token,
+        "hostPresented" to hostPresented,
+        "hostStateRevision" to hostStateRevision,
         "canRelay" to canRelay,
     )
 

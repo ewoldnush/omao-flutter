@@ -92,15 +92,15 @@ Flutter 与 Unity 通过 `com.omao/unity` MethodChannel 通信：`UnityBridge` �
 | `core.platform.unity-surface-lifecycle.native-owned` | Unity Surface 创建、销毁、恢复和跨 Activity 复用由原生 Unity 宿主负责 | Android/iOS 原生测试 + 人工真机回归 | ⏸️ | `android/`、`ios/`、Unity 工程 |
 | `core.platform.native-resource-release.native-owned` | Unity 引擎、Surface、音频及 Android/iOS 原生资源的最终释放由宿主层验证 | Android/iOS 原生测试 + 内存/生命周期真机回归 | ⏸️ | 同上 |
 | `story.bridge.startup.defers-user-storage-service` | App 根部创建常驻 Unity 入站监听时，不得提前创建依赖用户数据库的剧情 service；用户存储仍为 `AsyncLoading` 时协调器必须可安全创建 | Provider + mock MethodChannel | ✅ | `test/features/story/application/story_providers_test.dart` |
-| `story.bridge.config-ready.publishes-account-progress` | 活跃账号会话收到 Unity `configReady` 后，协调器常驻监听并为目录全部剧情依次发送 `userProgress` 与 `restoreUnlockProgress`，不依赖剧情页面是否已创建 | Provider + mock MethodChannel + fake Repository | ✅ | 同上 |
-| `story.bridge.account-session.progress-request.suppresses-when-inactive` | 匿名或终止中的会话收到 Unity `requestUserProgress` 时，协调器不得向 Unity 发送任何账号剧情进度消息 | Provider + mock MethodChannel + fake Repository | ✅ | 同上 |
-| `story.bridge.account-session.termination.blocks-inflight-publish` | Unity 请求进度后，若服务端同步尚未返回账号会话已终止，旧会话 continuation 不得发送 `userProgress` 或 `restoreUnlockProgress` | Provider + mock MethodChannel + 可控 fake Repository | ✅ | 同上 |
+| `story.bridge.config-ready.publishes-account-progress` | 活跃账号和有效 visit 收到 `configReady` 后，通过带身份的原生发送链路同步目录进度 | Provider + fake 原生宿主和 Repository | 🟡 | 同上 |
+| `story.bridge.account-session.progress-request.suppresses-when-inactive` | 无账号会话时收到进度请求，不得通过原生数据链路发送账号进度 | Provider + fake 原生宿主 | 🟡 | 同上 |
+| `story.bridge.account-session.termination.blocks-inflight-publish` | 有效 visit 的服务端同步尚未返回时终止账号，旧 continuation 不得通过原生数据链路发送进度 | Provider + fake 原生宿主 + 可控 Repository | 🟡 | 同上 |
 | `story.bridge.app-root.keeps-coordinator-subscribed-before-story-route` | 挂载真实 `OmaoApp` 后、剧情路由尚未创建时，根 Widget 必须创建常驻 Unity 协调器；移除根部 `watch` 时测试失败 | App/Widget + mock Router + fake Unity bridge | ✅ | `test/features/story/application/story_providers_test.dart` |
-| `story.bridge.storage-transition.rebuilds-coordinator-without-ref-lifecycle-error` | `UserStorage` 从 `AsyncLoading` 变为可用时，持续监听的协调器安全重建；不得触发 `requiredValue` 或 Riverpod dependency-change 断言 | Provider + 可控 UserStorage + mock MethodChannel | ✅ | `test/features/story/application/story_providers_test.dart` |
-| `story.bridge.storage-transition.active-session-config-ready-is-not-lost` | storage 尚为 `AsyncLoading` 时先收到非可重放 `configReady`，随后 storage/session 就绪后必须完整发送 `userProgress` 与 `restoreUnlockProgress` | Provider + 可控 UserStorage + mock MethodChannel + fake Repository | ✅ | 同上 |
-| `story.bridge.account-switch.old-session-cannot-publish-into-new-session` | A 账号的进度同步尚未完成时切换到 B，A 的异步 continuation 不得发送；B 的后续请求仍可发送当前会话进度数据 | Provider + mock MethodChannel + 可控 fake Repository | ✅ | 同上 |
-| `story.bridge.config-ready-is-idempotent-per-unity-visit` | 同一 Unity visit 重复收到 `configReady` 时只执行一次完整同步，不得并发交错、半套发送或重复上传 | Service + fake Unity bridge + fake Repository | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
-| `story.bridge.service-recreation.does-not-double-subscribe-or-double-publish` | Provider 因用户存储状态变化重建后，同一条 Unity 入站消息只被一个有效协调器消费，不得双订阅或双份推送进度 | Provider + 可控 UserStorage + mock MethodChannel + fake Repository | ✅ | 同上 |
+| `story.bridge.storage-transition.rebuilds-coordinator-without-ref-lifecycle-error` | 有效 visit 中 UserStorage 由加载转为可用时，常驻协调器安全恢复进度发送 | Provider + 可控 UserStorage + fake 原生宿主 | 🟡 | `test/features/story/application/story_providers_test.dart` |
+| `story.bridge.storage-transition.active-session-config-ready-is-not-lost` | 有效账号和 visit 的 storage 加载期间收到 `configReady`，绑定恢复后发送进度及解锁信息 | Provider + 可控 UserStorage + fake 原生宿主 | 🟡 | 同上 |
+| `story.bridge.account-switch.old-session-cannot-publish-into-new-session` | A 的同步未返回时切换 B，旧结果不得发送；B 尚无有效 visit 时请求也不发送 | Provider + fake 原生宿主 + 可控 Repository | 🟡 | 同上 |
+| `story.bridge.config-ready-is-idempotent-per-unity-visit` | 正常依赖稳定时，同一 Unity visit 重复 configReady 只发起一次完整本地同步流程，不并发交错或重复上传；此 fake sender 用例不证明 Unity 消费原子性、网络/宿主失败后无半套或严格一次消费，异常重绑定目标见 3.5 | Service + fake Unity bridge + fake Repository | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
+| `story.bridge.service-recreation.does-not-double-subscribe-or-double-publish` | 用户存储状态变化后，有效 visit 的一条入站消息只触发一份目录进度发送 | Provider + 可控 UserStorage + fake 原生宿主 | 🟡 | `test/features/story/application/story_providers_test.dart` |
 | `story.bridge.send-failure-does-not-stop-later-progress-sync` | 一次 `sendToUnity(userProgress)` 原生通道失败后，后续 `requestUserProgress` 仍能完成进度及解锁信息同步 | Service + fake Unity bridge + fake Repository | ✅ | 同上 |
 | `story.bridge.progress-payload.contract-for-every-catalog-story` | 对剧情目录的每个 story 校验 `userProgress`、`restoreUnlockProgress` 的 type、必填字段、数据类型、storyId 映射及检查点顺序合同 | Service + fake Unity bridge + fixture Repository | ✅ | 同上 |
 | `story.bridge.inbound-message-contract.dispatches-every-supported-type` | 表驱动遍历每个 `UnityToFlutterMessages` 已声明 type，均可安全进入分发；未知 type 安全忽略且不产生额外业务输出 | Service + fake Unity bridge + fake Repository | ✅ | `test/features/story/application/story_bridge_service_test.dart` |
@@ -118,15 +118,20 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 
 `StoryDataBridgeService` 只负责账号会话范围内的剧情数据读写和 Unity 数据 payload；不持有 Unity 入站订阅、页面可见性或蓝牙独占控制。
 
+本节中直接调用旧 `publishStoryProgress` / `publishMenuProgress` 的历史测试使用显式测试专用兼容开关，只记录旧协议回归，不证明生产发送；生产默认拒绝旧入口，按下方新合同测试和场景/目录协调器测试评估。
+
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |
 |---|---|---|---|---|
-| `story.data-bridge.progress.publishes-restore-pair` | 活跃账号同步单个剧情时，先刷新本地进度并按既有协议依次发送 `userProgress`、`restoreUnlockProgress`；检查点、章节完成集合和 JSON 解锁 payload 保持一致 | Service + fake Repository + recording Unity sender | ✅ | `test/features/story/application/story_data_bridge_service_test.dart` |
-| `story.data-bridge.session.inactive-suppresses-output` | 匿名或未激活 session 时，不发送任何账号进度消息，且不构造 `enterScene` bootstrap | Service + fake Repository + recording Unity sender | ✅ | 同上 |
-| `story.data-bridge.progress.sync-failure-publishes-local-restore` | 服务端进度刷新失败时，仍使用可读的本地检查点发送完整的进度/解锁恢复对；不伪造缓存失效 | Service + fake failing Repository + recording Unity sender | ✅ | 同上 |
-| `story.data-bridge.session.termination-blocks-pending-publish` | 服务端刷新尚未完成时 session 终止，旧账号 continuation 不得发送任一进度消息 | Service + controllable fake Repository + SessionLifecycle | ✅ | 同上 |
-| `story.data-bridge.session.termination-blocks-restore-after-progress` | `userProgress` 已开始发送后 session 终止，后续不得补发 `restoreUnlockProgress`，避免跨账号半套恢复数据 | Service + controllable Unity sender + SessionLifecycle | ✅ | 同上 |
-| `story.data-bridge.menu.numeric-id-resolves-catalog-story` | Unity 数字剧情 ID 字符串必须解析为 Flutter 目录中的规范 storyId 和 unityStoryId，再发送唯一剧情的恢复对 | Service + fake Repository + recording Unity sender | ✅ | 同上 |
-| `story.data-bridge.menu.all-stories-publish-restore-pairs` | 菜单全量恢复时，目录中每个剧情均发送一组 `userProgress` / `restoreUnlockProgress`；用目录长度断言，避免新增剧情漏同步 | Service + fake Repository + recording Unity sender | ✅ | 同上 |
+| `story.data-bridge.unscoped-progress.rejects-direct-send` | 默认拒绝无身份的旧进度发送，仍可只读构造供协调器发送的快照 | Service + fake Repository | 🟡 | `test/features/story/application/story_data_bridge_service_test.dart` |
+| `story.data-bridge.progress.revoked-read-produces-no-snapshot` | 进度读取期间绑定失效，迟到检查点不生成可发送快照 | Service + 可控 Repository | 🟡 | 同上 |
+| `story.data-bridge.refresh.revoked-binding-skips-invalidation` | 服务端刷新期间绑定失效，迟到结果不触发旧 provider 缓存失效 | Service + 可控 Repository | 🟡 | 同上 |
+| `story.data-bridge.progress.publishes-restore-pair` | 历史兼容模式下检查点和进度对的 payload 结构 | Service + fake Repository + recording Unity sender | 🟡 | 同上 |
+| `story.data-bridge.session.inactive-suppresses-output` | 历史兼容模式下未激活 session 不发送进度、不构造 bootstrap | Service + fake Repository + recording Unity sender | 🟡 | 同上 |
+| `story.data-bridge.progress.sync-failure-publishes-local-restore` | 历史兼容模式下服务端失败使用本地进度 | Service + fake failing Repository + recording Unity sender | 🟡 | 同上 |
+| `story.data-bridge.session.termination-blocks-pending-publish` | 历史兼容模式下 session 终止阻止待发进度 | Service + controllable fake Repository + SessionLifecycle | 🟡 | 同上 |
+| `story.data-bridge.session.termination-blocks-restore-after-progress` | 历史兼容模式下 session 终止阻止后续 restore | Service + controllable Unity sender + SessionLifecycle | 🟡 | 同上 |
+| `story.data-bridge.menu.numeric-id-resolves-catalog-story` | 历史兼容模式下数字剧情 ID 解析 | Service + fake Repository + recording Unity sender | 🟡 | 同上 |
+| `story.data-bridge.menu.all-stories-publish-restore-pairs` | 历史兼容模式下每篇剧情的进度对 | Service + fake Repository + recording Unity sender | 🟡 | 同上 |
 | `story.data-bridge.entry.builds-session-guarded-bootstrap` | 活跃 session 构造的 `enterScene` 包含角色、场景、权限、Unity storyId 与检查点编码合同 | Service + fake Repository | ✅ | 同上 |
 | `story.data-bridge.entry.termination-returns-no-bootstrap` | 读取检查点期间 session 终止时，不得返回可发送的 `enterScene` bootstrap | Service + controllable fake Repository + SessionLifecycle | ✅ | 同上 |
 | `story.data-bridge.section-complete.saves-and-invalidates` | 章节完成保存到当前用户 Repository 后，失效正确的角色/剧情进度缓存 | Service + recording fake Repository | ✅ | 同上 |
@@ -149,21 +154,21 @@ Unity 场景、Live2D、Timeline、Unity 脚本和 Unity 内消息后的实际�
 |---|---|---|---|---|
 | `story.device-boundary.excludes-legacy-output-and-state-publishers` | Story Provider 与数据服务不再持有设备输出、授权或蓝牙状态直发入口 | Architecture contract | ⬜ | `test/features/story/application/story_output_access_dependency_test.dart` |
 | `story.host-cutover.lease-owns-exact-native-entry` | 切换模式下租约登记发起原身份握手、退出先关 visit 并精确取消；迟到显示不恢复 | Provider + 可控宿主 | ⬜ | `test/features/story/application/story_providers_test.dart` |
-| `story.host-cutover.native-exit.reentrant-new-visit-survives-without-service` | 无数据 service 时，页面退出与原生退出重入、新 visit 和旧显示迟到交错，旧退出不能释放或取消新 visit；后续当前退出仍能清理 | Provider + 可控宿主 + MethodChannel | ⬜ | 同上 |
-| `story.host-cutover.show-uses-reserved-native-entry` | Story 显示使用已预留宿主身份，直达剧情保留数据消息且不发送旧蓝牙状态 | Provider + 可控宿主 / MethodChannel | ⬜ | 同上 |
+| `story.host-cutover.native-exit.rejects-reentrant-entry` | 无数据 service 时拒绝 terminal 在途期间重入取得 lease；旧请求结束后显式进入，旧显示迟到不能取消新 visit | Provider + 可控宿主 + MethodChannel | ⬜ | 同上 |
+| `story.entry.legacy-host-methods.reject-unscoped-launch` | 生产服务拒绝旧菜单/场景启动入口，不初始化、不显示宿主或经通用渠道发送场景数据 | Provider + 可控宿主 / MethodChannel | 🟡 | 同上 |
 | `story.host-cutover.account-switch.cancels-only-old-entry` | 切号时取消旧宿主身份，迟到旧握手不能绑定或取消新 visit | Provider + 可控宿主 | ⬜ | 同上 |
 | `story.control.app-root.creates-lease-coordinator-before-story-route` | 挂载真实 `OmaoApp`、剧情路由尚未创建时，app-root 必须创建控制租约 Provider；移除根部 watch 时测试失败。 | App/Widget + mock Router | ✅ | 同上 |
 | `story.control.provider.storage-transition-preserves-active-lease` | 用户存储从 `AsyncLoading` 切换为可用时，已取得的控制租约对象、token 与 Device 授权状态保持不变；不得发生额外 acquire/release 或 coordinator 重建。 | Provider + controllable UserStorage + SessionLifecycle | ✅ | 同上 |
-| `story.control.request-exit.releases-durable-lease-after-service-recreation` | `UserStorage` 重建出没有私有剧情状态的新 service 后，Unity `requestExit` 仍先释放原 app-lifetime 租约；不得依赖新 service 的 `_storyControlActive`。 | Provider + controllable UserStorage + mock MethodChannel | ✅ | 同上 |
+| `story.control.request-exit.releases-durable-lease-after-service-recreation` | 用户存储重建后，携带宿主身份的 `requestExit` 释放原 app-lifetime 租约 | Provider + controllable UserStorage + fake 原生宿主 | 🟡 | 同上 |
 | `story.control.recreated-service.return.restores-ble-arbitration` | 剧情页通过旧 service 显示 Unity 后，`UserStorage` 的 loading→ready 转换使 service 重建；原生 MethodChannel 的 `requestExit` 仍须关闭剧情页、清空常驻剧情 lease，且新 service 完成 Unity surface 收尾 | Feature flow / Widget + ProviderContainer + controllable UserStorage + mock MethodChannel + fake BLE arbitrator | ✅ | `test/features/story/presentation/story_screen_test.dart` |
 | `story.control.return.restores-controller-output` | Unity `requestExit` 释放剧情 grant 后，控制器选择波形并调高强度，必须重新取得 `preset` grant，并经真实 `WaveformPlayerService` 与 session-aware transport 写出非零 payload；不得只更新 Flutter UI 状态。 | Feature flow / Widget + ProviderContainer + recording BLE transport + WaveformPlayerService | 🟡 | 待补充 |
 | `story.control.request-exit.release-failure-still-cleans-up-and-returns` | BLE 底层 release 抛错时，`requestExit` 仍须完成旧 service 的协议收尾并通知 Flutter 页面返回；租约不得残留 | Sync coordinator + failing fake control port + fake StoryBridgeService dependencies | ✅ | 同上 |
 | `story.control.account-switch.old-termination-cannot-release-new-session-lease` | 真实 A→B `SessionLifecycle` 切号后，模拟迟到的 A 终止 continuation；其 generation 不得释放 B 新取得的控制租约。 | Provider + Device actions fake + SessionLifecycle | ✅ | 同上 |
 | `story.control.entry.failure-releases-acquired-lease` | 剧情页已 acquire 租约但 Unity 显示失败时，按 token 释放 BLE 控制并调用 Flutter 返回收尾；不得留下 entering 租约 | Widget + fake StoryBridgeService + fake control port + SessionLifecycle | ✅ | `test/features/story/presentation/story_screen_test.dart` |
-| `story.control.exit-paths.release-durable-lease` | Unity `requestExit` 与 Flutter 主动路由返回均释放 durable lease；进入时登记 Bridge visit，Unity 退出时关闭；前者不回发 `exitScene`，后者发送一次 `exitScene`，重复 Unity 退出不再触发额外释放或 pop | Widget + fake Unity bridge + fake control port + coordinator | ✅ | 同上 |
+| `story.control.exit-paths.release-durable-lease` | Unity `requestExit` 与 Flutter 主动路由返回均释放对应 lease；重复退出及旧 visit 的迟到退出通知不能释放或 pop 新 visit | Widget + fake Unity bridge + fake control port + coordinator | 🟡 | 同上 |
 | `story.control.entry.init-failure-releases-acquired-lease` | 已 acquire 租约后 `initUnityEngine` 失败，必须按 token 释放 BLE 控制并返回 Flutter；不得调用 `showUnity` 或遗留 entering 租约 | Widget + fake StoryBridgeService + fake control port + SessionLifecycle | ✅ | `test/features/story/presentation/story_screen_test.dart` |
 | `story.control.request-exit.service-cleanup-failure-still-returns` | `requestExit` 的旧 service 协议收尾抛错时，仍须通知 Flutter 页面返回；不得重新释放 lease 或让异常冒泡中断入站流 | Sync coordinator + fake failing StoryBridgeService dependencies + fake control port | ✅ | `test/features/story/application/story_providers_test.dart` |
-| `story.control.exit-race.flutter-route-and-unity-request-exit-is-idempotent` | Flutter 主动路由返回与 Unity `requestExit` 交错到达时，BLE 底层 exit 最多一次、页面最多返回一次，且不得重复发送 `exitScene` | Widget + fake Unity bridge + controllable control port + coordinator | ✅ | `test/features/story/presentation/story_screen_test.dart` |
+| `story.control.exit-race.flutter-route-and-unity-request-exit-is-idempotent` | Flutter 主动路由返回与 Unity `requestExit` 交错到达时，BLE 底层 exit 最多一次、页面最多返回一次，且不得重复发送 `exitScene`；使用原 visit 身份通知 | Widget + fake Unity bridge + controllable control port + coordinator | 🟡 | `test/features/story/presentation/story_screen_test.dart` |
 | `story.control.protocol.late-request-exit-does-not-release-new-account-lease` | 原始 Unity 消息无 visit/token，无法精确区分新 visit 内到达的旧消息；本次不修改 Unity，此项保留为协议限制，不作为本次实施前置条件，也不得以 Flutter 本地 token 测试宣称覆盖 | 协议限制 | ⏸️ | 不在本次实现范围 |
 | `story.control.native-lifecycle.background-return-releases-or-preserves-lease-as-specified` | Android/iOS 的 Unity Activity `onPause/onStop`、系统回收与快速重入，验证租约、Unity visit、BLE 仲裁和 Flutter 页面状态符合定义的保留/释放策略 | Android/iOS 真机集成测试 + logcat/Xcode 生命周期证据 | ⏸️ | Android/iOS 原生测试与真机回归 |
 | `story.control.acquire.enters-exclusive-story-mode` | 活跃账号进入 Story 时创建带 session generation 的租约并只执行一次 BLE 独占 hand-off；同一 visit 重复 acquire 复用 token | Service + fake control port + SessionLifecycle | ✅ | `test/features/story/application/story_control_lease_coordinator_test.dart` |
@@ -646,3 +651,363 @@ submit accepted 是逻辑接收，不是 BLE 写完成。API 顺序用例不能�
 | `bridge.timeline.compatibility-never-bypasses-recovery-or-stop-barrier` | 普通非零帧不得绕过初始化、授权、恢复 / 失权 / 通信故障强制门控；兼容续播须等原 idle accepted、只用原仍有效绑定，不重新申请或偷偷加入恢复设备。新进入开启是独立一次进入策略，不是信号绕过门控 | Bridge + controllable grants/idle | 🟡 |
 | `bridge.timeline.v19-reentry-and-next-story-remain-usable` | 退出 Unity 后重进同一 / 其他 story、新 Unity visit 和 Flutter requestNextStory 均在准备完成后按进入策略开启，不要求 Unity 补 true；内部 story 退出 / 完成后重进不把 signalEnded / storyComplete 转成永久关闭。无新帧则不产生非零输出 | Bridge + 当前 Unity 包 + 真机 | ⏸️ |
 | `bridge.timeline.v19-entry-intent-cancels-and-does-not-replay` | 进入意向等待期间收到 false、无设备、准备全部失败、通信故障或退出时取消；后续恢复 ready 不自动续播，重复 unityReady / storyEntered / 状态补发不重建意向，旧进入结果不打开新 visit | Bridge + controllable preparation/ingress | 🟡 |
+
+### 3.5 Story 入口与数据服务重建（目标契约，待实施）
+
+对应 [生产方案 2.4](../implementation/UnityBridge剧情通信.md#24-story-入口检查与数据服务重建2026-12-12-目标方案待实施)。以下合同的实现及验证情况以各行状态和说明为准；未运行的测试不计入已通过覆盖。已有 3.3 的“显示之后 service 重建再退出”用例，不能代替“入口检查期间重建仍成功显示”。实现时源码逻辑 ID 须与下表完整一致；现有账号/租约/场景隔离用例复用原 ID，不在本节重复登记。
+
+下表新增的 `story.scene` 协调器及 `story.data-bridge.scene` 用例仅完成测试代码，尚未执行；🟡 也表示其尚不能证明生产入口接线及完整跨端合同。
+
+测试使用可控 Completer、stream、单调时钟及记录型平台通道，不依赖网络、真实 Unity、真实蓝牙或真实等待。Widget 优先使用 TestAppHarness，teardown 先卸载页面再释放 router/container/数据库及订阅；仅用 overrideWithValue 固定 service 或只调用 invalidate 而没有 disposal 的用例不能作为重建闭环证据。
+
+失效断言以 Story 实际可观察的时刻为准。现有 Storage 在开始关闭旧库时不先发布 loading/epoch，因此测试不能提前触发 service dispose 或伪造切换事件，宣称“切换开始即阻止旧发送”。下表的不可观察窗口用例用于暴露现有合同限制；若验收要求零旧提交，须先补齐生产方案 2.4 记录的 Storage 同步 lifetime lease 合同，再登记相应严格失效测试，不能把此限制写成已通过的安全保证或已接受降级。
+
+数据发送的普通测试只断言已声明的证据等级。void sender 返回不证明入队/relay，原生 relay 不证明 Unity 消费。进度对可能半套，绑定变化后默认停止已开始任务的自动重发；先前拟定的“半套后新绑定自动重发完整对”合同撤回，不能由 mock 成功掩盖重复第一条的风险。端到端重复应用语义另在 3.5.3 登记，尚未验证。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 | 所需数据 |
+|---|---|---|---|---|---|
+| `story.scene.token-pending.registers-only-latest-generation` | 宿主身份未到达时接受多个场景，只为最新场景登记，旧任务立即失效 | 稳定协调器 + 可控宿主身份 | 🟡 | `test/features/story/application/story_scene_coordinator_test.dart` | 无 |
+| `story.scene.registration-busy.does-not-retry-after-late-reply` | 登记槽占用时不并发登记，旧结果迟到后不自动重试 | 稳定协调器 + 可控登记结果 | 🟡 | 同上 | 无 |
+| `story.scene.duplicate.conflicting-target-is-rejected` | 同一请求身份复用原任务，目标冲突拒绝，退出使任务失效 | 稳定协调器 | 🟡 | 同上 | 无 |
+| `story.scene.relay.duplicate-reuses-original-attempt` | 同一场景同一消息只提交一次；冲突消息不复用原结果 | 稳定协调器 + 可控 relay | 🟡 | 同上 | 无 |
+| `story.scene.bootstrap.registers-before-data-and-ordered-relay` | 登记确认后构造数据并依次尝试三条消息，不调用通用发送接口 | 稳定协调器 + fake Repository/relay | 🟡 | 同上 | 无 |
+| `story.entry.direct.requires-host-ready-and-every-bootstrap-relay` | 宿主证据和关闭同步完成前不发送场景数据，三条消息均 relay 后才允许完成入口 | Provider + 可控原生宿主及数据 fake | 🟡 | `test/features/story/application/story_providers_test.dart` | 无 |
+| `story.entry.direct.registration-failure-releases-original-visit` | 直达场景登记失败时按原身份释放 visit，不发送场景数据 | Provider + 可控原生宿主 | 🟡 | 同上 | 无 |
+| `story.entry.direct-bootstrap.waits-for-current-host-ready` | 发送前等待当前宿主通信门槛 | 稳定协调器 + 可控数据和门槛 | 🟡 | `test/features/story/application/story_scene_binding_dispatch_test.dart` | 无 |
+| `story.entry.direct-bootstrap.cancelled-while-waiting-never-sends` | 等待门槛期间 visit 结束，迟到就绪不能发送 | 稳定协调器 + 可控门槛 | 🟡 | 同上 | 无 |
+| `story.entry.direct-bootstrap.partial-relay-is-not-replayed-after-pause` | 首条已 relay 后失去门槛，不补发后续消息或重放首条 | 稳定协调器 + 可控 relay | 🟡 | 同上 | 无 |
+| `story.entry.direct-completion.requires-relay-and-retains-history` | 直达必须取得 bootstrap relay 才能完成，完成后原期限不使历史结果倒退 | 入口协调器 + fake clock | 🟡 | `test/features/story/application/story_entry_coordinator_test.dart` | 无 |
+| `story.next-entry.stable-scene-owner.receives-target-before-async-work` | 下一篇目标在同步阶段交给场景所有者，连续请求使用各自目标，生产回调不走旧通用发送 | Service + recording callback | 🟡 | `test/features/story/application/story_next_entry_test.dart` | 无 |
+| `story.entry.unscoped-legacy.rejects-before-host-and-send` | 默认拒绝旧菜单/场景启动、无身份进度与退出发送，未安装场景 dispatcher 时不发起下一篇 | Service + recording host / sender | 🟡 | 同上 | 无 |
+| `story.next-entry.production.registers-and-relays-current-scene` | 已完成入口后的生产接线先登记新场景并发送 bootstrap；切篇前检查点保存迟到时以原剧情回传，新进度请求仍使用新目标 | Provider + 可控宿主/relay / Repository | 🟡 | `test/features/story/application/story_providers_test.dart` | 无 |
+| `story.catalog.production.menu-relays-each-progress-pair` | 菜单配置就绪时按目录顺序通过内部合同发送每篇完整进度对 | Provider + 可控宿主/relay | 🟡 | 同上 | 无 |
+| `story.catalog-progress.production-callback.captures-menu-and-entered-targets` | 菜单和 Unity 内进入的目标交给目录发送协调层，不调用通用发送 | Service + recording callback | 🟡 | `test/features/story/application/story_next_entry_test.dart` | 无 |
+| `story.catalog.host.pending-request-waits-for-matching-visit` | 未收到宿主身份时保留原任务等待，匹配 visit 建立后继续 | 稳定协调器 + 可控宿主 | 🟡 | `test/features/story/application/story_scene_binding_dispatch_test.dart` | 无 |
+| `story.dispatch.scene-and-catalog.share-platform-slot` | 场景调用未完成时目录发送等待，槽释放后按顺序发送完整进度对 | 稳定协调器 + 可控 relay | 🟡 | 同上 | 无 |
+| `story.dispatch.cancelled-waiter.cannot-send-after-late-slot-release` | visit 结束后迟到的平台结果释放槽，旧目录任务不得发送 | 稳定协调器 + 可控 relay | 🟡 | 同上 | 无 |
+| `story.dispatch.waiting-catalog-rebinds-before-platform-submission` | 等待平台槽时数据绑定替换，尚未提交的任务用新绑定重建一次 | 稳定协调器 + 可控绑定/relay | 🟡 | 同上 | 无 |
+| `story.dispatch.waiter-deadline-rechecked-before-platform-call` | 平台槽等待至原期限后，即使旧调用返回也不能发起新调用 | 稳定协调器 + 可控时钟/relay | 🟡 | 同上 | 无 |
+| `story.dispatch.hung-slot.cancelled-visits-detach-waiters` | 原平台调用持续挂起时，多轮 visit 的取消等待者及时移除，槽仍由原调用持有 | 共享发送槽 + 可控 Future | 🟡 | `test/features/story/application/story_scene_coordinator_test.dart` | 无 |
+| `story.dispatch.catalog-and-32-checkpoints.serialize-platform-calls` | 菜单与 32 个检查点需求同时等待，只允许一个平台调用在途并分别完成进度对 | 稳定协调器 + 可控共享槽/relay | 🟡 | 同上 | 无 |
+| `story.dispatch.binding-replacement-detaches-old-slot-waiter` | 等待平台槽时替换数据绑定，旧等待及时移除，新绑定仍在原期限内等待 | 稳定协调器 + 可控绑定/relay | 🟡 | `test/features/story/application/story_scene_binding_dispatch_test.dart` | 无 |
+| `story.checkpoint-progress.capacity-prunes-deadline-before-timer` | 定时器尚未投递时，以当前时钟同步清除已到期需求并释放额度 | 稳定协调器 + 可控时钟 | 🟡 | 同上 | 无 |
+| `story.checkpoint-progress.capacity-rejection-keeps-checkpoint-write` | 检查点回传无额度时仍执行当前有效账号的保存和上传，不发送进度对 | Service + 可控 Repository | 🟡 | `test/features/story/application/story_next_entry_test.dart` | 无 |
+| `bridge.runtime-loss.requires-matching-entry-incarnation-and-token` | 仅原 entry、incarnation 和宿主 token 匹配时接受 runtime 丢失，旧事件不能作用于已结束 visit | Bridge + 可控宿主握手 | 🟡 | `test/bridges/unity_device/unity_host_visit_lifecycle_test.dart` | 无 |
+| `bridge.runtime-loss.before-handshake.retains-original-host-identity` | 握手前丢失事件按 token 保留，回执确定宿主后才归约匹配事件 | Bridge + 可控宿主握手 | 🟡 | 同上 | 无 |
+| `bridge.terminal.timeout.retains-slot-until-original-call-finishes` | terminal 观察超时后原调用仍占槽，新 visit 拒绝启动；原调用结束只释放槽，不自动启动 | Bridge + fake clock / 可控 terminal | 🟡 | 同上 | 无 |
+| `bridge.lifecycle.resume.expired-pending-entry-stays-closed` | 原入口期限已到而 Timer 尚未投递时，前台事件先结算超时，不开放播放或确认入口 | Bridge + fake clock / 生命周期事件 | 🟡 | `test/bridges/unity_device/unity_communication_coordinator_test.dart` | 无 |
+| `bridge.lifecycle.resume.after-visit-exit-cannot-reopen` | 暂停期间退出后，迟到前台事件不能重建旧 visit、开启播放或发送状态 | Bridge + 生命周期事件 | 🟡 | 同上 | 无 |
+| `story.runtime-loss.releases-only-matching-production-visit` | 不匹配的 incarnation 不释放当前 lease，匹配时只结束原 visit 并通知页面 | Provider + 可控原生宿主 | 🟡 | `test/features/story/application/story_providers_test.dart` | 无 |
+| `story.runtime-loss.cleanup-error.still-notifies-original-visit` | 原 lease 已清除但收尾回调抛错时，仍按原 visit 通知页面，不使页面停留在失效宿主 | Service + 抛错清理回调 | 🟡 | 同上 | 无 |
+| `story.checkpoint-progress.same-visit-cutover-retains-original-target` | 检查点保存挂起期间切篇，上传及回传仍携原剧情目标 | Service + 可控 Repository / 进度发送 fake | 🟡 | `test/features/story/application/story_next_entry_test.dart` | 无 |
+| `story.checkpoint-progress.old-visit-cannot-upload-or-publish` | 检查点保存迟到后原 visit 已变，不上传或回传到新 visit | Service + 可控 Repository / visit | 🟡 | 同上 | 无 |
+| `story.checkpoint-progress.account-switch-cannot-publish-to-new-account` | 切号后旧检查点写入迟到不上传、不发送给新账号 | Service + 可控 Repository / SessionLifecycle | 🟡 | 同上 | 无 |
+| `story.checkpoint-progress.same-account-reentry-rejects-old-work` | 相同账号以新 generation 重新登录后，旧检查点写入迟到不能上传或回传 | Service + 可控 Repository / SessionLifecycle | 🟡 | 同上 | 无 |
+| `story.checkpoint-progress.scene-replacement-retains-visit-task` | 同 visit 场景代次变化不取消独立检查点进度任务，不重复服务端刷新 | 稳定协调器 + 可控数据/relay | 🟡 | `test/features/story/application/story_scene_binding_dispatch_test.dart` | 无 |
+| `story.checkpoint-progress.cutover.completes-original-pair` | 同 visit 切篇期间，已开始的检查点回传继续完成原目标进度对 | 稳定协调器 + 可控 relay | 🟡 | 同上 | 无 |
+| `story.checkpoint-progress.binding-change.stops-partial-pair` | 回传首条在途时绑定失效，不重发首条或补发第二条 | 稳定协调器 + 可控绑定/relay | 🟡 | 同上 | 无 |
+| `story.entry.pending-cutover.waits-for-old-send-and-relays-latest` | 首次入口旧场景发送在途时接受下一篇，等待旧槽释放后只发送最新场景和进度 | 稳定协调器 + 可控 relay | 🟡 | 同上 | 无 |
+| `story.dispatch.scene-rebind.detaches-old-waiter-and-sends-new-snapshot` | 场景等待发送槽时重绑定，旧等待撤销，之后只发送新快照 | 稳定协调器 + 可控绑定/relay | 🟡 | 同上 | 无 |
+| `story.entry.pending-cutover.completes-only-latest-bootstrap` | 首次入口等待期间切篇只发送最新 bootstrap；完成后暂停/恢复保留完成结果，仅同步关闭状态而不重发场景或重启宿主 | Widget + Provider + 模拟宿主/relay | 🟡 | `test/features/story/presentation/story_screen_test.dart` | 无 |
+| `story.scene.fault-return.waits-for-host-and-retains-page` | 已完成菜单切篇登记槽占用时先返回原宿主；拒绝错误 incarnation，匹配终结后显示持久错误且槽未释放时禁止重试 | Widget + Provider + 可控宿主/登记 | 🟡 | 同上 | 无 |
+| `story.checkpoint-progress.capacity-is-bounded-and-released` | 检查点回传需求最多 32 个，额度耗尽拒绝新任务，任务结束后释放额度 | 稳定协调器 | 🟡 | `test/features/story/application/story_scene_binding_dispatch_test.dart` | 无 |
+| `story.checkpoint-progress.concurrent-demands.keep-independent-targets` | 同 visit 不同剧情的检查点需求互不替换，各自发送原目标进度对，退出时统一失效 | 稳定协调器 + 可控 relay | 🟡 | 同上 | 无 |
+| `story.checkpoint-progress.unsubmitted-binding-replacement-builds-once` | 尚未提交的检查点回传最多重绑定一次，并用新绑定构造，未重复刷新 | 稳定协调器 + 可控绑定/relay | 🟡 | 同上 | 无 |
+| `story.next-entry.pending-entry.replaces-scene-with-original-deadline` | 首次入口进行中连续接受下一篇时立即替换场景，沿用原入口期限并使旧任务失效 | Provider + 可控原生宿主 | 🟡 | `test/features/story/application/story_providers_test.dart` | 无 |
+| `story.checkpoint-progress.production-switch.rejects-old-continuation` | 生产 Provider 的检查点保存挂起时退出并切号，迟到结果不上传、不回传给新账号 | Provider + 可控 Repository / SessionLifecycle | 🟡 | 同上 | 无 |
+| `story.entry.failure.interrupts-binding-and-host-observation` | 入口失败立即结束绑定与启动等待，底层初始化迟到不复活入口 | 入口协调器 + 可控异步任务 | 🟡 | `test/features/story/application/story_entry_coordinator_test.dart` | 无 |
+| `story.entry.platform-failure.explicit-retry-uses-new-attempt` | 初始化抛平台异常不显示宿主，显式重试建立新 attempt 并可重新启动 | 入口协调器 + fake clock / 平台失败替身 | 🟡 | 同上 | 无 |
+| `story.scene.dispatch.unknown-progress-stops-and-never-replays` | 进度首条结果未知后保留逐项状态，不补发第二条或重新提交已发消息 | 稳定协调器 + fake Repository/relay | 🟡 | `test/features/story/application/story_scene_coordinator_test.dart` | 无 |
+| `story.scene.dispatch.unknown-entry-is-never-replayed` | 进入命令结果未知后不重发，也不提交后续进度消息 | 稳定协调器 + fake Repository/relay | 🟡 | 同上 | 无 |
+| `story.scene.dispatch.sequence-survives-scene-change` | 同宿主切换场景后 dispatch 序号不重置 | 稳定协调器 + fake Repository/relay | 🟡 | 同上 | 无 |
+| `story.scene.dispatch.sequence-exhaustion-does-not-send` | 序号额度耗尽时拒绝发送，不回绕或调用原生 | 稳定协调器 + fake 序号分配器/relay | 🟡 | 同上 | 无 |
+| `story.scene.registration.timeout-keeps-slot-across-visits` | 登记 2 s 超时后槽保留，跨 visit 拒绝并发登记，迟到结果不自动重试 | 稳定协调器 + fake clock / 可控 Future | 🟡 | 同上 | 无 |
+| `story.scene.registration.deadline-captures-communication-budget` | 登记时固定较早的通信期限，之后通信期限变化不延长观察 | 稳定协调器 + fake clock / 可控 Future | 🟡 | 同上 | 无 |
+| `story.scene.deadline.completed-entry-expires-after-thirty-seconds` | 完成入口后的新场景在接受后 30 s 到期 | 稳定协调器 + fake clock | 🟡 | 同上 | 无 |
+| `story.scene.registration.initial-entry-keeps-original-deadline` | 初次进入等待宿主时沿用原入口期限，登记不另加 2 s | 稳定协调器 + fake clock / 可控 Future | 🟡 | 同上 | 无 |
+| `story.scene.slot.coordinator-rebuild-preserves-inflight-and-generation` | 协调器重建后旧登记仍占共享槽，代次不重置且迟到结果不自动重试 | 稳定协调器 + 共享槽 / 可控 Future | 🟡 | 同上 | 无 |
+| `story.scene.phase.read-binding-replacement-stops-at-platform-submission` | 只读阶段最多更换一次绑定；可能已提交或已提交时不再替换 | 稳定协调器 + 可控 relay | 🟡 | 同上 | 无 |
+| `story.scene.binding.unsubmitted-read-rebuilds-once-with-current-snapshot` | 旧读取挂起时替换绑定，只使用新快照且不重复服务端刷新 | 稳定协调器 + 可控 Repository/relay | 🟡 | `test/features/story/application/story_scene_binding_dispatch_test.dart` | 无 |
+| `story.scene.binding.possible-submission-never-replays-or-completes-pair` | 进入命令可能已提交时绑定替换，不重放进入或继续发送进度 | 稳定协调器 + 可控 relay | 🟡 | 同上 | 无 |
+| `story.scene.binding.second-replacement-fails-without-sending` | 只读阶段第二次绑定替换失败收尾，不提交任何消息 | 稳定协调器 + 可控 Repository | 🟡 | 同上 | 无 |
+| `story.scene.binding.pending-refresh-is-never-repeated-after-rebind` | 旧绑定刷新挂起时替换，刷新不因重建重复 | 稳定协调器 + 可控 Repository | 🟡 | 同上 | 无 |
+| `story.scene.binding.partial-progress-pair-is-never-completed-after-rebind` | 进度首项可能提交后失效，不补发第二项或重发原对 | 稳定协调器 + 可控 relay | 🟡 | 同上 | 无 |
+| `story.catalog.binding.unsubmitted-snapshot-rebinds-once` | 目录进度对尚未提交时最多更换一次绑定并使用新快照 | 稳定协调器 + 可控 Repository/relay | 🟡 | 同上 | 无 |
+| `story.catalog.binding.partial-pair-does-not-replay-after-rebind` | 目录进度首项可能提交后失效，不补发或重发 | 稳定协调器 + 可控 relay | 🟡 | 同上 | 无 |
+| `story.scene.binding.account-switch-never-adopts-new-account` | 旧账号读取未结束时切号，不读取新账号或发送旧任务 | 稳定协调器 + SessionLifecycle / 可控 Repository | 🟡 | 同上 | 无 |
+| `story.scene.identity.host-replacement-invalidates-original-task` | 同 visit 的宿主 entry 改变时立即失效旧任务，迟到登记结果不能复活 | 稳定协调器 + 可控登记 | 🟡 | 同上 | 无 |
+| `story.scene.deadline.pending-requires-original-entry-budget` | 首次未完成入口必须提供原入口期限，不能创建无期限任务 | 稳定协调器 | 🟡 | 同上 | 无 |
+| `story.control.admission.query-precedes-lease-and-cancelled-account-cannot-begin` | 原生只读查询完成前无 lease/terminal 预留；切号后迟到查询不能登记 visit | Lease coordinator + 可控查询 | 🟡 | `test/features/story/application/story_control_lease_coordinator_test.dart` | 无 |
+| `story.control.admission.busy-rejects-before-query` | 场景登记槽繁忙时不查询、不创建 lease | Lease coordinator + 可控槽 | 🟡 | 同上 | 无 |
+| `story.control.admission.preserves-evidence-through-lease-registration` | 先查询再预留和登记，原 incarnation/revision 证据原样交给登记回调 | Lease coordinator + 可控查询 | 🟡 | 同上 | 无 |
+| `story.entry.admission.cancelled-query-cannot-complete-attempt` | 入口取消后迟到的只读准入结果不能继续原 attempt | Entry coordinator + 可控查询 | 🟡 | `test/features/story/application/story_entry_coordinator_test.dart` | 无 |
+| `story.entry.admission.original-deadline-rejects-late-evidence` | 原 120 s 期限到期后不接纳迟到的准入证据 | Entry coordinator + fake clock | 🟡 | 同上 | 无 |
+| `bridge.admission.prequeried-evidence.is-rechecked-at-native-begin` | 原始查询证据原样传给原生 begin；明确拒绝后不发送不存在宿主的终结请求 | MethodChannel fake | 🟡 | `test/core/platform/unity_host_admission_test.dart` | 无 |
+| `bridge.admission.prequery-busy-does-not-submit-begin` | 原只读查询未结束时第二次查询拒绝，不发送 begin | MethodChannel fake + 可控查询 | 🟡 | 同上 | 无 |
+| `story.control.entry.registration-slot-blocks-new-visit` | 登记槽繁忙时在预留 terminal 和开始设备工作前拒绝新 visit | Lease coordinator + 可控登记槽 | 🟡 | `test/features/story/application/story_control_lease_coordinator_test.dart` | 无 |
+| `core.story-dispatch.identity-and-outcome.distinguishes-unknown` | 核对原宿主与操作身份，分别记录 relay、拒绝、退役或回执丢失/身份不匹配的未知结果 | MethodChannel fake | 🟡 | `test/core/platform/story_data_dispatch_test.dart` | 无 |
+| `core.story-dispatch.slot.survives-adapter-replacement` | 平台发送尚未结束时替换适配器实例仍拒绝第二次发送，原请求结束后才释放槽 | MethodChannel fake + 可控 Future | 🟡 | 同上 | 无 |
+| `core.story-dispatch.catalog.carries-scope-and-rejects-enter-scene` | 目录消息携带独立作用域与同一序号身份，拒绝以目录作用域发送进入命令 | MethodChannel fake | 🟡 | 同上 | 无 |
+| `core.story-dispatch.receipt.rejects-every-mismatched-identity` | 逐项替换原生回执的身份字段，均只能记未知、不能记 relay 成功 | MethodChannel fake | 🟡 | 同上 | 无 |
+| `core.story-dispatch.pending-send.does-not-block-terminal` | 数据调用挂起时可独立终结原宿主，旧数据槽仍占用直至实际结束 | MethodChannel fake + 可控 Future | 🟡 | 同上 | 无 |
+| `story.catalog.dispatch.partial-unknown-stops-and-never-replays` | 目录进度对首项结果未知时不补发第二项或重发原对 | 稳定协调器 + 可控 relay | 🟡 | `test/features/story/application/story_scene_coordinator_test.dart` | 无 |
+| `story.catalog.dispatch.shares-sequence-with-scene` | 场景与目录发送使用同一递增序号分配器 | 稳定协调器 + 可控 relay | 🟡 | 同上 | 无 |
+| `story.data-bridge.scene.superseded-build-sends-nothing` | 数据读取期间场景失效时不返回旧数据或发送消息 | 数据服务 + 可控 Repository | 🟡 | `test/features/story/application/story_data_bridge_service_test.dart` | 无 |
+| `story.data-bridge.scene.builds-immutable-bootstrap-without-sending` | 构造不可变场景与进度数据，不直接发送消息 | 数据服务 + fake Repository | 🟡 | 同上 | 无 |
+| `story.entry.gate-rebuild.reads-current-service` | Gate 的认证刷新期间触发可控 Storage Provider 状态重建，断言入口调用当前 service 一次，lease 仍处于 entering；此测试使用替身，不覆盖真实 Auth/Storage 切换。 | Widget + Provider 重建替身 | ✅ | `test/features/story/presentation/story_screen_test.dart` | 无 |
+| `story.entry.gate-account-change.cancels-original-attempt` | Gate 期间账号 generation 改变时，不取得 lease 或调用宿主。 | Widget + SessionLifecycle | ✅ | 同上 | 无 |
+| `story.entry.disposed-service.reports-cancellation` | 已销毁 service 的菜单与直达入口均返回 cancelled。 | Service | ✅ | 同上 | 无 |
+| `story.entry.in-flight-invalidation.reports-cancellation` | 初始化等待中 service 销毁，完成后返回 cancelled 且不调用 show。 | Service + 可控 Future | ✅ | 同上 | 无 |
+| `story.entry.init-failure.reports-failure` | 引擎初始化异常返回 failed 和错误信息。 | Service | ✅ | 同上 | 无 |
+| `story.entry.verification-rebuild.shows-current-host` | 已验证真实 Gate→VerificationGuard→AuthNotifier→UserStorageNotifier 链路在同账号强制切换真实可控存储后，旧 service 被销毁、新实例按原身份发起一次宿主显示请求；使用 fake AuthRepository 和 mock MethodChannel。原生前台/桥 ready 证据及最终退出 loading 仍待后续阶段验证。 | Feature flow / Widget + ProviderContainer + fake AuthRepository + mock MethodChannel | 🟡 | `test/features/story/presentation/story_screen_test.dart` | 无 |
+| `story.entry.post-gate-rebuild.uses-current-binding` | Gate 放行后、数据解析前再次重建，菜单入口使用最新绑定，直达入口发送当前账号和原目标的 bootstrap；无旧实例调用 | Widget + 可控 Gate/存储 + recording sender | ⬜ | 同上 | 无 |
+| `story.entry.direct-route.enforces-current-gate` | 直接访问 Story 路由仍执行强制远端认证和设备历史；拒绝/取消时不初始化、不显示、不取得 lease。路由外已预检查也不能绕过路由内检查 | Widget + fake HTTP / Gate + recording host | ⬜ | 同上 | 无 |
+| `story.entry.silent-skip.never-marks-shown` | 旧数据服务失效或显示返回 cancelled/failed 时，即使握手已成功、异步方法正常结束，也不 markUnityShown/confirmShown，不设置页面成功态，并收尾原 lease；show 正常回执仅视为请求接受，不替代生命周期确认 | Widget + 可控服务结果/宿主 | ⬜ | 同上 | 无 |
+| `story.entry.launch-accepted.keeps-presentation-pending` | showUnityVisit 正常返回，但尚无匹配生命周期/ready 事件时，仍处启动等待，不 markUnityShown/confirmShown、不更新 Unity 覆盖投影或报告入口完成；120 s 到期按缺失宿主阶段失败 | Widget + mock MethodChannel / controllable lifecycle / fake clock | ⬜ | 同上 | 无 |
+| `story.entry.gate-disposal.cancels-before-launch` | 等待远端认证时卸载页面，迟到结果不取得租约或发起宿主请求。 | Widget + 可控认证 Future | ✅ | 同上 | 无 |
+| `story.entry.device-history-disposal.cancels-before-launch` | 等待设备历史时卸载页面，迟到异常不读取已销毁页面的 WidgetRef、不发起宿主请求。 | Widget + 可控设备历史 Future | ✅ | 同上 | 无 |
+| `story.entry.route-disposal.cancels-before-launch` | 分别挂起 post-frame 启动、实名认证与设备历史，卸载页面后完成旧等待；不得继续读取 WidgetRef、显示 Unity、更新页面或弹 Toast | Widget + 可控 Future | ⬜ | 同上 | 无 |
+| `story.entry.background-gate.defers-unity-launch` | 后台 Gate 放行不取得 lease 或启动宿主，恢复前台后启动一次 | Widget + controllable Gate / app lifecycle | 🟡 | 同上 | 无 |
+| `story.entry.background-gate.stale-attempt-never-starts` | 后台 Gate 放行后切号或卸载页面，再恢复前台不能取得 lease 或初始化宿主 | Widget + 可控 Gate / SessionLifecycle | 🟡 | 同上 | 无 |
+| `story.scene.failure-return.shows-persistent-flutter-error` | Unity 覆盖阶段发生登记超时/槽忙，保持 faultReturning；只有匹配宿主返回完成且 Flutter 前台可呈现后才在保留的 Story 路由展示持久失败文字及返回/重试，不依赖 Unity 错误消息或后台 Toast。terminal Future 正常结束但宿主 returning/unknown 不能误报错误已展示 | Widget + controllable host visibility/termination / registration | ⬜ | 同上 | 无 |
+| `story.scene.fault-return.waits-for-exact-ended-and-free-registration` | 登记槽挂起时独立终结原宿主；匹配 ended 与槽释放后才查询准入，重试期间切号及迟到准入结果不能恢复旧错误 | 稳定协调器 + 可控 terminal / registration / admission | 🟡 | `test/features/story/application/story_scene_fault_coordinator_test.dart` | 无 |
+| `story.scene.fault-view.retry-follows-eligibility-and-back-remains-available` | 故障视图持久显示提示；重试随资格禁用，返回始终可用 | Widget | 🟡 | `test/features/story/presentation/story_scene_fault_view_test.dart` | 无 |
+| `story.scene.failure-return.disables-retry-until-recovered` | 返回 Flutter 后旧登记请求仍挂起，重试禁用且返回可用；新菜单/直达入口也不得创建宿主。旧请求结束与宿主准入恢复只更新按钮资格，不自动重进；点击后重新 Gate/原子准入再尝试原目标，条件变化时继续留在错误页 | Widget + controllable registration/terminal/probe / recording launch | ⬜ | 同上 | 无 |
+| `story.scene.failure-return.preserves-route-on-native-exit` | sceneChangeFailed 与 requestExit、dispose、终结回执交错时，故障返回不立即 pop 掉失败页，不重复返回；用户已移除路由则只保存同账号单份错误、不重建路由，切号或新 attempt 后旧结果不得覆盖当前 UI | Widget + controllable native events / router / SessionLifecycle | ⬜ | 同上 | 无 |
+| `story.entry.retry.rechecks-eligibility` | 初始化失败后释放租约并显示重试；重试再次检查认证和设备历史，在原账号代次下只发起一次宿主请求，等待生命周期证据。 | Widget + 可恢复初始化/Gate | ✅ | 同上 | 无 |
+| `story.entry.identity.account-reentry-revokes-old-attempt` | 账号 A→B→A 时原入口句柄同步失效，不能因相同 userId 再次变为有效。 | Service + SessionLifecycle | ✅ | `test/features/story/application/story_entry_coordinator_test.dart` | 无 |
+| `story.entry.deadline.accepts-only-original-budget` | Gate 放行时记录一次 120 s 绝对期限，再次接受不续期，时钟到期时句柄校验失效；尚不证明实际宿主/挂起 Future 受该期限约束。 | Service + 可控单调时钟 | ✅ | 同上 | 无 |
+| `story.entry.binding.replacement-revokes-original-service` | 登记新绑定时撤销旧绑定，旧绑定迟到撤销不影响新绑定。 | Service + SessionLifecycle | ✅ | 同上 | 无 |
+| `story.entry.identity.supersession-cancels-prior-attempt` | 新入口使旧句柄失效，旧句柄迟到取消不影响新句柄。 | Service + SessionLifecycle | ✅ | 同上 | 无 |
+| `story.entry.startup-timeout.ignores-late-initialization` | 初始化超过原入口期限后返回失败，迟到结果不得发起 show。 | Service + fake clock / 可控初始化 | ✅ | `test/features/story/application/story_entry_coordinator_test.dart` | 无 |
+| `story.entry.session-change.cancels-pending-startup` | 初始化等待期间切号，原入口取消，迟到完成不发起 show。 | Service + SessionLifecycle | ✅ | 同上 | 无 |
+| `story.entry.visit-change.rejects-late-startup` | 原 visit 失效后，迟到初始化不能调用宿主。 | Service + 可控 visit | ✅ | 同上 | 无 |
+| `story.entry.launch-accepted.deadline-remains-active` | 缺少宿主证据时，入口期限继续计时并在相等时到期。 | Service + fake clock | ✅ | 同上 | 无 |
+| `story.entry.deadline.propagates-to-bridge` | 提供的绝对启动期限被 Bridge 沿用，同 visit 重复登记不续期。 | Bridge + 可控期限 | ✅ | 同上 | 无 |
+| `story.entry.direct-scene.waits-for-host-evidence` | 启动请求接受时保留直达意向，不提前提交场景消息。 | Service + recording sender | ✅ | 同上 | 无 |
+| `story.entry.binding-ready.starts-single-visit` | 存储 loading 时不创建 lease，绑定就绪后仅启动一次。 | Widget + 可控存储 | ✅ | `test/features/story/presentation/story_screen_test.dart` | 无 |
+| `story.entry.show-rebuild.retains-original-visit` | show Future 挂起时替换同账号数据服务，保留原 visit 且只调用一次 show；此替身测试不证明原生前台。 | Widget + 可控 show / 存储 | ✅ | 同上 | 无 |
+| `story.entry.init-rebuild.preserves-single-visit` | 初始化等待中重建数据服务，仅执行一次初始化、暂停和 show，保留原 lease；尚未覆盖真实宿主握手及 Bridge 进入意向。 | Widget + 可控初始化 / 存储 | 🟡 | `test/features/story/presentation/story_screen_test.dart` | 无 |
+| `story.entry.show-rebuild.accepts-only-host-confirmation` | 分别在握手和显示等待阶段替换数据绑定；保留原 entryOperationId、host token、期限，仅采用身份匹配的生命周期确认，正常 show 回执不代替 presented，service 重建不导致重复 show | Service + controllable host/clock | ⬜ | `test/features/story/application/story_entry_coordinator_test.dart` | 无 |
+| `story.entry.presentation.confirms-lifecycle-only` | 当前 hostPresented=true 才标记 markUnityShown/confirmShown 和宿主覆盖投影；bridgeReady 尚缺失时仍等待通信，不报告菜单/直达完成，不宣称像素或场景已显示 | Service + controllable host lifecycle / recording callbacks | ⬜ | 同上 | 无 |
+| `story.entry.bridge-ready.requires-current-host-facts` | 独立组合 presented、unityReady 证据和 relay 可用性，任何一项缺失都不能发布 bridgeReady；原始 unityReady 或乐观 canRelay=true 而无生命周期证据不能放行。设备是否 ready 不作为 Story 桥成功的替代条件 | Service + mock internal host snapshots / ingress | ⬜ | 同上 | 无 |
+| `story.entry.lifecycle-events.reject-stale-revisions` | presented/ready 早于握手、accepted 晚到、重复事件、pause 后旧 true 迟到及旧 visit 事件交错；只采纳匹配身份的最新 revision，早到快照经握手校验后使用，迟到 accepted 不降级、旧 presented 不复活 | Service + controllable host snapshots / fake clock | ⬜ | 同上 | 无 |
+| `story.entry.business-readiness.remains-unproven` | hostPresented、bridgeReady、初始化关闭同步均成立时菜单可完成；直达还须匹配本次 bootstrap 的全部 relay 证据，调用/queued 回执不足。无 Unity 业务/热更完成合同时不设置 businessReady，不因缺少消费 ACK 无限等待，也不把 storyEntered/relay 当成场景已渲染证明 | Service + recording entry milestones / fake clock | ⬜ | 同上 | 无 |
+| `story.entry.concurrent-launch.shares-current-attempt` | 同一入口句柄重复启动复用同一 Future，初始化和 show 各一次；完整 Gate/lease 与跨入口竞态仍待覆盖。 | Service + 可控 Future | 🟡 | `test/features/story/application/story_entry_coordinator_test.dart` | 无 |
+| `story.entry.account-change.cancels-original-attempt` | Gate 或初始化等待时 A→B、A→B→A、同 userId 新 generation 均终止原入口；不得拼接旧认证与新设备历史，不沿新账号自动继续，旧清理不影响新 visit | Service + SessionLifecycle + controllable Gate/host | ⬜ | 同上 | 无 |
+| `story.entry.binding-wait.is-bounded` | 可控时钟推进到 120 s 前及相等时验证绑定等待和超时；迟到绑定不恢复旧结果。无 lease 时等待及就绪后启动另见 `story.entry.binding-ready.starts-single-visit`。 | Service + fake clock / binding stream | 🟡 | 同上 | 无 |
+| `story.entry.rebinding.preserves-original-deadlines` | Gate 放行时建立唯一 120 s entryDeadline；数据等待先消耗预算，后续 Bridge/host startup 使用同一绝对期限，绑定替换、握手/显示/ready 通知均不续期，相等算到期；不改变通信请求槽占用 | Service + fake clock / host / binding stream | ⬜ | 同上 | 无 |
+| `story.entry.cold-start.shares-single-entry-budget` | 数据准备先用 8 s，再完成耗时引擎初始化/握手/显示与直达 bootstrap，总计在 120 s 内成功；冷启动/模拟热更超过原 30 s（例如总计 45 s）仍可成功，不在 10 s/30 s 提前失败，到原 120 s 相等及之后即拒绝。断言 host 收到剩余预算而非另开 120 s | Service + shared fake clock / controllable initialization/host/data | ⬜ | 同上 | 无 |
+| `story.entry.phase-timeout.classifies-pending-work` | 分别挂起数据、presented、bridgeReady、初始化关闭同步和直达 bootstrap，在原期限结算对应失败；纯数据超时不报设备断连，多个未完成阶段只终结入口一次。hostPresented 不误取消桥 startup 观察，host ready 不误取消直达 bootstrap 观察，不将未知业务/热更进度猜作超时原因 | Service + fake clock / recording phase outcomes | ⬜ | 同上 | 无 |
+| `story.entry.stage-observation.never-extends-entry-budget` | 在 entryDeadline 前才取得 token/提交状态时，ACK/relay 的 2 s 观察不能延长未完成的入口；入口已超时仍发起原身份退出清理，并从首次终结调用独立观察 2 s，旧显示/ACK 迟到不能恢复入口 | Service + fake clock / controllable host/state/cleanup | ⬜ | 同上 | 无 |
+| `story.entry.rebinding.exhausts-single-retry` | 尚未发送的只读 payload 第一次绑定失效可在原 attempt/visit 下重建一次；第二次失效明确失败，不递归重启、不重复已完成副作用、不重新取得 lease | Service + controllable data bindings | ⬜ | 同上 | 无 |
+| `story.entry.platform-failure.cleans-original-visit` | 初始化或显示抛 PlatformException/MissingPluginException、显示明确拒绝时，返回 failed 并结束等待；按原身份释放/取消，后续显式重试可成功 | Service + recording failing/recoverable platform port | ⬜ | 同上 | 无 |
+| `story.entry.visible-rebuild.preserves-current-story` | 菜单/直达进入完成后重建数据服务，保留当前剧情、visit、显示事实及进度去重状态，不重跑 show/enterScene、不释放 lease、不重建播放意向；后续数据使用新绑定 | Service + recording host / data adapter | ⬜ | 同上 | 无 |
+| `story.entry.late-show.cannot-reopen-after-exit` | 入口取消后显示迟到成功，或旧失败 cleanup 与新进入交错，只收尾原 token/entryOperationId；不设置旧页面可见，不隐藏/释放新 visit | Service + controllable host/cleanup + SessionLifecycle | ⬜ | 同上 | 无 |
+| `story.entry.no-storage.exit-still-completes` | 无有效数据 service 时 Flutter 返回仍结束原 visit、释放原 lease、执行适用协议收尾；重复取消幂等。cleanup 抛错结束后只释放请求槽，仍须独立确认旧宿主已终结且通过原生原子准入，不能凭槽空闲启动；本地退出不因原生未知而挂起 | Service + failing cleanup / recording host | ⬜ | 同上 | 无 |
+| `story.entry.bootstrap-failure.never-reports-complete` | 直达剧情已显示但数据读取、bootstrap 发送失败/未知时，不报告直达成功；收尾该次进入并返回可重试错误，不能反复自动显示或重发场景 | Service + controllable sender/Repository | ⬜ | 同上 | 无 |
+| `story.entry.bootstrap-return.keeps-dispatch-unconfirmed` | 通用 sendToUnity 正常返回、捕获平台异常后返回或原生无 active visit 丢弃后返回，均不设置 bootstrapRelayed；queued 也只记录入队，原 deadline 未见 relay 证据则 dispatchUnknown 并收尾，不自动重发 enterScene | Output contract + controllable void/typed sender / fake clock | ⬜ | 同上 | 无 |
+| `story.entry.bootstrap-relay.requires-every-current-message` | 所有必要消息的 relay 证据均匹配当前 entry/host/scene/dispatchOperationId 才完成直达 Bridge 进入；部分成功、失败、旧任务或迟到证据都不足，不据此宣称 Unity 已应用数据 | Output contract + controllable per-message receipts | ⬜ | 同上 | 无 |
+| `story.scene.acceptance.registers-generation-before-data-work` | 同步接受 C 即推进稳定层代次、使 B 本地失效，并在等待 C 进度/checkpoints 前发起原宿主代次登记；token 未得时只保留最新待登记代次，获 token 后先登记再发场景数据，原期限不刷新 | Service + recording host registration / controllable data | ⬜ | 同上 | 无 |
+| `story.scene.registration.requires-current-ack-before-dispatch` | C 的登记确认未到、失败或身份/代次不匹配时不发 C payload；D 已接受后 C 确认迟到不放行 C。C 失败也不恢复 B，storage/service 重建不清零代次，同 storyId 重新进入也递增 | Service + controllable generation receipts / binding stream | ⬜ | 同上 | 无 |
+| `story.scene.registration-timeout.uses-post-entry-ack-budget` | 首次入口早已 completed、原 entryDeadline 已过期且无活跃通信阶段，再接受 C；登记从实际调用起使用独立 2 s 观察，不因旧入口期限立即失败，也不无限等待。分别验证 2 s 前、相等/之后回执，只在有效确认后发 C payload | Service + shared fake clock / controllable registration | ⬜ | 同上 | 无 |
+| `story.scene.registration-timeout.caps-active-phase-budget` | 首次入口 pending 时继承原冷启动剩余期限，不新增独立 2 s 限制；入口 completed 后若另有有效通信阶段，登记取其 deadline、实际调用+2 s、sceneDeadline 的最小值，首次固定后不续期。已完成历史阶段不参与求最小值 | Service + fake clock / controllable communication phases | ⬜ | 同上 | 无 |
+| `story.scene.change-budget.covers-registration-and-bootstrap` | 已完成入口后接受 C 起算场景任务总预算 30 s，覆盖登记、数据和本次 bootstrap relay；重复通知、重绑定及 pause 不续期。不重开宿主 startup/Gate/show，接受独立 D 只建立 D 的任务预算、不刷新在途请求观察 | Service + fake clock / recording host/data ports | ⬜ | 同上 | 无 |
+| `story.scene.registration-timeout.initiates-visible-failure-return` | C 登记超时记 sceneRegistrationUnknown，不发 C/回放 B，取消意向、关闭输出并释放原 visit/lease，通过独立 terminal 路径请求返回 Flutter；只保留历史 completed 记录，不保留活动宿主等待 Unity 内重试。迟到确认不复活原任务，也不谎报已回滚 Unity | Service + controllable registration / recording terminal+visit state | ⬜ | 同上 | 无 |
+| `story.scene.registration-slot.rejects-while-original-is-pending` | 旧登记未结束时不发并行登记/积累队列，当前宿主出现 sceneRegistrationBusy 触发一次故障返回；新的 Story 入口也在原生 begin 前拒绝。原调用结束只释放原槽/更新恢复资格，不自动启动已失败场景 | Service + controllable platform Future / fake clock | ⬜ | 同上 | 无 |
+| `story.scene.failure-return.bypasses-hung-registration-wait` | 登记 Future 永不完成但 terminal/原生 UI 仍响应时，故障返回立即使用本 visit 预留的独立 terminal 额度，不等待登记结果；exitScene 无法 relay 时仍执行窗口返回，登记槽继续占用、不自动释放或重发 | Service + permanently pending registration / recording terminal host | ⬜ | 同上 | 无 |
+| `story.scene.failure-return.keeps-unknown-visibility-honest` | terminal/UI 返回也挂起时，2 s 后只记录 faultReturnUnknown，不宣称 Flutter 错误已可见、不丢在途槽、不循环 finish；原生后来返回且 app 前台才展示一份错误，原登记迟到不能重新发 C 或关闭新 visit | Service + controllable registration/terminal/lifecycle / fake clock | ⬜ | 同上 | 无 |
+| `story.scene.supersession.distinguishes-inflight-platform-call` | C 在 Dart 接受后尚未提交平台的 B 被本地拦截；B 已发平台调用但原生尚未知 C 时保留在途事实，不假装已撤回。模拟原生确认 C 后 B 才到达得到 stale，不能仅凭 dispatchOperationId 不同放行 | Service + controllable platform scheduling / native contract fake | ⬜ | 同上 | 无 |
+| `story.entry.submitted-scene.never-replays-on-rebuild` | enterScene 已提交且发送 Future 未返回时数据重建，旧任务不补附带进度，不自动重发 enterScene；明确结果未知并按入口失败收尾，不能假设原生已撤回 | Output contract + controllable sender | ⬜ | 同上 | 无 |
+| `story.exit.terminal-intent.preserves-notify-before-host-close` | Flutter 主动退出在数据 service 缺失时仍同步关闭本地播放并立即登记 Device 释放；lease 回调与路由退出合并到原身份的一次宿主终结操作，不先触发独立 host.end/cancel 再尝试通用 exitScene。仅验证 Flutter 接线顺序，不冒充原生 relay 证明 | Service + recording terminal host / release ports | ⬜ | 同上 | 无 |
+| `story.exit.terminal-result.distinguishes-notification-outcome` | 区分原宿主 relayed、未 ready skipped、relay failed、旧身份 stale 和回执未知；普通 sendToUnity 正常返回不标成通知成功，通知失败仍完成本地清理；原生 requestExit 不请求回发 | Service + controllable terminal host / fake clock | ⬜ | 同上 | 无 |
+| `story.exit.terminal-timeout.keeps-old-identity` | 终结回执挂起超过独立 2 s 后结束页面等待并记录未知，原槽保留，不重发无身份 exitScene；新进入立即 hostExitChannelBusy。旧请求真实结束后只释放原槽，不自动启动已拒绝请求；用户重试成功后，旧重复 callback 不能释放/隐藏新 visit | Service + controllable terminal host / fake clock | ⬜ | 同上 | 无 |
+| `story.dispatch.identity.preserves-sequence-on-duplicate` | 同一操作重复登记沿用原 dispatchSequence 和不可变 payload，不能在结果未知时换 ID/序号重试；scene/catalog 共用宿主单调序号，service/场景重建不重置，独立新业务请求才取得新序号 | Service + recording host / rebuildable data binding | ⬜ | 同上 | 无 |
+| `story.dispatch.retired-result.never-triggers-replay` | 原生返回 stale/previousOutcome=unknown 或摘要不足时，不将其当作从未执行/发送成功，也不自动重建旧任务；旧 terminal 结果丢失同样不重发 exitScene，新 visit 不受旧结果影响 | Service + typed host results / fake clock | ⬜ | 同上 | 无 |
+| `story.dispatch.request-slots.remain-bounded-after-timeout` | 分别挂起数据与 terminal 平台请求，跨 service 重建发起大量请求并推进超时；两类未完成平台请求各最多 1 个，场景和菜单各保留有效最新任务，检查点需求最多 32 个；terminal 占槽时不创建新原生 visit，迟到返回只释放原槽 | Service + controllable platform futures / fake clock | ⬜ | 同上 | 无 |
+| `story.entry.terminal-busy.rejects-before-native-admission` | 旧 terminal 永不完成、仅 2 s 观察超时；新菜单/直达/路由入口均立即返回 hostExitChannelBusy，不取得新 lease、不 begin/show，不排队等待或增加 terminal 槽。本地已退出结果不冒充原窗口已隐藏 | Service + controllable terminal Future / recording host+lease / fake clock | ⬜ | 同上 | 无 |
+| `story.entry.terminal-reservation.excludes-late-old-cleanup` | 同步准入检查并为新 visit 预留退出额度后，迟到旧 dispose/重复 requestExit 不得占用该额度；当前 visit 的首次退出把预留转为唯一 terminal 请求，重复退出不再提交。检查/预留之间不插入异步窗口 | Service + reentrant cleanup / recording admission and terminal ports | ⬜ | 同上 | 无 |
+| `story.entry.finished-cleanup-error.permits-explicit-retry` | cleanup 抛错且 Future 已结束只释放原槽；另由匹配原生状态确认旧宿主 ended/可准入后，显式重试重新 Gate 并通过原子 begin 才能进入。保留通知失败/未知事实，不能将槽释放作为窗口关闭证据 | Service + failing terminal host / native state probe / recording Gate | ⬜ | 同上 | 无 |
+| `story.entry.cleanup-ended.requires-native-vacancy` | terminal Future 抛错结束，但原生分别为 active、pending、returning、unknown，均不允许启动新宿主；canRelay=false、pause、Registry 无 active 但返回尚未完成也不能冒充 ended，不分配新 token 或发送 show | Service + controllable terminal result / host admission snapshots | ⬜ | 同上 | 无 |
+| `story.entry.notification-result.separates-host-termination` | exitScene 通知失败但匹配宿主 ended 且原子准入通过时可进入；通知 relayed 但宿主返回未知时拒绝。断言通知、请求结束与宿主终结三个状态分别保留，不互相推断 | Service + typed terminal/admission results | ⬜ | 同上 | 无 |
+| `story.entry.native-probe.bounds-unknown-host-wait` | 通道错误后状态核验使用单个只读槽，实际调用起 2 s 与入口剩余预算先到者结束；挂起不并行追加/轮询，超时不发 begin，不自动重试 terminal，迟到空闲证明不自动启动已拒绝入口 | Service + controllable native state probe / fake clock | ⬜ | 同上 | 无 |
+| `story.entry.vacancy-race.compensates-rejected-begin` | 查询显示空闲后原生状态改变，begin 按 admissionRevision/当前成员关系拒绝；本地预留/已登记 lease 精确收尾，无 entering 残留、不发不存在宿主的 exitScene。begin 结果未知时仍保留终结责任，不给后续入口放行 | Service + controllable probe/begin / recording lease+terminal ports | ⬜ | 同上 | 无 |
+| `story.entry.late-terminal-result.never-autolaunches-rejected-entry` | terminal 占槽期间拒绝多次新进入；旧 Future 后来成功/失败释放槽，不回放任何被拒绝入口。只有新的用户请求可重新进入，旧身份结果不能影响它的 terminal 预留 | Service + controllable terminal host / recording launch calls | ⬜ | 同上 | 无 |
+| `story.entry.pending-host-cancel.retains-exit-responsibility` | 已预留退出额度但尚未发任何原生调用时取消可直接归还；begin/握手已在途时取消必须沿原身份提交一次 terminal，未收敛期间拒绝新宿主，不能借“尚未显示”跳过清理 | Service + controllable begin/handshake/terminal / recording admission | ⬜ | 同上 | 无 |
+| `story.entry.pause.preserves-absolute-entry-deadline` | pending 入口在第 8 s pause，多次暂停/恢复均不改变 Gate 放行起的原 120 s；后台到期后只终结一次原 visit/lease。暂停 Timer 投递但推进统一时钟，恢复时先结算超时再处理迟到 presented/ready，不能成功续期 | Service + fake clock / controllable lifecycle | ⬜ | 同上 | 无 |
+| `story.entry.resume.continues-only-unsubmitted-steps` | pending 在原预算内恢复同宿主，仅继续从未发起的步骤及未平台提交的有效 bootstrap；不重复 acquire/begin/握手/初始化/show，不自动补发部分或未知 bootstrap，恢复不能重新建立已取消的播放意向 | Service + recording host/data/lease / fake clock | ⬜ | 同上 | 无 |
+| `story.entry.completed-pause.preserves-success-and-lease` | 完成菜单/直达进入后 pause，撤销当前 presented/canRelay 但保留 completed、原 visit/lease/token、当前剧情和水位；原 entryDeadline 在后台经过不误报入口失败，不发 exitScene、不 pop 页面、不重复释放 | Service + recording host/lease / fake clock | ⬜ | 同上 | 无 |
+| `story.entry.completed-resume.resyncs-without-reentry` | 原 runtime 有效的同宿主恢复，只同步最新关闭状态；不重新 Gate/acquire/show/enterScene/完整进度对，markUnityShown/confirmShown 仍只有首次节点。通信门槛恢复不自动恢复 enabled 或重放 pause 前正值，后续有效 true 仍可按既有协议开启 | Service + lifecycle/availability fake / recording sender | ⬜ | 同上 | 无 |
+| `story.entry.resume-recovery.keeps-single-budget` | completed 后首次有效前台恢复启动一次 recovery 预算，重复 pause/resume/ready 不续期；旧在途槽/停止期限不重置。恢复到期仅记录当前通信失败并关闭输出，不覆盖 completed、不自动重开周期；显式恢复请求才可开始后续周期 | Service + shared fake clock / controllable state transport | ⬜ | 同上 | 无 |
+| `story.entry.paused-exit.rejects-late-resume` | pause 中发生登出、原生 requestExit、路由退出或原宿主/runtime 明确失效，按原身份终结；随后 presented/ready/新 runtime 回调不复活旧 visit，不把普通 pause/stop 误作 runtime 销毁 | Service + SessionLifecycle / classified host events | ⬜ | 同上 | 无 |
+| `bridge.host-presentation.early-event-beats-older-snapshot` | 握手前状态按 token 保存；匹配早到事件不被较旧快照覆盖，pause 后旧 revision 不恢复前台。 | Bridge + 可控握手 / 状态事件 | ✅ | `test/bridges/unity_device/unity_host_presentation_test.dart` | 无 |
+| `bridge.host-presentation.relay-does-not-imply-readiness` | 提前到达的 relay 证据不单独建立宿主前台或桥 ready，匹配状态后再归约。 | Bridge + 可控状态 / relay | ✅ | 同上 | 无 |
+| `bridge.host-presentation.optimistic-ready-is-not-evidence` | 旧协议乐观 canRelay、错误 token 及无前台的 canRelay 均不能放行。 | Bridge + 可控握手 / 状态事件 | ✅ | 同上 | 无 |
+| `bridge.terminal.route-exit.notifies-only-once-after-presentation` | 已显示宿主路由退出只提交一次原身份 terminal，并区分通知与窗口状态。 | Bridge + 可控 terminal | ✅ | `test/bridges/unity_device/unity_terminal_test.dart` | 无 |
+| `bridge.terminal.failed-request.releases-only-platform-slot` | terminal 抛错结束后释放请求槽，结果仍为宿主状态未知。 | Bridge + 失败的 terminal | ✅ | 同上 | 无 |
+| `bridge.terminal.pending.blocks-next-reservation-until-settled` | terminal 超时及生命周期对象重建后仍占槽，实际结束后才允许新预留。 | Bridge + 可控 terminal / fake clock | ✅ | 同上 | 无 |
+| `bridge.terminal.late-failure.never-replays-rejected-entries` | terminal 超时后多次准入均拒绝，迟到失败仅释放原槽并保留未知结果，不自动重放入口。 | Bridge + 可控 terminal / fake clock | ✅ | 同上 | 无 |
+| `bridge.terminal.finish.preserves-original-host-identity` | finish 传递原 Registry、entry、token、通知决定及原因，并独立解析窗口状态。 | MethodChannel + 模拟宿主 | ✅ | `test/core/platform/unity_host_admission_test.dart` | 无 |
+| `bridge.terminal.pending-begin.finishes-without-token` | 握手在途时以原 entry 终结，迟到握手不能显示旧宿主。 | MethodChannel + 可控握手 | ✅ | 同上 | 无 |
+| `bridge.terminal.failed-finish.requires-new-idle-proof` | 终结抛错后原生状态为 occupied、returning 或 unknown 时拒绝新的 begin；只有另行查询到 idle 才继续尝试。 | MethodChannel + 模拟宿主 | ✅ | 同上 | 无 |
+| `bridge.admission.stale-snapshot.rejects-native-begin` | 查询后原子 begin 拒绝过期快照，不发起 show。 | MethodChannel + 模拟宿主 | ✅ | 同上 | 无 |
+| `story.entry.terminal-busy.rejects-before-lease` | 生产 Provider 接线在 terminal 在途时拒绝新 lease，完成后等待显式重试。 | Provider + 可控 terminal | ✅ | `test/features/story/application/story_providers_test.dart` | 无 |
+| `story.entry.host-presentation.projects-only-current-revision` | 使用生产 Provider 接线，show 回执不标记前台；只有当前 token 和 revision 更新 lease 与可见性，旧状态不能恢复。 | Provider + 模拟宿主 | ✅ | `test/features/story/application/story_providers_test.dart` | 无 |
+| `story.entry.menu-readiness.requires-closed-relay` | 菜单入口等待匹配 presented、bridgeReady 和初始关闭 relay，任一条件不足不完成。 | Provider + 模拟宿主 / relay | ✅ | 同上 | 无 |
+| `story.entry.host-rebuild.preserves-single-visit` | 真实用户存储在握手和 show 挂起时分别强制重建；Dart Provider、Bridge 和模拟宿主保留同一 visit、入口身份和期限，握手与 show 各一次。 | Provider + 可控存储 / 模拟宿主 | ✅ | `test/features/story/application/story_providers_test.dart` | 无 |
+| `story.entry.new-attempt.rejects-unreleased-visit` | 旧 lease 尚未释放时新入口不能复用，释放后新入口使用新 visit。 | Provider + 模拟宿主 | ✅ | 同上 | 无 |
+| `story.entry.late-show.preserves-new-visit` | 旧 show 迟到成功时，新 visit 不被释放或取消。 | Provider + 可控宿主 Future | ✅ | 同上 | 无 |
+| `story.entry.late-show-failure.preserves-new-visit` | 旧 show 迟到失败时，清理仅针对旧入口，不影响新 visit。 | Provider + 可控宿主 Future | ✅ | 同上 | 无 |
+| `story.entry.late-handshake.preserves-new-visit` | 旧握手在新 visit 建立后返回时不能发起旧 show 或取消新入口。 | Provider + 可控宿主 Future | ✅ | 同上 | 无 |
+| `story.entry.host-budget.covers-storage-handshake-show` | 手动推进单调时钟模拟数据等待 8 s、45 s 握手及 show，沿用原 120 s；不驱动 Timer 回调，不覆盖 2 s ACK 交错。回执只证明启动请求接受，直达数据不提前发送。 | Provider + 可控单调时钟 / 模拟宿主 | ✅ | 同上 | 无 |
+| `story.entry.show-deadline.rejects-late-acceptance` | show 回执在原期限前、相等及之后到达时，分别只接受期限前回执。 | Provider + 可控单调时钟 / 模拟宿主 | ✅ | 同上 | 无 |
+| `story.entry.handshake-deadline.rejects-late-reservation` | 握手回执在原期限前、相等及之后到达时，过期回执不能发起 show。 | Provider + 可控单调时钟 / 模拟宿主 | ✅ | 同上 | 无 |
+| `story.entry.binding-change.preserves-stable-coordinators` | 同账号 force storage 重建真实带动数据库、Repository、数据服务替换；旧绑定失效、常驻入口/入站/lease 协调器实例不变，底层握手与租约次数不增加 | Provider + controllable UserStorage + recording host | ⬜ | `test/features/story/application/story_providers_test.dart` | 无 |
+| `story.entry.binding-unavailable.rejects-stale-storage` | 连续覆盖保留旧值的 loading/error、service dispose、旧存储关闭后读取失败及新绑定恢复；观察到失效后旧绑定不发送，不依赖 epoch 单独判定。 | Provider + 可控用户存储 / Repository | ✅ | `test/features/story/application/story_binding_lifecycle_test.dart` | 无 |
+| `story.entry.closed-binding.shows-retry-without-host` | 数据 service 创建失败时展示重试，不取得 lease、不发起宿主启动。 | Widget + failing service | ✅ | 同上 | 无 |
+| `story.entry.binding-loading.releases-retained-value` | 保留旧 AsyncData 的 loading 撤销旧绑定，数据就绪后发布新绑定。 | Provider + 可控存储 | ✅ | 同上 | 无 |
+| `story.entry.retained-loading.does-not-rebuild-ingress-service` | 保留旧值的 loading 不重新创建旧入站 service，存储就绪后恢复。 | Provider + 可控存储 | ✅ | 同上 | 无 |
+| `story.entry.binding-error.rejects-retained-value` | 保留旧 AsyncData 的 error 撤销旧绑定、发布错误，新数据就绪后恢复。 | Provider + 可控存储 | ✅ | 同上 | 无 |
+| `story.entry.binding-error.wakes-waiting-entry` | 等待绑定的入口收到 storage error 立即失败，不等待期限或发送。 | Provider + 可控 Future | ✅ | 同上 | 无 |
+| `story.entry.service-disposal.revokes-active-binding` | 直接销毁 service 同步撤销绑定，新 service 发布后恢复。 | Provider + service | ✅ | 同上 | 无 |
+| `story.entry.closed-storage.rejects-pending-read` | 真实测试存储关闭后迟到读取失败，撤销原绑定且不发送。 | Provider + 可控读取 / 测试存储 | ✅ | 同上 | 无 |
+| `story.entry.stale-read-failure.preserves-new-binding` | 旧存储迟到读取失败不撤销新存储绑定，新服务仍可发布。 | Provider + 可控读取 / 测试存储 | ✅ | 同上 | 无 |
+| `story.entry.binding-revocation.blocks-old-snapshot` | 同一 service 重绑定后，原绑定的迟到快照不发送，新任务可发送。 | Service + 可控读取 | ✅ | 同上 | 无 |
+| `story.entry.old-binding-error.preserves-rebound-service` | 同一 service 重绑定后，原绑定迟到读取错误不撤销当前绑定。 | Service + 可控读取 | ✅ | 同上 | 无 |
+| `story.entry.read-failure.blocks-concurrent-snapshot` | 一项读取失败撤销绑定，其他并发旧读取完成后不发送。 | Service + 并发可控读取 | ✅ | 同上 | 无 |
+| `story.entry.service-disposal.blocks-pending-progress` | service 销毁后，迟到同步不刷新旧 Provider、不发送进度。 | Service + 可控同步 | ✅ | 同上 | 无 |
+| `story.entry.unpublished-switch.exposes-observation-gap` | 先让旧库读取成功，再挂起实际 switchUser 的旧库关闭，保持原 epoch/service identity 且不伪造 loading/dispose；在发送边界断言现有公开身份仍相同，记录仅靠这些信号无法阻止同账号快照提交。待新绑定真正发布后，旧 continuation 必须停止；此用例只暴露合同限制，不证明严格失效或产品已接受该窗口 | Provider flow + actual switchUser + controllable storage close / recording sender | ⬜ | `test/features/story/application/story_providers_test.dart` | 无 |
+| `story.bridge.binding-swap.keeps-single-ingress-listener` | 存储 loading→ready、连续重建期间入站监听数量始终为一；交界处消息只处理一次，旧异步 continuation 不能向新绑定发送或清除新任务 | Provider + recording message stream / controllable sender | ⬜ | 同上 | 无 |
+| `story.sync.binding-rebuild.keeps-single-coordinator-and-story-context` | 数据绑定重建时保持同一个协调器实例和当前剧情，后续进度请求使用当前剧情 | Provider + fake Storage/Repository | 🟡 | `test/features/story/application/story_providers_test.dart` | 无 |
+| `story.sync.unbound.coalesces-reads-and-discards-writes` | 无绑定时合并 configReady，拒绝章节写入且恢复绑定不重放写入 | Provider + fake Storage/Repository | 🟡 | 同上 | 无 |
+| `story.sync.pending.account-change-does-not-replay-old-demand` | 切号后不向新账号发送旧账号的待同步需求 | Provider + SessionLifecycle | 🟡 | 同上 | 无 |
+| `story.sync.pending.visit-end-discards-old-demand` | visit 结束立即清除其待同步需求 | Provider + Lease coordinator | 🟡 | 同上 | 无 |
+| `story.sync.unbound.retains-only-latest-progress-target` | 无绑定期间只保存最后一个进度目标 | Provider + fake Storage/Repository | 🟡 | 同上 | 无 |
+| `story.sync.unbound.retains-scene-context-without-replaying-event` | 无绑定时记录场景上下文，不重放原进入事件；后续新请求使用该上下文 | Provider + fake Storage/Repository | 🟡 | 同上 | 无 |
+| `story.bridge.unavailable-progress.coalesces-current-requests` | 无数据绑定时重复 configReady 合并一条全目录需求，requestUserProgress 只保留最新目标；就绪后按当前剧情上下文同步，队列不随消息数增长 | Provider + binding stream / recording sender | ⬜ | 同上 | 无 |
+| `story.bridge.pending-progress.clears-on-account-or-visit-change` | 无存储时积累同步需求，再切号/退出并建立新 visit；旧需求清除，旧等待成功/失败均不发送到新账号，也不覆盖新需求 | Provider + SessionLifecycle + controllable data work | ⬜ | 同上 | 无 |
+| `story.bridge.unavailable-mutation.rejects-without-replay` | 无绑定时章节完成、检查点写入等账号变更消息明确拒绝，无数据写入；新绑定就绪不自动重放，后续有效新消息仍可处理 | Provider + recording Repository / Unity ingress | ⬜ | 同上 | 无 |
+| `story.bridge.partial-progress.stops-automatic-replay` | 旧 userProgress 可能已提交后绑定失效，未提交 restore 不补发，新绑定不自动重发第一条或整个对；标记 progressSyncUnconfirmed，消费该次自动需求，旧结果不覆盖新状态。覆盖第一条回执正常、未知和半途抛错 | Provider + controllable Repository/sender | ⬜ | 同上 | 无 |
+| `story.bridge.unsent-progress.rebuilds-with-current-snapshot` | 两条均未平台提交时绑定失效，允许在原预算和一次重绑定额度内从新绑定构造完整快照；两条必须来自同一不可变快照，不能拼接新旧检查点 | Provider + controllable Repository / recording sender | ⬜ | 同上 | 无 |
+| `story.bridge.confirmed-progress.avoids-rebuild-replay` | 两条均有原任务 relay 证据后绑定重建，只保留原发送完成记录，不自动重发；同一任务重复分发/重建回调不重复发送，不据此宣称 Unity 只消费一次 | Provider + typed recording sender | ⬜ | 同上 | 无 |
+| `story.bridge.new-progress-request.permits-explicit-resync` | 半套/未知后不会自动重发；后续新接收 requestUserProgress 才按接收语义构造当前完整快照，第一条可能与旧快照相同，测试不把重复等同一次性副作用安全；不能声称辨认了原始 Unity 请求 ID | Provider + controllable Unity ingress / recording sender | ⬜ | 同上 | 无 |
+| `story.bridge.no-storage.request-exit-returns-once` | 无 service 时 Unity requestExit、Flutter 返回和迟到重建交错，仍按原 token 完成释放/页面退出；不回发原生退出的 exitScene，最多一次 pop，不误关新 visit | Provider/Widget + mock MethodChannel + controllable cleanup | ⬜ | 同上 | 无 |
+| `story.exit.ingress.old-host-cannot-release-current-visit` | 原生接收 token 不匹配当前宿主时不释放 visit、不发页面退出通知；匹配时只释放原 visit | UnityBridge + Lease coordinator + 模拟原生入口 | 🟡 | `test/features/story/application/story_unity_exit_identity_test.dart` | 无 |
+| `story.exit.ingress.missing-evidence-cannot-release-current-visit` | 无原生入口身份的退出消息不能释放当前 visit 或通知页面 | UnityBridge + Lease coordinator + 模拟原生入口 | 🟡 | 同上 | 无 |
+| `story.exit.late-callback.cannot-pop-after-new-visit-retires` | 旧退出收尾期间新 visit 创建并结束，旧异步回调不能发页面返回通知 | UnityBridge + 可重入 Lease coordinator | 🟡 | 同上 | 无 |
+| `story.exit.late-callback.cannot-pop-after-account-switch` | 原 visit 清理期间切号，旧回调不通知新账号的页面返回 | UnityBridge + SessionLifecycle | 🟡 | 同上 | 无 |
+| `story.runtime-loss.late-callback.cannot-pop-new-visit` | runtime 丢失后的原 visit 清理与新 visit 创建/结束交错时，旧回调不通知页面退出 | UnityBridge + 可重入 Lease coordinator | 🟡 | 同上 | 无 |
+| `story.data-bridge.binding-change.suppresses-old-payload` | 同账号/generation 但 epoch、bindingRevision 或 service identity 变化时，挂起的进度/checkpoints 读取返回不得发送旧 payload；仅 session lease 仍有效不足以放行 | Service + controllable Repository / binding guard | ⬜ | `test/features/story/application/story_data_bridge_service_test.dart` | 无 |
+| `story.data-bridge.disposal.blocks-pending-work` | dispose 撤销尚未提交的 payload/缓存失效回调；迟到数据或异常不补旧发送、不写新账号、不复活已失效绑定 | Service + controllable Repository/sender | ⬜ | 同上 | 无 |
+| `story.data-bridge.rebind-retry.avoids-repeating-mutations` | 只读 bootstrap 重建不重复已开始的服务端同步上传/进度写入；绑定失效后原操作结果仅结束自身工作，新绑定不重放变更 | Service + recording Repository / binding guard | ⬜ | 同上 | 无 |
+| `story.entry.native-display.rebuild-recovers-current-entry` | Android/iOS 当前实际包分别验证菜单和直达剧情：实名刷新触发同账号 force 重建后原握手关联实际显示，退出/快速重入正常；记录平台、App/Unity 版本、入口身份与显示日志。普通 mock 测试不证明 Surface 真正显示 | Android/iOS 真机回归 | ⏸️ | 人工/Patrol 原生显示回归（不计普通测试通过数） | 无 |
+
+#### 3.5.1 原宿主退出通知与终结（原生前置合同，待实施）
+
+以下不计入普通 Flutter 测试通过数。生产方案 2.4 的内部终结接口尚未实现；Flutter fake host 只能验证调用合同，不能证明 Android/iOS 串行边界内的实际 relay/取消顺序。原生接口改造属于额外实施范围。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 验证位置 | 所需数据 |
+|---|---|---|---|---|---|
+| `core.unity-host.terminal-exit.relays-before-invalidation` | active 且可 relay 的原身份退出时，在同一原生串行步骤先调用 exitScene relay，再清 active/待发队列并返回 Flutter；不能将 exitScene 留在随取消清空的普通队列。断言实际 relay 记录，不只断言 Dart sender 调用 | Android/iOS 原生单测 + 当前包真机日志 | ⏸️ | `android/`、`ios/` 原生宿主测试（待补充） | 无 |
+| `core.unity-host.terminal-exit.rejects-stale-and-duplicate` | 原生层直接注入迟到旧 finish 并构造替换宿主，旧 entry/token 不能 relay 到新宿主或将其隐藏；重复 finish、lease 释放和原生 requestExit 交错，原身份至多尝试一次 relay，首次退出原因保持不变。此为原生防御测试，不证明 Flutter 允许在 terminal 槽挂起时启动新宿主 | Android/iOS 原生单测 + 可控串行调度 | ⏸️ | 同上 | 无 |
+| `core.unity-host.terminal-exit.unavailable-still-terminates` | pending、无 active、未 ready、relay 引用缺失、relay 抛错分别返回明确的 skipped/stale/failed 结果并终结匹配宿主；不等待 ready、不回灌到后续 visit、不将通道正常返回误报 relayed | Android/iOS 原生单测 + 真机异常回归 | ⏸️ | 同上 | 无 |
+
+#### 3.5.2 启动接受、生命周期与桥就绪（原生前置合同，待实施）
+
+对应生产方案 2.4“四层启动事实”。内部状态模型/事件需要扩展；普通 Flutter 测试只验证给定证据时的状态归约，不能证明原生确实从生命周期取得证据，更不能证明 Unity 业务、热更或首帧完成。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 验证位置 | 所需数据 |
+|---|---|---|---|---|---|
+| `core.unity-host.launch-accepted.excludes-presentation-proof` | Android startActivity 返回与 iOS 显示调用返回分别只产生接受事实；onCreate/bind 或启动时置 unityVisible 不发布生命周期 presented。initUnityEngine 的确认回执不冒充 runtime/业务 ready | Android/iOS 原生单测 + 当前包日志 | ⏸️ | `android/`、`ios/` 宿主生命周期测试（待补充） | 无 |
+| `core.unity-host.presentation.tracks-current-lifecycle` | Android 证据判断单测通过；真实 Activity 生命周期、旧回调与新 intent 交错，以及 iOS controller/window/app 生命周期仍需原生/真机验证。 | Android/iOS 原生单测 + 可控生命周期 | ⏸️ | 同上 | 无 |
+| `core.unity-host.bridge-ready.requires-runtime-continuity` | 同 runtime 的热重入可复用仍有效 ready 并匹配当前 presented/relay；新 Activity/runtime 不继承旧 ready。可 relay 状态快照携带原身份和最新 revision，不以旧缓存推断新宿主就绪 | Android/iOS 原生单测 + 当前 Unity 包真机回归 | ⏸️ | 同上 | 无 |
+| `story.entry.native-milestones.distinguish-rendered-business` | 当前 Android/iOS 包分别记录启动接受、生命周期前台、unityReady/relay、热更/业务画面的实际时序；Flutter 日志不把前三者写成“热更完成/场景已渲染”。真实画面、Surface 首帧和业务可交互由真机/Unity 侧验证 | Android/iOS 真机 + Unity 实际包 | ⏸️ | 人工/Patrol + logcat/Xcode 与画面证据 | 无 |
+
+#### 3.5.3 Story 数据 relay 与重复应用（前置合同及协议限制）
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 验证位置 | 所需数据 |
+|---|---|---|---|---|---|
+| `core.unity-host.story-dispatch.reports-actual-relay` | 原 entry/token 有效、场景代次等于已登记最新值且 dispatchOperationId 不重复才 relay；逐项记录实际调用结果，不以普通队列入队返回冒充全部 relayed。旧身份、旧场景、无 relay、部分失败/结果未知均不得报告整批成功，重复原操作不重新调用 | Android/iOS 原生单测 + 可控 relay | ⏸️ | `android/`、`ios/` Story 数据宿主合同测试（待补充） | 无 |
+| `story.progress.actual-package.validates-repeat-application` | 当前 Unity 包在收到 userProgress A 后中断，再收到 A/restore A 或 B/restore B，验证重复第一条与混合版本的进度/解锁表现及奖励/事件是否重复；未确认幂等和可接受的中间态前不得启用半套后自动完整重发。本用例只观察实际包，不修改 Unity | 当前 Unity 包 + Android/iOS 真机回归 | ⏸️ | 人工/Unity 消费端与画面/业务状态验证 | 无 |
+| `story.entry.explicit-retry.validates-repeat-side-effects` | 原 enterScene 可能已被 Unity 处理但 Flutter 结果未知时，用户显式重试同一目标属于新业务操作，不承诺严格一次执行。对当前实际包验证奖励、扣费、一次性解锁等副作用是否重复；有风险时须有产品明确接受记录。登记包版本、场景与验证结论/风险依据，不能以新 operation ID 去重或用户点击重试代替验证/接受 | 当前 Unity 包业务验证 / 产品风险验收 | ⏸️ | 人工/Unity 消费端业务结果及产品接受记录（待补充） | 无 |
+| `story.progress.atomic-consumption.requires-unity-contract` | 现有 Unity 无批次事务/消费 ACK，无法证明两条消息原子应用或严格一次消费；明确不作为 Flutter mock/原生 relay 测试已覆盖的保证 | 协议限制 | ⏸️ | 不纳入本轮实现与普通测试通过数 | 无 |
+
+#### 3.5.4 原生场景代次登记与迟到请求（待实施）
+
+原生测试验证的是原生已登记最新代次之后的拒旧；Dart 接受与原生登记之间的传播窗口单独列出，不当作已消除。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 验证位置 | 所需数据 |
+|---|---|---|---|---|---|
+| `core.unity-host.scene-generation.rejects-late-old-scene` | B 平台调用先发但延迟执行，C 的代次先登记且 payload 已 relay，再投递 B；即使宿主相同、dispatchOperationId 不同，B 的 enterScene/附带进度仍被判 stale，relay 记录无 C 之后的 B | Android/iOS 原生单测 + 可控串行队列 | ⏸️ | `android/`、`ios/` Story 场景代次合同测试（待补充） | 无 |
+| `core.unity-host.scene-generation.advances-monotonically` | 登记 C 后旧 B 登记晚到不能降代；重复 C 幂等，payload 携未登记更高代次不能自行升代，同 storyId 仍比较代次。C 构造/relay 失败不降回 B，重建不清门槛 | Android/iOS 原生单测 + recording relay | ⏸️ | 同上 | 无 |
+| `core.unity-host.scene-generation.rechecks-at-each-relay` | B 已入队待 relay 时登记 C，执行 B 闭包前复核并丢弃；B 已 relay 第一条后 C 在下一次调度前登记，B 剩余附带进度被拒绝且不报告整批成功。校验与 relay 之间无异步插队，通用发送不能旁路 | Android/iOS 原生单测 + 可控分批 relay | ⏸️ | 同上 | 无 |
+| `core.unity-host.scene-generation.isolates-host-lifetime` | 旧宿主的登记/数据/回执不能修改新 token 的门槛或将已终结身份复活；菜单目录进度不能夹带场景进入或将旧场景附带进度伪装成独立目录数据 | Android/iOS 原生单测 | ⏸️ | 同上 | 无 |
+| `story.scene.native-registration.defines-propagation-boundary` | Dart 已接受 C 但登记尚未抵达原生，原生先 relay 已在途 B 属于无新代次证据的窗口；不宣称零旧 relay。原生登记 C 的确认可界定此后拒旧，但不能证明 Unity 已取消此前 B | 跨端因果/协议限制 | ⏸️ | 架构限制；不计入严格零旧 relay 的通过证明 | 无 |
+
+#### 3.5.5 操作身份保留、水位与有界回收（待实施）
+
+对应生产方案 2.4“操作身份、水位与有界回收”。原生集合大小、实际 relay 次数和水位需直接断言；普通 Flutter fake 只能验证调用方处理，不代替本表的原生证据。缓存上限为 dispatch/terminal 共用 32 条固定字段摘要，不将全部历史 operation ID 留在另一个隐藏集合。
+
+Android `dispatchCacheIsBoundedAndNeverRepeatsRetiredOperations` 与 iOS `testDispatchCacheIsBoundedAndNeverRepeatsRetiredOperations` 已编写、未运行，覆盖 Registry 层部分水位、冲突和共享 FIFO 行为；尚未覆盖实际 relay 调用及以下合同的完整交错，不能视为下表已通过。
+
+Android `catalogAndSceneShareWatermarkAndEnableProtectedData` 与 iOS `testCatalogAndSceneShareWatermarkAndEnableProtectedData` 已编写、未运行，覆盖目录/场景共享水位、跨作用域冲突和合同启用门槛；通用队列实际 relay 的双端集成测试仍待补充。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 验证位置 | 所需数据 |
+|---|---|---|---|---|---|
+| `core.unity-host.dispatch-history.rejects-after-result-eviction` | 同一 active 宿主执行超过 32 个操作，淘汰最早摘要后再投递原 dispatch ID/sequence；返回 stale/previousOutcome=unknown 且 relay 次数不增加。明确失败、部分 relay、relay 后抛错均不回退水位，未知不能被当作首次执行 | Android/iOS 原生单测 + recording relay | ⏸️ | `android/`、`ios/` 宿主操作台账测试（待补充） | 无 |
+| `core.unity-host.dispatch-history.handles-gaps-and-conflicts` | 大序号先处理后，小序号即使从未执行也保守拒绝；同序号同 payload 返回已有结果/inProgress，不追加等待者，同序号异内容能查明时 identityConflict。改变场景或目录标签不能复用旧 sequence 越过宿主水位 | Android/iOS 原生单测 + 可控请求排序 | ⏸️ | 同上 | 无 |
+| `core.unity-host.terminal-history.rejects-after-visit-retirement` | visit 结束并清除成员记录/结果缓存后，迟到 finish/cancel/dispatch 不 relay、不隐藏新窗口、不重新 begin 旧 entry；返回 stale/unknown。重复 finish 与 requestExit 重入只能共享首次原因和一次通知尝试，pending 被提前取消后迟到 begin 也被拒绝 | Android/iOS 原生单测 + recording relay/visibility | ⏸️ | 同上 | 无 |
+| `core.unity-host.operation-history.bounds-continuous-visits` | 可控循环至少 10000 次 begin/activate/场景发送/finish，穿插旧场景与旧 terminal 重复请求；active/pending 总数不超过 2、结果摘要总数不超过 32、水位数量为常数，无历史 ID/tombstone 集合增长、无历史 payload/Activity 引用保留，旧请求不产生额外副作用 | Android/iOS 原生单测 + 台账大小/字段断言 | ⏸️ | 同上 | 无 |
+| `core.unity-host.operation-history.retains-inflight-slots` | 原操作未结束时触发超时、回收和大量新 visit；不能驱逐在途执行记录后创建平行副作用，数据/terminal 槽及最新待发意向有界；已被移除宿主的旧闭包在执行前成员复核失败，迟到完成不写新记录 | Android/iOS 原生单测 + 可控串行调度/平台 adapter | ⏸️ | 同上 | 无 |
+| `core.unity-host.operation-history.isolates-registry-incarnations` | clear、账号/Provider 重建和 Unity unload 不降低存活 Registry 的水位；真正重建 Registry 时签发新 nativeIncarnation，旧 begin/advance/dispatch/finish 不能作用于新实例；原生存活而 Dart 重置序号时拒绝旧范围，不静默重置门槛 | Android/iOS 原生单测 + 可控 Registry 生命周期 | ⏸️ | 同上 | 无 |
+| `core.unity-host.operation-history.rejects-sequence-overflow` | 两端统一上限附近、非法/负值与溢出序号不得回绕、截断或复用旧身份；显式新 incarnation 建立后才允许新计数域，原 incarnation 请求仍拒绝 | Android/iOS 原生协议单测 | ⏸️ | 同上 | 无 |
+
+#### 3.5.6 pause、后台计时与同宿主恢复（待实施）
+
+本次已编写但未运行 `bridge.lifecycle.pause.completed-preserves-visit-and-recloses`、`bridge.lifecycle.pause.pending-preserves-original-deadline`、`bridge.lifecycle.pause.old-ack-deadline-survives-resume`（`test/bridges/unity_device/unity_communication_coordinator_test.dart`），以及 Android `pauseRequiresFreshClosedRelayBeforeIngressReopens`、iOS `testUnityPauseRequiresFreshClosedRelayBeforeIngressReopens`。这些用例仅覆盖部分本地状态与原生门槛，尚不能代替原生生命周期交错及真机后台验证。
+
+Flutter 状态迁移与计时合同登记于 3.5 主表，以下验证实际平台证据；不以 fake 生命周期事件代替原生 foreground/runtime 分类和系统挂起时钟验证。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 验证位置 | 所需数据 |
+|---|---|---|---|---|---|
+| `core.unity-host.pause.closes-ingress-before-dart-resume` | Android/iOS 在生命周期暂停时同步撤销 presented/canRelay 并关闭原生入站门槛，Dart 后台回调延迟也不能放行 true/非零；恢复后旧缓存快照不能自动重开，须新关闭同步及匹配 relay 证据 | Android/iOS 原生单测 + 可控 Dart 转发 | ⏸️ | `android/`、`ios/` 宿主生命周期/门槛测试（待补充） | 无 |
+| `core.unity-host.resume.distinguishes-runtime-loss` | 普通 pause/stop、同 runtime resumed、controller/window 变化、原 runtime 销毁和身份替换分别发布可辨原因；旧 runtime ready 不能作用于新宿主，单一 canRelay=false 不被误解释为一律 terminal | Android/iOS 原生单测 + 可控生命周期 | ⏸️ | 同上 | 无 |
+| `story.entry.native-background.validates-deadline-and-resume` | 当前 Android/iOS 包分别在入口 pending/completed 时切后台，覆盖短暂停、后台超过 120 s、系统挂起/恢复及 runtime 回收；核验统一单调时钟是否覆盖目标间隔，记录首次恢复先结算的期限、租约/visit 是否保留与重入次数，不宣称挂起期间定时器硬实时执行 | Android/iOS 真机 + 当前 Unity 包日志 | ⏸️ | 人工/Patrol + logcat/Xcode 生命周期/计时证据 | 无 |
+
+#### 3.5.7 terminal 挂起与新宿主准入（待实施）
+
+普通 Flutter 合同见 3.5 主表：本地退出/Device 清理不等待 terminal；cleanup 请求结束只释放通道额度，还需原生宿主终结/空闲证据和原子 begin 准入；未结束的 terminal 请求则明确阻止新原生进入。这些保证不能合并成“槽空闲即可进入”或“永久挂起也不阻塞新进入”。不通过多开备用槽、超时丢弃在途记录或 Provider 重建绕过准入。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 验证位置 | 所需数据 |
+|---|---|---|---|---|---|
+| `story.exit.actual-host.hung-channel-remains-unconfirmed` | 当前 Android/iOS 宿主调用/回执故障时，分别观察 Flutter 本地已退出、原生窗口是否返回、旧请求是否实际结束；原生未完成时不得仅因本地路由 pop 或 Unity requestExit 就释放平台请求槽。后续入口应拒绝，不能把重置本地 incarnation 冒充旧原生调用已隔离 | Android/iOS 原生集成故障测试 + 当前包真机证据 | ⏸️ | `android/`、`ios/` 宿主故障测试/真机回归（待补充） | 无 |
+
+#### 3.5.8 已完成入口后的切篇登记期限（待实施）
+
+普通 Flutter 计时/结果合同登记于 3.5 主表。首次入口 pending 使用原 entryDeadline；completed 后的新场景任务有自己的 30 s 总预算，登记回执观察通常为实际调用起 2 s，并受更早的有效通信期限限制；不将旧 entryDeadline 用于新的业务请求，也不重新启动宿主。
+
+登记失败后的结果策略已收紧：超时/槽忙触发结束原 visit 并返回 Flutter 的可见故障流程，不继续保留 Unity 宿主等待其不存在的错误/重试协议；旧登记槽未收敛时新的 Story 进入也被拒绝，详见 3.5.10。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 验证位置 | 所需数据 |
+|---|---|---|---|---|---|
+| `core.unity-host.scene-registration.acknowledges-without-unity-wait` | 原生 advanceStorySceneGeneration 在身份核验/单调门槛更新完成后即确认，不等待 unityReady、场景 payload、热更或 Unity 消费；确认携原身份与代次。回执被延迟/丢失时不回退门槛，不以 Flutter 超时为理由重执行旧场景 | Android/iOS 原生单测 + 可控回执/relay | ⏸️ | `android/`、`ios/` 场景登记合同测试（待补充） | 无 |
+
+#### 3.5.9 宿主终结证据与原子空闲准入（待实施）
+
+单纯 Future 结束或 Registry 删除 active 不证明原窗口已返回。采用保守拒绝，不由新 begin 隐式替换仍占用的旧宿主；实际原生状态与串行判断须由下列原生测试验证，Flutter mock 不能代替。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 验证位置 | 所需数据 |
+|---|---|---|---|---|---|
+| `core.unity-host.termination.confirms-window-handoff` | finish 已 relay/抛错或 active 已移除，但返回 Flutter 任务仍未执行/生命周期所有权未转交时，只能 returning/unknown；匹配旧身份的返回完成后才 ended/可准入。runtime 可缓存，不能以 pause/不可 relay 冒充宿主终结 | Android/iOS 原生单测 + 可控窗口/生命周期 | ⏸️ | `android/`、`ios/` 原生宿主准入测试（待补充） | 无 |
+| `core.unity-host.admission.rejects-occupied-host` | 旧 active、pending、returning 或 legacy Unity 窗口占用时，新 begin 无副作用拒绝，不隐式覆盖旧宿主、不发新 token/show；terminal 平台回执是否结束不改变该判断 | Android/iOS 原生单测 + recording registry/window | ⏸️ | 同上 | 无 |
+| `core.unity-host.admission.rechecks-vacancy-atomically` | 空闲快照发出后旧请求先激活则新 begin 因 occupied/revision 变化拒绝；新 begin 先成功则推进水位并保留唯一 pending，迟到旧 begin/activate/return 不能改变它。检查到建 pending 在同一串行步骤，无旧窗口交接缺口 | Android/iOS 原生单测 + 可控请求顺序 | ⏸️ | 同上 | 无 |
+| `core.unity-host.admission.preserves-idempotent-current-entry` | 同一存续 entry 重复 begin 可幂等返回，但 terminalStarted/closed 不因该例外复活；无旧成员/返回任务且 admissionRevision 匹配才允许新 entry，show/activate 只能作用其自身 pending | Android/iOS 原生单测 | ⏸️ | 同上 | 无 |
+
+#### 3.5.10 切篇失败的用户可见回退与恢复（待实施）
+
+生产方案不新增 Unity 错误回包或 C# UI，使用原宿主终结路径返回 Flutter；普通 Widget 测试只验证给定返回证据下的页面状态，实际覆盖关系与用户可见性须验证当前 Android/iOS 包。
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 验证位置 | 所需数据 |
+|---|---|---|---|---|---|
+| `story.scene.actual-host.returns-to-visible-error-on-registration-failure` | 使登记确认丢失/挂起但原生 UI/terminal 仍响应，验证独立故障返回真正移走 Unity 窗口、保留 Flutter 失败页；重试受登记槽/terminal/宿主状态共同约束，返回其他 Flutter 页面可用，全程不要求 Unity 新错误消息 | Android/iOS 当前包原生故障注入 + 真机画面/日志 | ⏸️ | `android/`、`ios/` 宿主故障测试及人工/Patrol 回归 | 无 |
+| `story.scene.actual-host.records-unresponsive-visibility-limit` | 原生/UI 线程也无响应时，验证本地关闭与窗口实际状态分开记录；不以后台 Flutter Toast/错误 Widget 存在冒充用户看到提示，不循环发送新请求，系统/应用恢复后只显示一份仍有效错误 | Android/iOS 原生集成故障测试 + 真机证据 | ⏸️ | 同上 | 无 |

@@ -9,6 +9,13 @@ class AppLogger {
   final _logger = Logger(
     printer: PrettyPrinter(methodCount: 0),
   );
+  final _unityEntryLogger = Logger(
+    filter: ProductionFilter(),
+    printer: SimplePrinter(colors: false),
+  );
+
+  /// Low-volume Unity startup milestones, including in release builds.
+  void unityEntry(String message) => _unityEntryLogger.i('[UnityEntry] $message');
 
   void debug(String message) => _logger.d(message);
   void info(String message) => _logger.i(message);

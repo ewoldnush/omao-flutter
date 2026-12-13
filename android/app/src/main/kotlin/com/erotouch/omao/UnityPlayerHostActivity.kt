@@ -19,34 +19,44 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
     private var returningToFlutter = false
     private var destroyingUnity = false
     private var unityPlayerDestroyed = false
+    private var resumed = false
     private var predictiveBackCallback: OnBackInvokedCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
-        if (BuildConfig.DEBUG) Log.d(tag, "onCreate activity=${hashCode()}")
+        Log.i(tag, "UnityEntry onCreate activity=${hashCode()}")
         registerPredictiveBackCallback()
 
-        unityPlayer = UnityPlayer(this, this)
-        setContentView(unityPlayer)
-        unityPlayer.requestFocus()
-
+        // Bind the exact visit before UnityPlayer can emit its first ready event.
         UnityChannelHost.bindUnityActivity(
             activity = this,
             relay = ::relayFlutterMessageToUnity,
+            entryOperationId = intent.getStringExtra(UnityChannelHost.entryIntentKey),
+            visitToken = intent.takeIf { it.hasExtra(UnityChannelHost.tokenIntentKey) }
+                ?.getLongExtra(UnityChannelHost.tokenIntentKey, -1L),
         )
+
+        Log.i(tag, "UnityEntry UnityPlayer construction start")
+        unityPlayer = UnityPlayer(this, this)
+        Log.i(tag, "UnityEntry UnityPlayer construction returned")
+        setContentView(unityPlayer)
+        unityPlayer.requestFocus()
+
     }
 
     override fun onResume() {
         super.onResume()
-        if (BuildConfig.DEBUG) Log.d(tag, "onResume activity=${hashCode()}")
+        Log.i(tag, "UnityEntry onResume activity=${hashCode()}")
         returningToFlutter = false
+        resumed = true
         unityPlayer.onResume()
         UnityChannelHost.onUnityActivityResumed(this)
     }
 
     override fun onPause() {
-        if (BuildConfig.DEBUG) Log.d(tag, "onPause activity=${hashCode()}")
+        Log.i(tag, "UnityEntry onPause activity=${hashCode()}")
+        resumed = false
         UnityChannelHost.onUnityActivityPaused(this)
         unityPlayer.onPause()
         super.onPause()
@@ -60,6 +70,7 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
 
     override fun onStop() {
         if (BuildConfig.DEBUG) Log.d(tag, "onStop activity=${hashCode()}")
+        UnityChannelHost.onUnityActivityPaused(this)
         super.onStop()
         unityPlayer.onStop()
     }
@@ -81,9 +92,17 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (BuildConfig.DEBUG) Log.d(tag, "onNewIntent activity=${hashCode()}")
+        Log.i(tag, "UnityEntry onNewIntent activity=${hashCode()}")
         setIntent(intent)
         unityPlayer.newIntent(intent)
+        UnityChannelHost.bindUnityActivity(
+            activity = this,
+            relay = ::relayFlutterMessageToUnity,
+            entryOperationId = intent.getStringExtra(UnityChannelHost.entryIntentKey),
+            visitToken = intent.takeIf { it.hasExtra(UnityChannelHost.tokenIntentKey) }
+                ?.getLongExtra(UnityChannelHost.tokenIntentKey, -1L),
+        )
+        if (resumed) UnityChannelHost.onUnityActivityResumed(this)
     }
 
     override fun onBackPressed() {
@@ -116,11 +135,13 @@ class UnityPlayerHostActivity : Activity(), IUnityPlayerLifecycleEvents {
 
     override fun onUnityPlayerUnloaded() {
         if (BuildConfig.DEBUG) Log.d(tag, "onUnityPlayerUnloaded")
+        UnityChannelHost.onUnityRuntimeLost(this)
         returnToFlutter()
     }
 
     override fun onUnityPlayerQuitted() {
         if (BuildConfig.DEBUG) Log.d(tag, "onUnityPlayerQuitted")
+        UnityChannelHost.onUnityRuntimeLost(this)
         if (!destroyingUnity) {
             UnityChannelHost.notifyUnityExitRequested()
         }

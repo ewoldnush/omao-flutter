@@ -24,6 +24,7 @@ class UnityBridge {
   }
 
   final _messageController = StreamController<UnityMessage>.broadcast();
+  final _storyIngressController = StreamController<UnityIngressMessage>.broadcast();
   final Stopwatch _clock = Stopwatch()..start();
   int Function()? _ingressClock;
   void Function(UnityMessage message, int receivedAtMs)? _ingressReceiver;
@@ -46,6 +47,7 @@ class UnityBridge {
   }
 
   Stream<UnityMessage> get messages => _messageController.stream;
+  Stream<UnityIngressMessage> get storyIngress => _storyIngressController.stream;
 
   UnityBridge() {
     _channel.setMethodCallHandler(_handleUnityMessage);
@@ -232,7 +234,11 @@ class UnityBridge {
             'data=${message.data} ts=${DateTime.now().toIso8601String()}',
           );
         }
-        if (!consumed) _messageController.add(message);
+        if (!consumed) {
+          _storyIngressController.add(UnityIngressMessage(message: message,
+            dartReceivedAtMs: receivedAtMs, nativeEvidence: evidence));
+          _messageController.add(message);
+        }
       } catch (error, stackTrace) {
         AppLogger().error(
           '[UnityBridge] onUnityMessage FAILED',
@@ -248,6 +254,7 @@ class UnityBridge {
     clearIngressReceiver();
     _channel.setMethodCallHandler(null);
     _messageController.close();
+    _storyIngressController.close();
   }
 }
 

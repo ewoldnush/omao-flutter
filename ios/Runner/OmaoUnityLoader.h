@@ -22,6 +22,7 @@ void OmaoUnityUnregisterFrameworkListener(id framework, id listener);
 void OmaoUnityRunEmbedded(id framework, int argc, char *argv[], NSDictionary *launchOptions);
 void OmaoUnityPause(id framework, BOOL pause);
 void OmaoUnityShowWindow(id framework);
+id OmaoUnityGetWindow(id framework);
 void OmaoUnityHideWindow(id framework);
 void OmaoUnityUnloadApplication(id framework);
 void OmaoUnitySendMessage(id framework, const char *goName, const char *functionName, const char *message);

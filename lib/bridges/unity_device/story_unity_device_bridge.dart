@@ -13,7 +13,7 @@ final class UnityDeviceVisit {
 ///
 /// Device sessions, grants and output resources remain private to the Bridge.
 abstract interface class StoryUnityDeviceBridge {
-  bool beginVisit(UnityDeviceVisit visit);
+  bool beginVisit(UnityDeviceVisit visit, {int? startupDeadlineMs});
   bool confirmShown(UnityDeviceVisit visit);
   bool nextStory(UnityDeviceVisit visit);
   bool requestResync(UnityDeviceVisit visit);

@@ -7,6 +7,21 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class UnityAvailabilityStateTest {
+    @Test fun pauseRequiresFreshClosedRelayBeforeIngressReopens() {
+        val state = UnityAvailabilityState()
+        state.begin(1); state.activateIngress(1)
+        state.register(snapshot(1)); state.complete(state.takeNext()!!, true)
+        state.register(snapshot(2, true))
+        assertTrue(state.gateSnapshot(1)!!.allowed)
+        state.suspendIngress()
+        assertFalse(state.captureIngress().gate!!.allowed)
+        state.resumeIngress()
+        assertFalse(state.gateSnapshot(1)!!.allowed)
+        val close = snapshot(3).copy(closedSyncGeneration = 2, gateGeneration = 2)
+        state.register(close); state.complete(state.takeNext()!!, true)
+        state.register(snapshot(4, true).copy(closedSyncGeneration = 2, gateGeneration = 2))
+        assertTrue(state.gateSnapshot(1)!!.allowed)
+    }
     @Test
     fun oldCloseCompletionCannotProveNewCloseGeneration() {
         val state = UnityAvailabilityState()
@@ -150,11 +165,33 @@ class UnityAvailabilityStateTest {
             state.register(snapshot(4, true).copy(closedSyncGeneration = 1)))
     }
     @Test
+    fun hostEvidenceRequiresMatchingResumedActivityAndRuntime() {
+        assertEquals(false, UnityHostEvidence.presented(2, 2, 1, true, true))
+        assertEquals(false, UnityHostEvidence.presented(2, 2, 2, false, true))
+        assertEquals(false, UnityHostEvidence.presented(2, 2, 2, true, false))
+        assertEquals(true, UnityHostEvidence.presented(2, 2, 2, true, true))
+        assertEquals(false, UnityHostEvidence.canRelay(false, 2, 2, true))
+        assertEquals(false, UnityHostEvidence.canRelay(true, 2, 1, true))
+        assertEquals(false, UnityHostEvidence.canRelay(true, 2, 2, false))
+        assertEquals(true, UnityHostEvidence.canRelay(true, 2, 2, true))
+    }
+    @Test
+    fun retainedActivityRequiresCurrentVisitAndReadyEvidenceAfterReuse() {
+        // A retained Activity can be rebound to visit 2 while ready still
+        // belongs to visit 1. Neither its old pause nor old ready is proof.
+        assertFalse(UnityHostEvidence.presented(2, 2, 1, true, true))
+        assertTrue(UnityHostEvidence.presented(2, 2, 2, true, true))
+        assertFalse(UnityHostEvidence.canRelay(true, 2, 1, true))
+        assertTrue(UnityHostEvidence.canRelay(true, 2, 2, true))
+        assertFalse(UnityHostEvidence.presented(2, 2, 2, false, true))
+    }
+    @Test
     fun hostEventsRetainOriginalVisitAndRelayIdentity() {
         val visit = UnityVisitRegistry.Visit("1:2:3", 1)
         assertEquals(mapOf("type" to "hostState", "entryOperationId" to "1:2:3",
-            "hostVisitToken" to 1L, "canRelay" to false),
-            UnityHostEventFactory.hostState(visit, false))
+            "hostVisitToken" to 1L, "hostPresented" to false,
+            "hostStateRevision" to 4L, "canRelay" to false),
+            UnityHostEventFactory.hostState(visit, false, false, 4L))
         assertEquals(mapOf("type" to "relayFailed", "entryOperationId" to "1:2:3",
             "hostVisitToken" to 1L, "availabilityRevision" to 4L,
             "attemptId" to 5L, "closedSyncGeneration" to 1L),

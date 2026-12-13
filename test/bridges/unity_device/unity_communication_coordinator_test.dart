@@ -17,10 +17,11 @@ final class _Clock implements UnityDeviceClock {
   int get elapsedMilliseconds => now();
 }
 
+int _hostRevision = 0;
 UnityHostEvent _event(String type, UnityHostStateEnvelope envelope, {bool? ready}) =>
     UnityHostEvent.fromMap({
       'type': type, 'entryOperationId': '1:1:1', 'hostVisitToken': envelope.hostVisitToken,
-      if (type == 'hostState') 'canRelay': ready else ...{
+      if (type == 'hostState') ...{'canRelay': ready, 'hostPresented': true, 'hostStateRevision': ++_hostRevision} else ...{
         'availabilityRevision': envelope.availabilityRevision,
         'attemptId': envelope.attemptId,
         'closedSyncGeneration': envelope.closedSyncGeneration,
@@ -29,6 +30,179 @@ UnityHostEvent _event(String type, UnityHostStateEnvelope envelope, {bool? ready
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('bridge.lifecycle.resume.expired-pending-entry-stays-closed', () {
+    fakeAsync((time) {
+      var now = 0;
+      final bridge = UnityDeviceBridge(clock: _Clock(() => now));
+      final sent = <UnityHostStateEnvelope>[];
+      final coordinator = UnityCommunicationCoordinator(bridge: bridge, nowMs: () => now,
+        submit: (message) async {
+          sent.add(message);
+          return UnityHostSubmissionResult(hostVisitToken: message.hostVisitToken,
+            availabilityRevision: message.availabilityRevision, attemptId: message.attemptId,
+            status: UnityHostSubmissionStatus.queued);
+        });
+      const visit = UnityDeviceVisit(sessionGeneration: 1, token: 1);
+      bridge.beginVisit(visit, startupDeadlineMs: 120000);
+      final operation = bridge.currentOperation!;
+      coordinator.begin(operation);
+      coordinator.bindHandshake(operation, const UnityHostHandshake(entryOperationId: '1:1:1',
+        hostVisitToken: 7, canRelay: true, hostPresented: true, hostStateRevision: 0));
+      time.flushMicrotasks();
+      coordinator.handleHostEvent(_event('relayCompleted', sent.first));
+      coordinator.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState',
+        'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'canRelay': false,
+        'hostPresented': false, 'hostStateRevision': ++_hostRevision, 'lifecycle': 'suspended'}));
+      final before = sent.length;
+      now = 120000; // Simulate a delayed Timer; the event must check the clock itself.
+      coordinator.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState',
+        'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'canRelay': true,
+        'hostPresented': true, 'hostStateRevision': ++_hostRevision, 'lifecycle': 'foreground'}));
+      time.flushMicrotasks();
+      expect(coordinator.fault, UnityCommunicationFault.startupUnknown);
+      expect(coordinator.entryCompleted, isFalse);
+      expect(bridge.playbackEnabled, isFalse);
+      expect(sent, hasLength(before));
+      coordinator.end(); bridge.endVisit(visit); coordinator.dispose(); bridge.dispose();
+    });
+  });
+
+  test('bridge.lifecycle.resume.after-visit-exit-cannot-reopen', () {
+    fakeAsync((time) {
+      final bridge = UnityDeviceBridge(clock: _Clock(() => time.elapsed.inMilliseconds));
+      final sent = <UnityHostStateEnvelope>[];
+      final coordinator = UnityCommunicationCoordinator(bridge: bridge,
+        nowMs: () => time.elapsed.inMilliseconds, submit: (message) async {
+          sent.add(message);
+          return UnityHostSubmissionResult(hostVisitToken: message.hostVisitToken,
+            availabilityRevision: message.availabilityRevision, attemptId: message.attemptId,
+            status: UnityHostSubmissionStatus.queued);
+        });
+      const visit = UnityDeviceVisit(sessionGeneration: 1, token: 1);
+      bridge.beginVisit(visit);
+      final operation = bridge.currentOperation!;
+      coordinator.begin(operation);
+      coordinator.bindHandshake(operation, const UnityHostHandshake(entryOperationId: '1:1:1',
+        hostVisitToken: 7, canRelay: true, hostPresented: true, hostStateRevision: 0));
+      time.flushMicrotasks();
+      coordinator.handleHostEvent(_event('relayCompleted', sent.first));
+      expect(coordinator.markEntryCompleted(visit), isTrue);
+      coordinator.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState', 'entryOperationId': '1:1:1',
+        'hostVisitToken': 7, 'hostStateRevision': ++_hostRevision, 'hostPresented': false,
+        'canRelay': false, 'lifecycle': 'suspended'}));
+      coordinator.end();
+      bridge.endVisit(visit);
+      final count = sent.length;
+      coordinator.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState', 'entryOperationId': '1:1:1',
+        'hostVisitToken': 7, 'hostStateRevision': ++_hostRevision, 'hostPresented': true,
+        'canRelay': true, 'lifecycle': 'foreground'}));
+      time.flushMicrotasks();
+      expect(bridge.visit, isNull);
+      expect(bridge.playbackEnabled, isFalse);
+      expect(coordinator.entryCompleted, isFalse);
+      expect(sent, hasLength(count));
+      coordinator.dispose(); bridge.dispose();
+    });
+  });
+
+  test('bridge.lifecycle.pause.completed-preserves-visit-and-recloses', () {
+    fakeAsync((time) {
+      final bridge = UnityDeviceBridge(clock: _Clock(() => time.elapsed.inMilliseconds));
+      final sent = <UnityHostStateEnvelope>[];
+      final coordinator = UnityCommunicationCoordinator(bridge: bridge,
+        nowMs: () => time.elapsed.inMilliseconds, submit: (message) async {
+          sent.add(message);
+          return UnityHostSubmissionResult(hostVisitToken: message.hostVisitToken,
+            availabilityRevision: message.availabilityRevision, attemptId: message.attemptId,
+            status: UnityHostSubmissionStatus.queued);
+        });
+      const visit = UnityDeviceVisit(sessionGeneration: 1, token: 1);
+      bridge.beginVisit(visit);
+      final operation = bridge.currentOperation!;
+      coordinator.begin(operation);
+      coordinator.bindHandshake(operation, const UnityHostHandshake(entryOperationId: '1:1:1',
+        hostVisitToken: 7, canRelay: true, hostPresented: true, hostStateRevision: 0));
+      time.flushMicrotasks();
+      coordinator.handleHostEvent(_event('relayCompleted', sent.first));
+      expect(coordinator.markEntryCompleted(visit), isTrue);
+      coordinator.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState',
+        'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'canRelay': false,
+        'hostPresented': false, 'hostStateRevision': ++_hostRevision, 'lifecycle': 'suspended'}));
+      expect(coordinator.suspended, isTrue);
+      expect(coordinator.entryCompleted, isTrue);
+      expect(bridge.visit, visit);
+      expect(bridge.playbackEnabled, isFalse);
+      time.elapse(const Duration(seconds: 35));
+      expect(coordinator.fault, isNull);
+      coordinator.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState',
+        'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'canRelay': true,
+        'hostPresented': true, 'hostStateRevision': ++_hostRevision, 'lifecycle': 'foreground'}));
+      time.flushMicrotasks();
+      expect(coordinator.entryCompleted, isTrue);
+      expect(coordinator.suspended, isFalse);
+      expect(bridge.visit, visit);
+      expect(coordinator.closedSyncGeneration, greaterThan(1));
+      expect(sent.last.enabled, isFalse);
+      expect(bridge.playbackEnabled, isFalse);
+      coordinator.end();
+    });
+  });
+
+  test('bridge.lifecycle.pause.pending-preserves-original-deadline', () {
+    fakeAsync((time) {
+      final bridge = UnityDeviceBridge(clock: _Clock(() => time.elapsed.inMilliseconds));
+      final sent = <UnityHostStateEnvelope>[];
+      final coordinator = UnityCommunicationCoordinator(bridge: bridge,
+        nowMs: () => time.elapsed.inMilliseconds, submit: (message) async {
+          sent.add(message);
+          return UnityHostSubmissionResult(hostVisitToken: message.hostVisitToken,
+            availabilityRevision: message.availabilityRevision, attemptId: message.attemptId,
+            status: UnityHostSubmissionStatus.queued);
+        });
+      const visit = UnityDeviceVisit(sessionGeneration: 1, token: 1);
+      bridge.beginVisit(visit);
+      final operation = bridge.currentOperation!;
+      coordinator.begin(operation);
+      coordinator.bindHandshake(operation, const UnityHostHandshake(entryOperationId: '1:1:1',
+        hostVisitToken: 7, canRelay: true, hostPresented: true, hostStateRevision: 0));
+      time.flushMicrotasks();
+      coordinator.handleHostEvent(_event('relayCompleted', sent.first));
+      coordinator.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState',
+        'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'canRelay': false,
+        'hostPresented': false, 'hostStateRevision': ++_hostRevision, 'lifecycle': 'suspended'}));
+      time.elapse(const Duration(seconds: 30));
+      expect(coordinator.fault, UnityCommunicationFault.startupUnknown);
+      expect(bridge.playbackEnabled, isFalse);
+      coordinator.end();
+    });
+  });
+
+  test('bridge.lifecycle.pause.old-ack-deadline-survives-resume', () {
+    fakeAsync((time) {
+      final bridge = UnityDeviceBridge(clock: _Clock(() => time.elapsed.inMilliseconds));
+      final pending = Completer<UnityHostSubmissionResult>();
+      final coordinator = UnityCommunicationCoordinator(bridge: bridge,
+        nowMs: () => time.elapsed.inMilliseconds, submit: (_) => pending.future);
+      const visit = UnityDeviceVisit(sessionGeneration: 1, token: 1);
+      bridge.beginVisit(visit);
+      final operation = bridge.currentOperation!;
+      coordinator.begin(operation);
+      coordinator.bindHandshake(operation, const UnityHostHandshake(entryOperationId: '1:1:1',
+        hostVisitToken: 7, canRelay: true, hostPresented: true, hostStateRevision: 0));
+      coordinator.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState',
+        'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'canRelay': false,
+        'hostPresented': false, 'hostStateRevision': ++_hostRevision, 'lifecycle': 'suspended'}));
+      time.elapse(const Duration(seconds: 1));
+      coordinator.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState',
+        'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'canRelay': true,
+        'hostPresented': true, 'hostStateRevision': ++_hostRevision, 'lifecycle': 'foreground'}));
+      time.elapse(const Duration(seconds: 1));
+      expect(coordinator.fault, UnityCommunicationFault.deliveryUnknown);
+      expect(coordinator.pump.inFlightCount, greaterThan(0));
+      coordinator.end();
+    });
+  });
 
   test('bridge.communication.next-entry.preserves-startup-deadline', () {
     fakeAsync((time) {
@@ -63,7 +237,7 @@ void main() {
       final operation = bridge.currentOperation!;
       coordinator.begin(operation);
       coordinator.bindHandshake(operation, const UnityHostHandshake(
-        entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: true));
+        entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: true, hostPresented: true, hostStateRevision: 0));
       time.flushMicrotasks();
       expect(coordinator.relayDeadlineMs, 2000);
       time.elapse(const Duration(seconds: 1));
@@ -165,6 +339,8 @@ void main() {
       expect(coordinator.bindHandshake(operation, const UnityHostHandshake(
         entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: false)), isTrue);
       final sent = attempts.first;
+      // Relay may precede ACK, but lifecycle and runtime readiness remain required.
+      coordinator.handleHostEvent(_event('hostState', sent, ready: true));
       coordinator.handleHostEvent(_event('relayCompleted', sent));
       expect(coordinator.initialClosed, isTrue);
       expect(coordinator.fault, isNull);
@@ -231,13 +407,13 @@ void main() {
       expect(coordinator.fault, UnityCommunicationFault.startupUnknown);
       expect(coordinator.pump.inFlightCount, 0);
       expect(coordinator.bindHandshake(operation, const UnityHostHandshake(
-        entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: true)), isFalse);
+        entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: true, hostPresented: true, hostStateRevision: 0)), isFalse);
       expect(coordinator.recover(operation), isTrue);
       expect(coordinator.entryOperationId, '1:1:2');
       expect(coordinator.bindHandshake(operation, const UnityHostHandshake(
-        entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: true)), isFalse);
+        entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: true, hostPresented: true, hostStateRevision: 0)), isFalse);
       expect(coordinator.bindHandshake(operation, const UnityHostHandshake(
-        entryOperationId: '1:1:2', hostVisitToken: 8, canRelay: true)), isTrue);
+        entryOperationId: '1:1:2', hostVisitToken: 8, canRelay: true, hostPresented: true, hostStateRevision: 0)), isTrue);
       coordinator.end();
     });
   });
@@ -257,7 +433,7 @@ void main() {
       final operation = bridge.currentOperation!;
       coordinator.begin(operation);
       coordinator.handleHostEvent(UnityHostEvent.fromMap({
-        'type': 'hostState', 'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'canRelay': true,
+        'type': 'hostState', 'entryOperationId': '1:1:1', 'hostVisitToken': 7, 'canRelay': true, 'hostPresented': true, 'hostStateRevision': 1,
       }));
       async.elapse(const Duration(seconds: 3));
       expect(sent, isEmpty);
@@ -285,7 +461,7 @@ void main() {
       final firstOperation = bridge.currentOperation!;
       coordinator.begin(firstOperation);
       coordinator.bindHandshake(firstOperation, const UnityHostHandshake(
-        entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: true));
+        entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: true, hostPresented: true, hostStateRevision: 0));
       final old = attempts.single;
       coordinator.end();
       bridge.endVisit(first);
@@ -293,7 +469,7 @@ void main() {
       final nextOperation = bridge.currentOperation!;
       coordinator.begin(nextOperation);
       coordinator.bindHandshake(nextOperation, const UnityHostHandshake(
-        entryOperationId: '1:2:2', hostVisitToken: 8, canRelay: true));
+        entryOperationId: '1:2:2', hostVisitToken: 8, canRelay: true, hostPresented: true, hostStateRevision: 0));
       coordinator.handleHostEvent(_event('hostState', old, ready: false));
       coordinator.handleHostEvent(_event('relayCompleted', old));
       expect(coordinator.fault, isNull);
@@ -333,7 +509,7 @@ void main() {
       final operation = bridge.currentOperation!;
       coordinator.begin(operation);
       coordinator.bindHandshake(operation, const UnityHostHandshake(
-        entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: true));
+        entryOperationId: '1:1:1', hostVisitToken: 7, canRelay: true, hostPresented: true, hostStateRevision: 0));
       final envelope = attempts.single;
       completions.single.complete(UnityHostSubmissionResult(hostVisitToken: envelope.hostVisitToken,
         availabilityRevision: envelope.availabilityRevision, attemptId: envelope.attemptId,

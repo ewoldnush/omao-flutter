@@ -75,9 +75,10 @@ sealed class _BridgeEvent {
 }
 
 final class _VisitEvent extends _BridgeEvent {
-  const _VisitEvent(this.action, this.visit);
+  const _VisitEvent(this.action, this.visit, {this.startupDeadlineMs});
   final _VisitAction action;
   final UnityDeviceVisit visit;
+  final int? startupDeadlineMs;
 }
 
 final class _NextStoryTransactionEvent extends _BridgeEvent {
@@ -163,9 +164,10 @@ final class _ForceCloseEvent extends _BridgeEvent {
 }
 
 final class _RestartHandshakeEvent extends _BridgeEvent {
-  const _RestartHandshakeEvent(this.operation, this.newEntryId);
+  const _RestartHandshakeEvent(this.operation, this.newEntryId, this.deadlineMs);
   final UnityDeviceOperationIdentity operation;
   final bool newEntryId;
+  final int? deadlineMs;
 }
 
 final class _GateUpdateEvent extends _BridgeEvent {
@@ -391,8 +393,8 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
   }
 
   bool _reduceEvent(_BridgeEvent event) => switch (event) {
-    _VisitEvent(:final action, :final visit) => switch (action) {
-      _VisitAction.begin => _beginVisit(visit),
+    _VisitEvent(:final action, :final visit, :final startupDeadlineMs) => switch (action) {
+      _VisitAction.begin => _beginVisit(visit, startupDeadlineMs),
       _VisitAction.shown => _confirmShown(visit),
       _VisitAction.next => _nextStory(visit),
       _VisitAction.resync => _requestResync(visit),
@@ -423,7 +425,7 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
     _ReadyLostEvent(:final identity, :final grant) => _invalidateReady(identity, grant),
     _ForceCloseEvent(:final operation, :final receivedAtMs) =>
       _forceClose(operation, receivedAtMs),
-    _RestartHandshakeEvent(:final operation, :final newEntryId) => _restartHandshake(operation, newEntryId),
+    _RestartHandshakeEvent(:final operation, :final newEntryId, :final deadlineMs) => _restartHandshake(operation, newEntryId, deadlineMs),
     _GateUpdateEvent(:final visit, :final canAcceptStart, :final closedSyncGeneration,
         :final minimumRelayRevision) => _updateGate(visit, canAcceptStart,
       closedSyncGeneration, minimumRelayRevision),
@@ -491,10 +493,14 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
       force: isEntry || isResync || isForced || isExit);
   }
 
-  bool beginVisit(UnityDeviceVisit visit) =>
-      _reduce(_VisitEvent(_VisitAction.begin, visit));
+  @override
+  bool beginVisit(UnityDeviceVisit visit, {int? startupDeadlineMs}) =>
+      _reduce(_VisitEvent(_VisitAction.begin, visit, startupDeadlineMs: startupDeadlineMs));
 
-  bool _beginVisit(UnityDeviceVisit visit) {
+  bool _beginVisit(UnityDeviceVisit visit, int? startupDeadlineMs) {
+    if (startupDeadlineMs != null && clock.elapsedMilliseconds >= startupDeadlineMs) {
+      return false;
+    }
     if (_isActiveSession != null &&
         !_isActiveSession(visit.sessionGeneration)) {
       return false;
@@ -530,7 +536,7 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
     _entryIntent = _entryTargets.isNotEmpty;
     _playbackEnabled = false;
     _shown = false;
-    _startupDeadlineMs =
+    _startupDeadlineMs = startupDeadlineMs ??
         clock.elapsedMilliseconds + timeouts.startup.inMilliseconds;
     _gateEntryId = _newHostEntryId(visit);
     _gate.begin(
@@ -1051,13 +1057,14 @@ final class UnityDeviceBridge implements StoryUnityDeviceBridge {
   bool forceClose(UnityDeviceOperationIdentity operation, {required int receivedAtMs}) =>
       _reduce(_ForceCloseEvent(operation, receivedAtMs));
 
-  bool restartHandshake(UnityDeviceOperationIdentity operation, {required bool newEntryId}) =>
-      _reduce(_RestartHandshakeEvent(operation, newEntryId));
+  bool restartHandshake(UnityDeviceOperationIdentity operation, {required bool newEntryId, int? deadlineMs}) =>
+      _reduce(_RestartHandshakeEvent(operation, newEntryId, deadlineMs));
 
-  bool _restartHandshake(UnityDeviceOperationIdentity operation, bool newEntryId) {
+  bool _restartHandshake(UnityDeviceOperationIdentity operation, bool newEntryId, int? deadlineMs) {
     if (!isCurrentOperation(operation) || _gateEntryId == null) return false;
+    if (deadlineMs != null && clock.elapsedMilliseconds >= deadlineMs) return false;
     if (newEntryId) _gateEntryId = _newHostEntryId(operation.visit);
-    _startupDeadlineMs = clock.elapsedMilliseconds + timeouts.startup.inMilliseconds;
+    _startupDeadlineMs = deadlineMs ?? clock.elapsedMilliseconds + timeouts.startup.inMilliseconds;
     _gate.begin(entryOperationId: _gateEntryId!, deadlineMs: _startupDeadlineMs!);
     return true;
   }

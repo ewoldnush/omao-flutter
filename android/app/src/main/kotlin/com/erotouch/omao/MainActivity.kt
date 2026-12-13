@@ -80,10 +80,16 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onResume() {
         super.onResume()
+        UnityChannelHost.onFlutterActivityResumed(true)
         NotificationPermissionHost.setActivity(this)
         NotificationPermissionHost.onHostResume()
         BackgroundControlHost.setActivity(this)
         BackgroundControlHost.onHostResume()
+    }
+
+    override fun onPause() {
+        UnityChannelHost.onFlutterActivityResumed(false)
+        super.onPause()
     }
 
     companion object {

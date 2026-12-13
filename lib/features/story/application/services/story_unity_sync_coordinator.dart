@@ -4,17 +4,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../bridges/unity_device/story_unity_device_bridge.dart';
+import '../../../../bridges/unity_device/unity_communication_coordinator.dart';
+import '../../../../bridges/unity_device/unity_host_visit_lifecycle.dart';
 import '../../../../bridges/unity_device/unity_device_bridge.dart'
     show storyUnityDeviceBridgeProvider;
 
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/platform/unity_bridge.dart';
 import '../../../../core/platform/unity_message.dart';
+import '../../../../core/platform/unity_ingress_message.dart';
 import '../../../../core/session/session_lifecycle.dart';
-import '../../../../core/storage/user_storage_service.dart';
 import '../providers/story_providers.dart';
 import 'story_bridge_service.dart';
 import 'story_control_lease_coordinator.dart';
+import 'story_entry_coordinator.dart';
 
 /// App-lifetime owner of Unity → Flutter story messages.
 ///
@@ -25,19 +28,26 @@ class StoryUnitySyncCoordinator {
   StoryUnitySyncCoordinator({
     required UnityBridge unityBridge,
     required StoryBridgeService? storyBridgeService,
+    StoryDataBindingRegistry? bindingRegistry,
+    StoryBridgeSessionState? sessionState,
     required StoryControlLeaseCoordinator storyControlLeaseCoordinator,
     StoryUnityDeviceBridge? unityDeviceBridge,
     required SessionLifecycle sessionLifecycle,
     required StoryUnityPendingMessageBuffer pendingBuffer,
     this.onRequestExit,
-  }) : _storyBridgeService = storyBridgeService,
+    this.onVisitExit,
+    this.hostVisitToken,
+    this.requireExitEvidence = false,
+  }) : _fixedService = storyBridgeService,
+       _bindingRegistry = bindingRegistry,
+       _sessionState = sessionState,
        _storyControlLeaseCoordinator = storyControlLeaseCoordinator,
        _unityDeviceBridge = unityDeviceBridge,
        _sessionLifecycle = sessionLifecycle,
        _pendingBuffer = pendingBuffer,
        instanceId = ++_nextInstanceId {
     AppLogger().info('[StorySync] coordinator created instance=$instanceId');
-    _unitySubscription = unityBridge.messages.listen(
+    _unitySubscription = unityBridge.storyIngress.listen(
       _handleUnityMessage,
       onError: (Object error, StackTrace stackTrace) {
         AppLogger().error(
@@ -50,24 +60,44 @@ class StoryUnitySyncCoordinator {
     _sessionSubscription = _sessionLifecycle.changes.listen(
       _handleSessionSnapshot,
     );
+    _contextGeneration = _sessionLifecycle.snapshot.generation;
+    _contextVisit = _storyControlLeaseCoordinator.currentLease?.token;
+    _detachVisit = _storyControlLeaseCoordinator.observeVisit(_handleVisit);
+    _bindingSubscription = _bindingRegistry?.changes.listen((_) {
+      if (!_disposed) unawaited(_flushPendingMessages());
+    });
     unawaited(_flushPendingMessages());
   }
 
   static var _nextInstanceId = 0;
 
   final int instanceId;
-  final StoryBridgeService? _storyBridgeService;
+  final StoryBridgeService? _fixedService;
+  final StoryDataBindingRegistry? _bindingRegistry;
+  final StoryBridgeSessionState? _sessionState;
+  StoryBridgeService? get _storyBridgeService =>
+      _bindingRegistry != null ? _bindingRegistry.current?.service : _fixedService;
   final StoryControlLeaseCoordinator _storyControlLeaseCoordinator;
   final StoryUnityDeviceBridge? _unityDeviceBridge;
   final SessionLifecycle _sessionLifecycle;
   final StoryUnityPendingMessageBuffer _pendingBuffer;
   final VoidCallback? onRequestExit;
-  late final StreamSubscription<UnityMessage> _unitySubscription;
+  final void Function(StoryControlLease lease)? onVisitExit;
+  final int? Function()? hostVisitToken;
+  final bool requireExitEvidence;
+  late final StreamSubscription<UnityIngressMessage> _unitySubscription;
   late final StreamSubscription<SessionSnapshot> _sessionSubscription;
+  StreamSubscription<void>? _bindingSubscription;
+  late final void Function() _detachVisit;
+  late int _contextGeneration;
+  int? _contextVisit;
+  bool _configStarted = false;
+  int _visitSerial = 0;
   var _disposed = false;
 
-  Future<void> _handleUnityMessage(UnityMessage message) async {
+  Future<void> _handleUnityMessage(UnityIngressMessage ingress) async {
     if (_disposed) return;
+    final message = ingress.message;
     final snapshot = _sessionLifecycle.snapshot;
     AppLogger().info(
       '[StorySync] inbound type=${message.type} instance=$instanceId '
@@ -87,6 +117,22 @@ class StoryUnitySyncCoordinator {
     if (message.type == UnityToFlutterMessages.requestExit) {
       final service = _storyBridgeService;
       final lease = _storyControlLeaseCoordinator.currentLease;
+      final evidence = ingress.nativeEvidence;
+      if (lease == null || lease.sessionGeneration != snapshot.generation ||
+          (requireExitEvidence && (evidence == null || evidence.hostVisitToken != hostVisitToken?.call()))) {
+        AppLogger().warning('[StorySync] reject requestExit without matching current host');
+        return;
+      }
+      final exitSerial = _visitSerial + 1;
+      final localExit = service
+          ?.exitScene(notifyUnity: false, releaseStoryControl: false)
+          .catchError((Object error, StackTrace stackTrace) {
+            AppLogger().error(
+              '[StorySync] requestExit service cleanup failed instance=$instanceId',
+              error: error,
+              stackTrace: stackTrace,
+            );
+          });
       if (lease != null) {
         _unityDeviceBridge?.endVisit(
           UnityDeviceVisit(
@@ -105,12 +151,11 @@ class StoryUnitySyncCoordinator {
       // requestExit means Flutter is already becoming visible; do not leave
       // the old service/session or route stranded because of that failure.
       try {
-        if (lease != null) {
-          await _storyControlLeaseCoordinator.release(
-            lease.token,
-            reason: 'unity-request-exit',
-          );
-        }
+        await _storyControlLeaseCoordinator.release(
+          lease.token,
+          reason: 'unity-request-exit',
+          sessionGeneration: lease.sessionGeneration,
+        );
       } catch (error, stackTrace) {
         AppLogger().error(
           '[StorySync] requestExit control release failed '
@@ -120,13 +165,7 @@ class StoryUnitySyncCoordinator {
         );
       }
       try {
-        if (service != null) {
-          await service.exitScene(
-            notifyUnity: false,
-            releaseStoryControl: false,
-            canFinishExit: () => _storyControlLeaseCoordinator.currentLease == null,
-          );
-        }
+        await localExit;
       } catch (error, stackTrace) {
         AppLogger().error(
           '[StorySync] requestExit service cleanup failed '
@@ -135,7 +174,10 @@ class StoryUnitySyncCoordinator {
           stackTrace: stackTrace,
         );
       } finally {
-        if (!_disposed && _storyControlLeaseCoordinator.currentLease == null) {
+        if (!_disposed && _storyControlLeaseCoordinator.currentLease == null &&
+            _sessionLifecycle.snapshot.generation == lease.sessionGeneration &&
+            _visitSerial == exitSerial) {
+          onVisitExit?.call(lease);
           onRequestExit?.call();
         }
       }
@@ -146,7 +188,7 @@ class StoryUnitySyncCoordinator {
       if (!snapshot.isActive) {
         if (snapshot.status == SessionStatus.anonymous &&
             snapshot.generation == 0) {
-          _pendingBuffer.enqueueProgress(message);
+          _pendingBuffer.enqueueProgress(message, sceneRevision: _sessionState?.sceneRevision);
         } else {
           AppLogger().warning(
             '[StorySync] ignore stale account progress request '
@@ -156,7 +198,8 @@ class StoryUnitySyncCoordinator {
         }
         return;
       }
-      _pendingBuffer.enqueueProgress(message);
+      if (message.type == UnityToFlutterMessages.configReady && _configStarted) return;
+      _pendingBuffer.enqueueProgress(message, sceneRevision: _sessionState?.sceneRevision);
       await _flushPendingMessages();
       return;
     }
@@ -172,6 +215,9 @@ class StoryUnitySyncCoordinator {
 
     final service = _storyBridgeService;
     if (service == null) {
+      if (message.type == UnityToFlutterMessages.storyEntered) {
+        _sessionState?.rememberUnityStory(message.data);
+      }
       AppLogger().warning(
         '[StorySync] ignore Unity message while user storage is unavailable '
         'type=${message.type} instance=$instanceId',
@@ -183,6 +229,16 @@ class StoryUnitySyncCoordinator {
 
   void _handleSessionSnapshot(SessionSnapshot snapshot) {
     if (_disposed) return;
+    if (snapshot.generation != _contextGeneration) {
+      final adoptInitialAnonymous = _contextGeneration == 0 && _contextVisit == null && snapshot.isActive;
+      if (!adoptInitialAnonymous) {
+        _pendingBuffer.clearAccountProgress();
+      } else {
+        _pendingBuffer.rebaseInitialAnonymous(_sessionState?.sceneRevision);
+      }
+      _contextGeneration = snapshot.generation;
+      _configStarted = false;
+    }
     if (snapshot.status == SessionStatus.active) {
       unawaited(_flushPendingMessages());
       return;
@@ -195,16 +251,59 @@ class StoryUnitySyncCoordinator {
     );
   }
 
+  void _handleVisit(StoryControlLease? lease) {
+    final token = lease?.token;
+    if (token == _contextVisit && (lease == null || lease.sessionGeneration == _contextGeneration)) return;
+    _contextVisit = token;
+    _visitSerial++;
+    _pendingBuffer.clearAccountProgress();
+    _configStarted = false;
+  }
+
   bool _isAccountProgressMessage(UnityMessage message) {
     return message.type == UnityToFlutterMessages.configReady ||
         message.type == UnityToFlutterMessages.requestUserProgress;
+  }
+
+  /// A confirmed loss ends only the visit whose native identity was checked
+  /// by the host lifecycle. Pause and temporary relay loss never call this.
+  void handleRuntimeLost(UnityDeviceVisit visit) {
+    if (_disposed) return;
+    final lease = _storyControlLeaseCoordinator.currentLease;
+    if (lease == null || lease.token != visit.token ||
+        lease.sessionGeneration != visit.sessionGeneration) return;
+    final exitSerial = _visitSerial + 1;
+    void notifyIfReleased() {
+      if (!_disposed && _storyControlLeaseCoordinator.currentLease == null &&
+          _sessionLifecycle.snapshot.generation == lease.sessionGeneration && _visitSerial == exitSerial) {
+        onVisitExit?.call(lease);
+      }
+    }
+    unawaited(_storyControlLeaseCoordinator.release(lease.token,
+      reason: 'unity-runtime-lost', sessionGeneration: lease.sessionGeneration).then((released) {
+      if (released) notifyIfReleased();
+    }, onError: (Object error, StackTrace stack) {
+      AppLogger().error('[StorySync] runtime loss cleanup failed', error: error, stackTrace: stack);
+      notifyIfReleased();
+    }));
   }
 
   Future<void> _flushPendingMessages() async {
     if (_disposed || !_pendingBuffer.tryStartDraining()) return;
     try {
       while (!_disposed) {
-        final message = _pendingBuffer.peek();
+        final currentSnapshot = _sessionLifecycle.snapshot;
+        if (currentSnapshot.generation != _contextGeneration) {
+          final adoptInitialAnonymous = _contextGeneration == 0 && _contextVisit == null && currentSnapshot.isActive;
+          if (!adoptInitialAnonymous) {
+            _pendingBuffer.clearAccountProgress();
+          } else {
+            _pendingBuffer.rebaseInitialAnonymous(_sessionState?.sceneRevision);
+          }
+          _contextGeneration = currentSnapshot.generation;
+          _configStarted = false;
+        }
+        final message = _pendingBuffer.peek(sceneRevision: _sessionState?.sceneRevision);
         if (message == null) return;
         final service = _storyBridgeService;
         final snapshot = _sessionLifecycle.snapshot;
@@ -213,21 +312,31 @@ class StoryUnitySyncCoordinator {
             (message.type == UnityToFlutterMessages.unityReady ||
                 snapshot.isActive);
         if (!canHandle) return;
+        // Once dispatch begins, its effect may be unknown. A later binding
+        // must not replay the request or complete a possibly partial pair.
+        _pendingBuffer.complete(message);
+        if (message.type == UnityToFlutterMessages.configReady) _configStarted = true;
         final handled = await service.handleUnityMessage(message);
         if (!handled) return;
-        _pendingBuffer.complete(message);
       }
     } finally {
       _pendingBuffer.finishDraining();
+      if (!_disposed && _storyBridgeService != null &&
+          _pendingBuffer.peek(sceneRevision: _sessionState?.sceneRevision) != null &&
+          (_sessionLifecycle.snapshot.isActive || _pendingBuffer.hasUnityReady)) {
+        scheduleMicrotask(_flushPendingMessages);
+      }
     }
   }
 
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _detachVisit();
     AppLogger().info('[StorySync] coordinator disposed instance=$instanceId');
     await _unitySubscription.cancel();
     await _sessionSubscription.cancel();
+    await _bindingSubscription?.cancel();
   }
 }
 
@@ -236,43 +345,50 @@ class StoryUnitySyncCoordinator {
 final storyUnitySyncCoordinatorProvider = Provider<StoryUnitySyncCoordinator>((
   ref,
 ) {
-  // StoryBridgeService reaches appDatabaseProvider, whose UserStorage is
-  // intentionally AsyncLoading until the account storage switch completes.
-  // Watch storage here so this provider rebuilds synchronously with a stable
-  // service instance; never capture Ref for use in an asynchronous callback.
-  final userStorage = ref.watch(userStorageNotifierProvider);
-  final storyBridgeService =
-      userStorage.valueOrNull == null
-          ? null
-          : ref.watch(storyBridgeServiceProvider);
+  ref.read(storySceneFaultCoordinatorProvider);
+  ref.read(storyEntryBindingPublisherProvider);
+  final registry = ref.read(storyDataBindingRegistryProvider);
+  final communication = ref.read(unityDeviceCommunicationProvider);
+  final host = ref.read(unityHostVisitLifecycleProvider);
   final coordinator = StoryUnitySyncCoordinator(
-    unityBridge: ref.watch(unityBridgeProvider),
-    storyBridgeService: storyBridgeService,
+    unityBridge: ref.read(unityBridgeProvider),
+    storyBridgeService: null,
+    bindingRegistry: registry,
+    sessionState: ref.read(storyBridgeSessionStateProvider),
     storyControlLeaseCoordinator: ref.read(
       storyControlLeaseCoordinatorProvider,
     ),
     unityDeviceBridge: ref.read(storyUnityDeviceBridgeProvider),
-    sessionLifecycle: ref.watch(sessionLifecycleProvider),
-    pendingBuffer: ref.watch(storyUnityPendingMessageBufferProvider),
-    onRequestExit: () {
-      ref.read(storyUnityExitRequestProvider.notifier).state++;
-    },
+    sessionLifecycle: ref.read(sessionLifecycleProvider),
+    pendingBuffer: ref.read(storyUnityPendingMessageBufferProvider),
+    hostVisitToken: () => communication.hostVisitToken,
+    requireExitEvidence: true,
+    onVisitExit: (lease) => ref.read(storyUnityVisitExitProvider.notifier).state =
+        (sessionGeneration: lease.sessionGeneration, visitToken: lease.token),
   );
+  host.setRuntimeLostObserver(coordinator.handleRuntimeLost);
+  try {
+    ref.read(storyEntryDataBindingProvider);
+  } catch (error, stack) {
+    registry.fail(error, stack);
+  }
   ref.onDispose(() {
+    host.setRuntimeLostObserver(null);
     unawaited(coordinator.dispose());
   });
   return coordinator;
 });
 
-/// Monotonic event token used by the active story route to react to a Unity
-/// requestExit without subscribing to the Unity broadcast stream itself.
-final storyUnityExitRequestProvider = StateProvider<int>((ref) => 0);
+/// Exit notification preserves the original account and visit identities.
+final storyUnityVisitExitProvider = StateProvider<({int sessionGeneration, int visitToken})?>((ref) => null);
 
 /// Survives coordinator recreation while user storage changes state.
 class StoryUnityPendingMessageBuffer {
   UnityMessage? _unityReady;
   UnityMessage? _configReady;
   UnityMessage? _progressRequest;
+  int? _configRevision;
+  int? _progressRevision;
   var _draining = false;
 
   void enqueueUnityReady() =>
@@ -280,15 +396,25 @@ class StoryUnityPendingMessageBuffer {
         type: UnityToFlutterMessages.unityReady,
       );
 
-  void enqueueProgress(UnityMessage message) {
+  void enqueueProgress(UnityMessage message, {int? sceneRevision}) {
     if (message.type == UnityToFlutterMessages.configReady) {
-      _configReady ??= message;
+      if (_configReady == null) { _configReady = message; _configRevision = sceneRevision; }
     } else if (message.type == UnityToFlutterMessages.requestUserProgress) {
       _progressRequest = message;
+      _progressRevision = sceneRevision;
     }
   }
 
-  UnityMessage? peek() => _unityReady ?? _configReady ?? _progressRequest;
+  bool get hasUnityReady => _unityReady != null;
+  void rebaseInitialAnonymous(int? sceneRevision) {
+    if (_configReady != null) _configRevision = sceneRevision;
+    if (_progressRequest != null) _progressRevision = sceneRevision;
+  }
+  UnityMessage? peek({int? sceneRevision}) {
+    if (_configReady != null && _configRevision != sceneRevision) { _configReady = null; _configRevision = null; }
+    if (_progressRequest != null && _progressRevision != sceneRevision) { _progressRequest = null; _progressRevision = null; }
+    return _unityReady ?? _configReady ?? _progressRequest;
+  }
 
   void complete(UnityMessage message) {
     if (identical(message, _unityReady)) _unityReady = null;
@@ -299,6 +425,8 @@ class StoryUnityPendingMessageBuffer {
   void clearAccountProgress() {
     _configReady = null;
     _progressRequest = null;
+    _configRevision = null;
+    _progressRevision = null;
   }
 
   bool tryStartDraining() {

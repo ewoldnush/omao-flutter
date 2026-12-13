@@ -3,9 +3,90 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omao_app/bridges/unity_device/unity_device_bridge.dart';
 import 'package:omao_app/core/session/session_lifecycle.dart';
+import 'package:omao_app/core/platform/unity_host_protocol.dart';
 import 'package:omao_app/features/story/application/services/story_control_lease_coordinator.dart';
 
 void main() {
+  test('story.control.admission.query-precedes-lease-and-cancelled-account-cannot-begin', () async {
+    final lifecycle = SessionLifecycle()..beginSession('first');
+    final query = Completer<UnityHostAdmissionEvidence>();
+    var registered = 0;
+    var reserved = 0;
+    final coordinator = StoryControlLeaseCoordinator(sessionLifecycle: lifecycle,
+      queryHostAdmission: () => query.future,
+      reserveTerminal: () { reserved++; return true; },
+      onLeaseRegisteredWithAdmission: (_, __) { registered++; },
+      enterStoryControl: () {}, exitStoryControl: () {});
+    final attempt = coordinator.acquire(reuseExisting: false);
+    expect(coordinator.currentLease, isNull);
+    expect(reserved, 0);
+    final termination = lifecycle.beginTermination(SessionTerminationReason.accountSwitch);
+    lifecycle.completeTermination(termination);
+    lifecycle.beginSession('second');
+    query.complete(const UnityHostAdmissionEvidence(nativeIncarnation: 'old', admissionRevision: 1));
+    expect(await attempt, isNull);
+    expect(coordinator.currentLease, isNull);
+    expect(reserved, 0);
+    expect(registered, 0);
+    await coordinator.dispose(); lifecycle.dispose();
+  });
+
+  test('story.control.admission.busy-rejects-before-query', () async {
+    final lifecycle = SessionLifecycle()..beginSession('first');
+    var calls = 0;
+    final coordinator = StoryControlLeaseCoordinator(sessionLifecycle: lifecycle,
+      sceneRegistrationBusy: () => true,
+      queryHostAdmission: () async { calls++; return const UnityHostAdmissionEvidence(
+        nativeIncarnation: 'registry', admissionRevision: 1); },
+      enterStoryControl: () {}, exitStoryControl: () {});
+    await expectLater(coordinator.queryAdmission(), throwsStateError);
+    expect(calls, 0);
+    expect(coordinator.currentLease, isNull);
+    await coordinator.dispose(); lifecycle.dispose();
+  });
+
+  test('story.control.admission.preserves-evidence-through-lease-registration', () async {
+    final lifecycle = SessionLifecycle()..beginSession('first');
+    final query = Completer<UnityHostAdmissionEvidence>();
+    final calls = <String>[];
+    UnityHostAdmissionEvidence? received;
+    final coordinator = StoryControlLeaseCoordinator(sessionLifecycle: lifecycle,
+      queryHostAdmission: () { calls.add('query'); return query.future; },
+      reserveTerminal: () { calls.add('reserve'); return true; },
+      onLeaseRegisteredWithAdmission: (_, evidence) { calls.add('register'); received = evidence; },
+      enterStoryControl: () {}, exitStoryControl: () {});
+    final acquiring = coordinator.acquire(reuseExisting: false);
+    expect(calls, ['query']);
+    expect(coordinator.currentLease, isNull);
+    const evidence = UnityHostAdmissionEvidence(nativeIncarnation: 'registry', admissionRevision: 9);
+    query.complete(evidence);
+    expect(await acquiring, isNotNull);
+    expect(calls, ['query', 'reserve', 'register']);
+    expect(received, same(evidence));
+    await coordinator.dispose(); lifecycle.dispose();
+  });
+
+  test('story.control.entry.registration-slot-blocks-new-visit', () async {
+    final lifecycle = SessionLifecycle()..beginSession('story-user');
+    var busy = true;
+    var reserved = 0;
+    var entered = 0;
+    final coordinator = StoryControlLeaseCoordinator(sessionLifecycle: lifecycle,
+      sceneRegistrationBusy: () => busy,
+      reserveTerminal: () { reserved++; return true; },
+      enterStoryControl: () { entered++; }, exitStoryControl: () {});
+    expect(await coordinator.acquire(reuseExisting: false), isNull);
+    expect(reserved, 0);
+    expect(entered, 0);
+    expect(coordinator.exitChannelBusy, isTrue);
+    busy = false;
+    expect(await coordinator.acquire(reuseExisting: false), isNotNull);
+    expect(reserved, 1);
+    expect(entered, 1);
+    await coordinator.dispose();
+    lifecycle.dispose();
+  });
+
   test('story.control.entry.registers-before-device-wait', () async {
     final lifecycle = SessionLifecycle()..beginSession('story-user');
     final ready = Completer<void>();

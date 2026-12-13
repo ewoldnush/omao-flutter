@@ -83,6 +83,16 @@ extern "C" void OmaoUnityShowWindow(id framework) {
   ((void (*)(id, SEL))objc_msgSend)(framework, selector);
 }
 
+extern "C" id OmaoUnityGetWindow(id framework) {
+  if (framework == nil) return nil;
+  SEL appControllerSelector = NSSelectorFromString(@"appController");
+  if (![framework respondsToSelector:appControllerSelector]) return nil;
+  id controller = ((id (*)(id, SEL))objc_msgSend)(framework, appControllerSelector);
+  SEL windowSelector = NSSelectorFromString(@"window");
+  if (controller == nil || ![controller respondsToSelector:windowSelector]) return nil;
+  return ((id (*)(id, SEL))objc_msgSend)(controller, windowSelector);
+}
+
 extern "C" void OmaoUnityHideWindow(id framework) {
   if (framework == nil) return;
   SEL appControllerSelector = NSSelectorFromString(@"appController");

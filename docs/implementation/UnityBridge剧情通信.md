@@ -7,6 +7,8 @@ Unity 负责剧情表现并输出既有的逻辑信号；Flutter Story Bridge �
 2026-12-08 确定并于 2026-12-09 修订的目标设计见 2.3：Bridge 按 Device 提供的 supportedChannels 过滤信号（MIO 因仅支持 vibration 而过滤 swing）；预先完成设备、能力及授权准备，准备好后才向 Story/Unity 发布可用。播放采用已确定的 v19 兼容策略：新进入 / Flutter 下一篇重置开启，普通 false 后合法非零信号可恢复原有效播放范围；这是已接受的兼容性降级，不作为设计漏洞。连接恢复本身只恢复可用性，强制关闭后仍需有效 true 或明确的新进入操作，无需退出重进。命令按 Bridge 接收语义判断，不能证明它产生于恢复之后，跨 visit 和同 visit 跨重连的无标识迟到消息均存在协议限制。ONE 与 MIO 各自按能力接收信号。该节为待实施设计，不能视为已经实现；数据与 visit 生命周期沿用 2.1、2.2 的现有机制。
 
 
+2026-12-12 补充的入口生命周期方案见 2.4：实名认证检查可能重建同账号的用户存储，页面不得长期持有可重建的数据 service；入口、显示结果和退出由稳定协调器管理。本节为待实施方案，不代表当前工作区的修复已完成或通过验收。
+
 ## 2. 组件说明
 
 
@@ -18,6 +20,7 @@ Unity 负责剧情表现并输出既有的逻辑信号；Flutter Story Bridge �
 
 - 基于当前 `SessionLifecycle.activeLease` 同步单个剧情或全目录的账号进度；服务端刷新失败时保留本地检查点兜底。
 - 按固定顺序向 Unity 发送 `userProgress` 和 `restoreUnlockProgress`，并生成兼容的 `payloadJson`、章节完成集合和检查点列表。
+- 上述“发送”只描述数据和调用顺序，不表示两条消息是 Unity 消费侧的原子事务；部分发送、重复和发送结果的证据等级按 2.4 处理，现有 void sender 返回不能证明送达。
 - 将 Unity 的数字剧情 ID 或规范 `storyId` 映射到 Flutter 的 `StoryCatalog` 条目。
 - 为 Flutter 发起的剧情进入构造 `enterScene` payload（角色、场景、权限、Unity storyId、检查点）；由调用方决定何时发送和显示 Unity。
 - 保存章节完成进度，并失效对应的角色/剧情进度缓存。
@@ -75,7 +78,7 @@ Unity 负责剧情表现并输出既有的逻辑信号；Flutter Story Bridge �
 <br>
 <br>
 
-### 2.3 Unity Device Bridge：设备准备与剧情信号适配（目标设计，待实施）
+### 2.3 Unity Device Bridge：设备准备与剧情信号适配
 
 #### 强制架构约束：Unity 保持不变，Bridge 统一承担适配
 
@@ -514,37 +517,38 @@ Unity 初始缓存与状态回包仍通过单一版本快照控制。初始化�
 
 **启动计时可以先于 hostVisitToken，状态提交必须晚于 token 绑定。**启动操作先以 Flutter 已知的本地进入作用域关联；只有宿主签发并确认身份之后，才能构造带 hostVisitToken 的状态 envelope。显示握手与状态提交是两项不同的 Bridge 操作，前者不要求预先拥有宿主 token，也不等待 Unity 冷启动完成才签发 token。
 
-1. Flutter 接受一次新进入时，在调用宿主之前记录本地账号 generation、visitToken 和进入代次，作为 entryOperationId，建立一次进入意向、捕获 entryTargets，并启动原 30 s startupDeadline。此时 hostVisitToken 尚未绑定，播放和初始化门槛均关闭。设备准备可按本地作用域独立进行，仍使用各自原 10 s 准备期限。
+1. Flutter 接受一次新进入时，在调用宿主之前记录本地账号 generation、visitToken 和进入代次，作为 entryOperationId，建立一次进入意向并捕获 entryTargets。路由首次进入的 120 s 期限按 2.4 从 Gate 放行后自动进入开始计时，此处沿用同一绝对 entryDeadline 作为 startupDeadline，不重新开 120 s；既有同 visit 下一篇仍遵守原期限与阶段归约规则。此时 hostVisitToken 尚未绑定，播放和初始化门槛均关闭。设备准备可按本地作用域独立进行，仍使用各自原 10 s 准备期限。
 2. 显示 / 建立宿主周期的内部请求携带 entryOperationId，不携带虚构或上一 visit 的 hostVisitToken。Android / iOS 消息桥在统一串行边界接受该进入，签发与本次显示周期绑定的 hostVisitToken，并以默认关闭的入站门槛登记它；随后启动 / 显示 Unity。签发 token 不等于容器已显示、Unity 已 ready 或实际可 relay。
 3. 原生通过显示握手的独立回执 / 等价内部事件，返回 entryOperationId、hostVisitToken 及当前宿主状态；该回执不能被等待 Unity ready 的显示 Future 阻塞。相同进入操作复用同一身份，不因回执重复、状态查询或 onUnitySurfaceShown 再分配 token；真正的新 visit 才取得新身份。这些关联字段只在 Flutter↔原生 Bridge 内使用，不改变 Unity 收发 JSON。
-4. Flutter 收到握手后，同步校验账号、本地 visit 及该握手捕获的宿主建立标识仍有效、未退出且原 startupDeadline 未到，再绑定 hostVisitToken。同 visit 的下一篇可以推进剧情进入代次，但不会单独作废仍有效的宿主建立操作；不能据此丢弃同宿主的有效握手，也不能给旧握手补贴另一宿主身份，身份分工见后文。绑定 token 不重新起算 30 s，也不重建进入意向或设备准备。显示确认与宿主可 relay 证据仍各按其事实记录；消费进入意向前须确认本次显示成功。
+4. Flutter 收到握手后，同步校验账号、本地 visit 及该握手捕获的宿主建立标识仍有效、未退出且原 startupDeadline 未到，再绑定 hostVisitToken。同 visit 的下一篇可以推进剧情进入代次，但不会单独作废仍有效的宿主建立操作；不能据此丢弃同宿主的有效握手，也不能给旧握手补贴另一宿主身份，身份分工见后文。绑定 token 不重新起算 120 s，也不重建进入意向或设备准备。显示确认与宿主可 relay 证据仍各按其事实记录；消费进入意向前须确认本次显示成功。
 5. **token 未取得期间，状态只在 Dart 合并为最新本地投影，不发状态提交。**它不占用普通 / 关闭请求槽，不分配发送 attempt，不启动 availabilityAckTimeout 或 availabilityRelayTimeout；握手本身使用原启动期限兜底。token 取得后且有关闭请求槽额度时，发送时读取最新投影，构造第一份完整关闭状态 envelope：携带本次 token、有效 revision / gateGeneration / 关闭同步代次，enabled=false，connected 按此时实际 ready 计算。不回放 token 取得前的状态历史，也不绕过全局槽额度。
 6. 第一份状态实际提交后才开始原 2 s availabilityAckTimeout；宿主可在 Unity 尚未 ready 时先返回 queued。queued 与当前宿主可 relay 两项证据都满足后，再起算独立 2 s relay 观察。显示、准备和关闭 relay 全部满足且进入意向仍有效时，才按既定 v19 进入策略开启。
 7. 握手期间失败、退出 / 切号或启动到期时，立即作废本地进入作用域及意向、清理原设备准备；没有 token 时也不尝试发送无身份的关闭状态。原生按 entryOperationId 精确取消 / 作废对应待进入周期；迟到签发或显示回调只收尾原操作，不能绑定到新 visit、重新打开已作废周期或关闭另一有效周期。有 token 后的状态提交仍走原版本闸门，不能给旧 envelope 补贴新 token。
 
-早到宿主状态事件须携带 entryOperationId 和原生已签发的 token；Dart 可合并保留当前待进入操作的一份最新宿主状态及其 Dart 接收时间，握手校验同一 token 后再采用，不无限保存事件历史。token 绑定前收到的播放 true / signal 不进入延后重放队列；原生默认门槛为关闭，Dart 也不能在后续绑定 token 后把旧请求变为有效。握手未返回、宿主就绪事件也缺失时，原 30 s 启动期限仍能终结等待。
+早到宿主状态事件须携带 entryOperationId 和原生已签发的 token；Dart 可合并保留当前待进入操作的一份最新宿主状态及其 Dart 接收时间，握手校验同一 token 后再采用，不无限保存事件历史。token 绑定前收到的播放 true / signal 不进入延后重放队列；原生默认门槛为关闭，Dart 也不能在后续绑定 token 后把旧请求变为有效。握手未返回、宿主就绪事件也缺失时，原 120 s 启动期限仍能终结等待。
 
 验收覆盖 token 到达晚于设备 ready、握手超过 2 s 但在启动期限内返回、Unity ready / 显示事件早于握手、握手永久挂起、旧进入握手晚于退出 / 切号 / 新 visit、重复显示回调及请求槽已满。断言无 token 不提交状态、不计提交回执超时；绑定后只发送最新关闭投影，所有后续阶段沿用原进入身份及 deadline，不自动放行早到播放消息，不影响新 visit。
 
 #### Unity 启动等待、queued 后的 relay 观察与通信故障
 
-**提交回执、Unity 启动等待与实际 relay 分别计时。**Bridge 配置初值为 `availabilityAckTimeout=2 s`、`unityStartupTimeout=30 s`、`availabilityRelayTimeout=2 s`，均待当前 Unity 包真机校准。queued 只证明宿主登记了状态；宿主尚不可 relay 时不启动 2 s relay 观察，也不能把正常冷启动等待记为 relayUnknown。全部使用 Dart 常驻单调时钟，不读取原生时间作换算，不新增 Unity 消费 ACK。
+**提交回执、Unity 启动等待与实际 relay 分别计时。**Bridge 配置初值为 `availabilityAckTimeout=2 s`、首次进入 `unityStartupTimeout=120 s`、已有 visit 通信恢复 `unityRecoveryStartupTimeout=30 s`、`availabilityRelayTimeout=2 s`，均待当前 Unity 包真机校准。queued 只证明宿主登记了状态；宿主尚不可 relay 时不启动 2 s relay 观察，也不能把正常冷启动等待记为 relayUnknown。全部使用 Dart 常驻单调时钟，不读取原生时间作换算，不新增 Unity 消费 ACK。
 
 | 观察 | 起算点 | 成功或到期处理 |
 |---|---|---|
 | availabilityAckTimeout | 2 s，从 Dart 实际发起该 attempt 的状态提交调用时记录 ackStartedAtMs，ackDeadline=ackStartedAtMs+timeout；仅登记 pending 尚未调用时不起算 | 期限内收到有效回执即按其 queued / stale / dropped / failed 语义处理；无有效回执则记 deliveryUnknown 并进入通信故障，不靠 relay 观察补救，不释放仍未结束的底层请求槽 |
-| unityStartupTimeout | 30 s；Dart 接受新 visit 的显示 / 启动操作时，先于调用宿主或等待显示 Future 记录 startupStartedAtMs 和 startupDeadline，包含 token 握手等待。真实桥接失效后的明确恢复另按接受该恢复操作时登记；不是从每次 queued 或 unityReady 起算 | 期限内绑定有效 token 并确认匹配当前宿主周期的可 relay 证据才结束启动等待；握手或就绪到期未完成记 startupUnknown 并进入通信故障，取消本次进入开启意向。明确启动失败立即处理，不等满 30 s |
+| unityStartupTimeout | 120 s；首次进入沿用 2.4 在 Gate 放行时建立的 entryStartedAt/startupDeadline，数据准备及 token 握手共用预算，不在调用宿主、queued 或 unityReady 时重新计时 | 期限内绑定有效 token 并确认匹配宿主的可 relay 证据才结束启动等待；握手/就绪到期未完成记 startupUnknown。明确失败立即处理，不等满 120 s |
+| unityRecoveryStartupTimeout | 30 s；仅用于已完成入口的同 visit 通信恢复，从首次接受该恢复操作起算；首次入口未完成时的恢复仍受原 120 s entryDeadline，不额外增加预算 | 恢复就绪未知按原通信故障合同处理，不覆盖历史 completed，不自动建立新 visit，也不因重复恢复事件续期 |
 | availabilityRelayTimeout | 2 s；Dart 分别记录当前同步阶段首次 queued 的 queuedObservedAtMs 和宿主可 relay 的 hostRelayReadyObservedAtMs。两项均满足且尚无完成证据时，relayStartedAtMs=max(queuedObservedAtMs, hostRelayReadyObservedAtMs)，relayDeadline=relayStartedAtMs+timeout | 期限内收到匹配的完整 relay 证据才完成；到期仍无证据记 relayUnknown 并进入通信故障。宿主本已就绪则由 queued 起算，queued 先到则等待就绪后才起算 |
 
-**可 relay 证据由原生消息桥提供。**Android / iOS 应用宿主按当前 hostVisitToken / 桥接周期确认既有 Unity ready、当前容器可见以及实际 relay 引用已挂接，再以 Flutter↔原生内部状态事件 / 握手快照通知 Dart；queued 回执可附带当前可 relay 状态以覆盖先后乱序。仅收到原始 unityReady 或显示 Future 返回，不能跳过这些宿主条件。Dart 在平台回调同步接收时取自身单调时间；若宿主早已就绪则在本次握手读取其当前事实，不比较原生时间。早到事件按上节 entryOperationId 与 token 绑定规则验证；token 绑定前不能解除启动等待，绑定时也必须复核原 startupDeadline，旧 visit 证据不能解除新启动等待。这些字段不进入 Unity JSON，不修改 Unity 包或 Device。
+**可 relay 证据由原生消息桥提供。**Android / iOS 应用宿主按当前 hostVisitToken / 桥接周期确认既有 Unity ready、当前容器的生命周期前台事实以及实际 relay 引用已挂接，再以 Flutter↔原生内部状态事件 / 握手快照通知 Dart；queued 回执可附带当前可 relay 状态以覆盖先后乱序。生命周期事实及当前实现的缺口见 2.4“四层启动事实”：startActivity 返回、onCreate 挂接或现有乐观 unityVisible 不能替代 hostPresented；unityReady/canRelay 不表示业务或热更完成。仅收到原始 unityReady 或显示 Future 返回，不能跳过这些宿主条件。Dart 在平台回调同步接收时取自身单调时间；若宿主早已就绪则在本次握手读取其当前事实，不比较原生时间。早到事件按上节 entryOperationId 与 token 绑定规则验证；token 绑定前不能解除启动等待，绑定时也必须复核原 startupDeadline，旧 visit 证据不能解除新启动等待。这些字段不进入 Unity JSON，不修改 Unity 包或 Device；所需 Flutter/原生内部事件改造仍须实施。
 
 **正常冷启动期间保留有效进入意向。**等待宿主就绪时初始化门槛和播放仍关闭，原生只保留最新待同步状态，不缓存剧情信号、不按计时器重复提交。只要本次进入意向及设备准备仍有效，Unity 在启动期限内就绪、关闭状态对在随后 relay 期限内完成后，即可按 v19 进入策略消费原意向；无需用户额外 toggle(true)。设备准备仍独立使用原 10 s 总期限，成功设备可保留 ready 等待宿主；冷启动等待不延长设备准备，不恢复已经超时 / 取消的准备或意向。无设备、准备全部失败、普通 false、退出及其他真实失效仍按既定规则取消意向。
 
-例如状态在第 0 秒 queued、设备第 1 秒 ready、Unity 第 6 秒才可 relay：前 6 秒属于正常启动等待，第 6 秒开始 2 s relay 观察，关闭状态对按期完成后可自动开启本次进入。若第 30 秒仍不可 relay，则是启动未知；若第 6 秒已可 relay、至第 8 秒仍无完整转发证据，才是 relay 未知。启动期限只约束就绪到达，不要求实际 relay 也必须挤进同一个 30 s 窗口。
+例如状态在第 0 秒 queued、设备第 1 秒 ready、Unity 第 6 秒才可 relay：前 6 秒属于正常启动等待，第 6 秒开始 2 s relay 观察，关闭状态对按期完成后可自动开启本次进入。若第 120 秒仍不可 relay，则是启动未知；若第 6 秒已可 relay、至第 8 秒仍无完整转发证据，才是 relay 未知。路由首次进入还受 2.4 的统一 entryDeadline 约束：需要的初始化关闭 relay 若到该期限仍未完成，不因第 119 秒才 ready 再延长到第 121 秒；已完成进入后的独立重同步仍按原阶段期限处理。
 
 queued 回执若已结束底层状态提交 Future，对应请求槽按原规则释放；relay 观察只是另一个有界状态记录，不重新占用发送槽，也不以槽已空闲推断转发已完成。原生明确上报 relayFailed 时立即进入通信故障，不等观察期限到达。
 
-**每个阶段只保留一个绝对 deadline。**Bridge 仅保留当前宿主周期的启动观察和当前待确认状态同步的合并 relay 观察，绑定账号、visit、hostVisitToken、关闭同步代次和待确认 revision；后续 revision、queued 回包、最新状态替换、普通重显或重复 unityReady 只更新 / 合并待确认目标，不重新起算或增加计时器。relay 计时一旦启动，不因可 relay 状态变化而暂停或重置，也不退回重新领取 30 s 启动预算；真实桥接失效按故障处理，明确恢复才建立新周期。初始化可由同一关闭同步代次下较新的完整关闭状态对完成，不要求已被合并替换的旧 revision 再次 relay；旧的 / 不满足当前目标的完成不能清除观察。关闭同步代次及其内部关联只在 Flutter 与原生 Bridge 间传递，不加入 Unity payload。
+**每个阶段只保留一个绝对 deadline。**Bridge 仅保留当前宿主周期的启动观察和当前待确认状态同步的合并 relay 观察，绑定账号、visit、hostVisitToken、关闭同步代次和待确认 revision；后续 revision、queued 回包、最新状态替换、普通重显或重复 unityReady 只更新 / 合并待确认目标，不重新起算或增加计时器。relay 计时一旦启动，不因可 relay 状态变化而暂停或重置，也不退回重新领取 120 s 启动预算；真实桥接失效按故障处理，明确恢复才建立新周期。初始化可由同一关闭同步代次下较新的完整关闭状态对完成，不要求已被合并替换的旧 revision 再次 relay；旧的 / 不满足当前目标的完成不能清除观察。关闭同步代次及其内部关联只在 Flutter 与原生 Bridge 间传递，不加入 Unity payload。
 
 **乱序与通知丢失**
 
@@ -556,13 +560,15 @@ queued 回执若已结束底层状态提交 Future，对应请求槽按原规则
 
 同一故障只归约一次；故障通知自身再次 queued、继续变更关闭 revision 或重复 ready 不自动创建新恢复周期、重置 deadline 或周期性重试。relay 观察超时不取消原生任务，不释放底层未结束请求槽，也不允许另建并行 relay 泵；旧任务及完成回调继续精确收尾。过期关闭同步代次的迟到证明只记录原结果，不能解除当前故障、开放新门槛或恢复进入意向。
 
-**恢复条件。**宿主明确恢复 / 一个合并后的有界重同步操作建立新的关闭同步代次及 availabilityRevision，在现有请求槽有额度时提交最新关闭状态；故障后新接受的 Flutter 下一篇同样构成一次明确恢复触发。即使 payload 相同，旧代次的 relayed 记录也不能完成新阶段。旧原生 relay 尚在途时继续由原单一泵串行 / 合并处理，不能越过它并行重发。新阶段重新观察提交回执；宿主仍不可 relay 时以本次明确恢复的 30 s 启动期限等待，已可 relay 时直接登记当前就绪事实，待 queued 也满足后观察 2 s relay 完成。只有匹配的完整关闭 relay 在期限内被证明，才能解除通信故障并按当前 ready 重新开放接收门槛。没有 ready 仍报告 false/false；已有 ready 先报告 true/false。故障前被取消的意向和播放不恢复；故障后明确新建且仍有效的下一篇意向，可以按下节消费，再发布新剧情的开启状态，无需再等 Unity true。没有这类新意向时仍需有效新 true 或明确新进入。重复恢复通知合并到当前尝试，不重置其期限；正常首次启动就绪沿用原进入意向，不套用故障恢复后的关闭规则。全程不新增 Unity ACK、消息类型或 Device 接口。
+**恢复条件。**宿主明确恢复 / 一个合并后的有界重同步操作建立新的关闭同步代次及 availabilityRevision，在现有请求槽有额度时提交最新关闭状态；故障后新接受的 Flutter 下一篇同样构成一次明确恢复触发。即使 payload 相同，旧代次的 relayed 记录也不能完成新阶段。旧原生 relay 尚在途时继续由原单一泵串行 / 合并处理，不能越过它并行重发。新阶段重新观察提交回执；宿主仍不可 relay 时，首次入口未完成继续继承原 120 s entryDeadline，已完成入口的恢复才从明确恢复起算独立 30 s 期限。已可 relay 时直接登记当前就绪事实，待 queued 也满足后观察 2 s relay 完成。只有匹配的完整关闭 relay 在期限内被证明，才能解除通信故障并按当前 ready 重新开放接收门槛。没有 ready 仍报告 false/false；已有 ready 先报告 true/false。故障前被取消的意向和播放不恢复；故障后明确新建且仍有效的下一篇意向，可以按下节消费，再发布新剧情的开启状态，无需再等 Unity true。没有这类新意向时仍需有效新 true 或明确新进入。重复恢复通知合并到当前尝试，不重置其期限；正常首次启动就绪沿用原进入意向，不套用故障恢复后的关闭规则。全程不新增 Unity ACK、消息类型或 Device 接口。
 
-验收覆盖冷启动超过 2 s 但 30 s 内就绪、启动永久未就绪、ready 先于 / 晚于 queued、完整证明先于 queued、证明通过入站 envelope 补达、宿主已就绪后任务 / 完成通知永久挂起、部分 relay、revision 持续变化不续期、旧完成晚于新恢复阶段、两个请求槽已满及原 relay 仍挂起。断言正常冷启动保留有效进入意向，初始化完成可直接开启；启动 30 s 到期才记 startupUnknown，两项条件满足后的 2 s 到期才记 relayUnknown；设备准备不续期，迟到通知不恢复故障已取消的意向，恢复重同步仍受额度和单一泵约束。
+验收覆盖冷启动超过 2 s 但 120 s 内就绪、启动永久未就绪、ready 先于 / 晚于 queued、完整证明先于 queued、证明通过入站 envelope 补达、宿主已就绪后任务 / 完成通知永久挂起、部分 relay、revision 持续变化不续期、旧完成晚于新恢复阶段、两个请求槽已满及原 relay 仍挂起。断言正常冷启动保留有效进入意向，初始化完成可直接开启；启动 120 s 到期才记 startupUnknown，两项条件满足后的 2 s 到期才记 relayUnknown；设备准备不续期，迟到通知不恢复故障已取消的意向，恢复重同步仍受额度和单一泵约束。
 
 #### 通信故障后立即进入下一篇
 
 **本轮暂缓处理：三方身份校验失败后的 Story 业务回滚与用户提示。**Flutter 已确认下一篇存在，但 Bridge / 通信协调器 / 宿主的身份校验未通过时，暂沿用 v19 的 Story 业务推进方式：回调不向 Story 返回失败，剧情会话和 `enterScene` 流程继续；不新增用户提示、重试按钮或 Unity 消息。已接受的代价是异常情况下 Story 可能已进入新剧情而 Bridge 尚未接受此次进入，设备输出可能保持关闭，不能承诺本次进入意向被消费；用户可退出后重新进入。此暂缓不放宽设备安全边界：旧身份不得获得新会话的输出资格，不得恢复旧帧或绕过初始化门槛和停止屏障；若验证发现违反这些边界，仍须修复。以下三方身份一致性、故障后恢复及正常校验通过的切篇规则仍是本轮目标；仅暂缓校验失败时的 Story 业务回滚与提示。
+
+该暂缓只描述设备/通信三方接线的业务回滚，不允许绕过 2.4 新增的原生场景代次登记，也不涵盖登记通道已不可继续而用户被留在 Unity 内无反馈的情况。原生登记缺少确认、失败或超时时，C 的 payload 不得发送；登记超时/槽忙的可见故障回退按 2.4 执行，不通过新增 Unity 错误消息实现。已完成入口后的切篇使用 2.4 独立的场景任务/登记期限，不引用已结束的 entryDeadline，也不因此重开宿主启动预算。
 
 **保留故障后明确接受的新进入意向，待本次恢复成功后消费；故障前已取消的旧意向不复活。**已有 fault 是通信尚不可用的状态，不是每次切篇都重新取消意向的事件。采用此规则延续 v19 新进入开启行为，避免 Unity 不补 true 时新剧情一直关闭；恢复前仍不允许输出、不缓存或补播已丢弃信号。
 
@@ -596,7 +602,7 @@ queued 回执若已结束底层状态提交 Future，对应请求槽按原规则
 
 **最后一次接受的场景进入请求生效，旧异步任务不得在新请求之后补发场景。**Bridge 的进入意向与输出代次只约束设备链路；Story 自身还须隔离进度同步、checkpoints 读取及 enterScene 发送的异步延续。该规则覆盖正常切篇和通信恢复中的 B → C，也适用于 Flutter 指定剧情进入；不是三方身份校验失败后的业务回滚或用户提示，不属于前文暂缓范围。
 
-Story / StoryDataBridgeService 持有无 Device 类型的场景进入代次 sceneEntryGeneration。接受已确认目标的进入请求时，在首次 await 之前同步推进代次，捕获原账号 lease / generation、当前 Story visit、服务存活身份及本次目标 characterId / sceneId / storyId / unityStoryId / permissions，形成不可变的任务上下文。接受 C 时立即使 B 的任务失效；不能仅比较 storyId，相同剧情的两次进入也属于不同任务。该代次只在 Flutter 内使用，不进入 Unity JSON，不使用 grant、设备 session 或通信健康状态决定 Story 业务是否推进。
+稳定 Story 协调层持有无 Device 类型的场景进入代次 sceneEntryGeneration；数据服务只接收捕获的原任务身份，不拥有可随 service 重建清零的场景计数器。接受已确认目标的进入请求时，在首次 await 之前同步推进代次，捕获原账号 lease / generation、当前 Story visit、服务存活身份及本次目标 characterId / sceneId / storyId / unityStoryId / permissions，形成不可变的任务上下文。接受 C 时立即使 B 的 Dart 任务失效；不能仅比较 storyId，相同剧情的两次进入也属于不同任务。该代次还须按 2.4 的原生场景代次闸门同步至 Flutter↔原生内部消息桥，但不进入 Unity JSON，不使用 grant、设备 session 或通信健康状态决定 Story 业务是否推进。
 
 | 异步边界 | 任务校验与处理 |
 |---|---|
@@ -610,9 +616,11 @@ Story / StoryDataBridgeService 持有无 Device 类型的场景进入代次 scen
 
 最终校验与实际调用传输入口之间不再插入 await 或无校验的异步队列；若发送包装自身有等待或队列，也须在真正提交平台调用前复核原任务，不能只在入队前判断。该规则拦截尚未实际提交的旧场景及其附带进度，不使用设备状态发布器的 availabilityRevision / 请求槽去合并场景消息，不改变既有 enterScene、userProgress、restoreUnlockProgress payload。
 
-退出当前 Story visit、切换 / 终止账号、服务 dispose 时，同步使其未完成场景任务失效；新服务即使从相同的局部代次开始，也不能让旧服务的任务重新有效。单纯通信故障 / 恢复或设备准备结果不作为 Story 场景代次的替代依据，保留前文“Bridge 校验失败时 Story 业务暂沿用原方式推进”的边界。旧进度同步等底层 Future 可以按原账号 / 原剧情的数据契约完成，不要求为此取消网络或回滚已完成的独立数据写入；其返回结果不能越权推进当前场景或发送到新 visit。
+退出当前 Story visit、切换 / 终止账号时同步使原未完成场景任务失效；数据服务 dispose 使该绑定的未完成任务失效，但不能清零稳定层场景代次或原生拒旧门槛，新服务不能让旧任务重新有效。单纯通信故障 / 恢复或设备准备结果不作为 Story 场景代次的替代依据，保留前文“Bridge 校验失败时 Story 业务暂沿用原方式推进”的边界。旧进度同步等底层 Future 可以按原账号 / 原剧情的数据契约完成，不要求为此取消网络或回滚已完成的独立数据写入；其返回结果不能越权推进当前场景或发送到新 visit。
 
-**已提交消息不承诺撤回。**若 enterScene(B) 已在 C 被接受前实际提交，B 属于当时有效任务；本地代次不能取消原生在途消息，也不表示 Unity 已消费或撤销。后续顺序继续由现有通用传输链路负责。本节保证的是：C 被接受后，尚未提交的 B 不得再提交 enterScene(B) 或其过期附带进度；不能用 Future 结束或取消宣称原生消息已撤回。
+**Dart 提交、原生登记与 relay 是不同边界。**本节“实际提交”明确指 Dart 已调用平台传输入口，不是 Unity 已收到；C 被 Dart 接受后，尚未提交的 B 不得再发起平台调用。B 若此前已调用平台但尚未执行原生代码，属于在途任务，Dart 本地检查无法撤回。2.4 必须另外维护原生最新场景代次：原生登记 C 后，即使 C 已 relay、B 才到达，B 也须按较旧代次被拒绝；不再依赖通用发送链路的到达顺序或 dispatchOperationId 去重。
+
+原生获知 C 之前仍不能禁止所有 B relay：若顺序为“Dart 接受 C → C 的代次登记尚未到原生 → 原生先处理已在途 B”，原生尚无拒绝 B 的证据。严格的原生拒旧保证从 C 在原生串行边界登记时起成立，登记回执供 Flutter 确认该事实；这不把 Dart 本地接受改名为原生接受，也不推迟本地立即失效。若要求从 Dart 接受时刻起连已在途 B 都绝不 relay，现有异步桥与不修改 Unity 的边界不能兑现，须另行确定跨端同步/消费合同，不能以增加字段声称已解决。已实际 relay 的 B 仍不承诺撤回或取消 Unity 后续处理。
 
 **已接受的 Unity 通知限制。**现有 `storyEntered` 不携带 Flutter 场景进入代次，Unity 代码和协议不修改。Flutter 无法区分迟到的旧剧情通知与 Unity 内部主动进入同一剧情；继续按现有接收语义处理，可能暂时改变 Story 当前会话，不将它推断或补贴为新的 Flutter 场景任务。该降级不放宽设备门槛及旧操作隔离。
 
@@ -793,11 +801,12 @@ nowMs < startAt         → 等待剩余时间
 
 逻辑播放时长、硬件脉冲长度、故障观察期限分别定义，不用一个 timeout 表示。当前 ONE/MIO Profile 将 duration=null 编码为 200 ms，Sender 每 200 ms 周期刷新；这属于当前 Device/Profile 实现事实，Bridge 不据此识别产品或编码短脉冲。Sender 默认单次写观察超时 5 s，停止 Registry 默认超时 10 s；本次不修改这些参数。5 s/10 s 是软件判定写失败/停止失败的期限，既不要求等满才请求停止，也不表示外设必然会震动这么久。
 
-Bridge 采用下列统一配置初值；**Unity 启动预算 30 s、设备准备总预算 10 s、清理 / 提交回执 / relay / 输出观察及停止预算 2 s 均待真机校准，不是已验证的硬件安全上限**，不因 ONE/MIO 型号设不同值：
+Bridge 采用下列统一配置初值；**首次 Unity 进入预算 120 s、同 visit 通信恢复/新切篇任务预算各 30 s、设备准备总预算 10 s、清理 / 提交回执 / relay / 输出观察及停止预算 2 s 均待真机校准，不是已验证的硬件安全上限**，不因 ONE/MIO 型号设不同值：
 
 | 时序/预算 | 初始取值与计时起点 | 到点处理 |
 |---|---|---|
-| Unity 启动等待 `unityStartupTimeout` | 30 s，从 Dart 接受新 visit 的显示 / 启动或真实桥接失效后的明确恢复操作时起算；包含 token 握手和宿主可 relay 等待，token 绑定 / queued / revision / 重复 ready 不续期 | 握手或就绪未完成则 startupUnknown 并进入通信故障，取消本次进入意向；期限内正常冷启动保留有效意向，无 token 不提交状态、不计提交回执或 relay 的 2 s，不延长设备准备 |
+| 首次 Unity 进入 `unityStartupTimeout` | 120 s，从 Gate 放行后开始自动进入时起算，数据/引擎初始化/token 握手/宿主可 relay/必要 bootstrap 共用 2.4 的 entryDeadline，重复事件不续期 | 握手或就绪未完成则 startupUnknown，数据/dispatch 到期按对应阶段处理；保留正常冷启动等待，无 token 不提交状态，不延长设备准备 |
+| 同 visit 通信恢复 `unityRecoveryStartupTimeout` | 30 s，仅从已完成入口后的明确恢复操作起算；切篇、重绑定或 ready 通知不刷新原恢复期限 | 按原通信故障合同处理；不重做首次进入、不覆盖历史成功，也不放宽每设备准备/停止预算 |
 | 每设备准备总预算 `preparationTimeout` | 10 s，从登记该精确 session 的准备操作时起；能力等待、requestOutput.result、outputStopping 及状态首包共用原 prepareDeadline | 立即终结准备和首次补入资格，取消原申请、清理已获批 / 迟到 grant；不刷新或分阶段重开预算 |
 | 准备清理观察 `preparationCleanupObservationTimeout` | 2 s；request.cancel 和每个 grant 的 releaseOutput 分别从各自第一次调用时起算；release 包含调用及旧绑定终结观察，正常返回不续期 | 分别记录调用结果、旧绑定终结与 session 当前状态，不将正常返回或较新 idle 归因为本次 release 停止成功；未知事项继续跟踪，不重建同 session 并行执行器，不阻断其他设备 |
 | 授权观察恢复 `authorizationObservationRecoveryTimeout` | 2 s，从 Dart 首次接受 onError / onDone 时起，包含等待旧外层结束 / cancel 完成、唯一一次重订阅及有效首包；每个 exact session 在应用生命周期内最多一次故障恢复，不续期或补额度；不包含 Device 内层取消确认 | 恢复失败 / 超时仍清理未知，不盲发 release、不继续订阅；最多一代有效 Bridge 观察，不承诺内层订阅无重叠或已回收。无法获得权威清理结果时隔离到原 session 独立确认终结，保留在途原调用，不自动恢复 ready |
@@ -899,7 +908,7 @@ Bridge 是唯一状态发布者，Story 不根据 raw Device 或授权状态独�
 - 单一发布器按归约顺序发起传输调用，每次调用前同步校验当前 visit/播放代次与 revision；过期且尚未发起的快照不再发送。**串行的是同步调用次序，普通请求与强制关闭使用下述独立额度。**关闭额度空闲时，新强制 false 立即提交，不等挂起的普通请求回执、超时、Device 清理或用户存储；关闭额度已占用则只合并最新状态，本地关闭仍立即生效。回执处理不驱动旧快照重发。
 - 尚未收到 Unity ready 时保存最新状态；补发时重新读取当前快照，不能重放服务重建前缓存的 true。Android/iOS 宿主除保持调用次序、隔离已结束 visit 外，还须按下述内部 revision 闸门过滤迟到状态，不能仅依赖 Dart Future 的完成顺序。
 - 当前 `UnityBridge.sendToUnity` 捕获错误后仍正常返回，Android 在无 active visit 时也可能丢弃消息但返回 success。因此目前 send Future 完成不能证明已入 Unity 接收队列。实现时须在 Flutter/原生传输边界补充可观察的 queued / dropped / failed 结果（或等价内部状态），状态发送失败/丢弃不记为已送达；保留最新状态并在宿主重新可用、显示或 unityReady 时补发，不触发授权申请。这不改 Unity 消息或 C# 代码。
-- 原生入队确认、宿主启动就绪与 relay 完成分别观察，均不是 Unity 消费确认。入队回执不等待冷启动，启动等待有独立 30 s 初始预算，queued 与宿主可 relay 均满足后才观察 2 s 转发；正常等待不取消有效进入意向。初始化播放门槛使用上文的关闭状态对 relay 完成，不能使用 queued 或 unityReady 代替；既有协议无消费 ack，端到端验收须检查 `FlutterBridge.OnFlutterMessage` 的实际接收与不可用处理。不能用 Flutter 发送成功代替 Unity 已处理。
+- 原生入队确认、宿主启动就绪与 relay 完成分别观察，均不是 Unity 消费确认。入队回执不等待冷启动，启动等待有独立 120 s 初始预算，queued 与宿主可 relay 均满足后才观察 2 s 转发；正常等待不取消有效进入意向。初始化播放门槛使用上文的关闭状态对 relay 完成，不能使用 queued 或 unityReady 代替；既有协议无消费 ack，端到端验收须检查 `FlutterBridge.OnFlutterMessage` 的实际接收与不可用处理。不能用 Flutter 发送成功代替 Unity 已处理。
 
 **状态发送的全局固定额度**
 
@@ -982,7 +991,310 @@ lastRelayedRevision 只表示原生桥调用完成，不证明 Unity 已消费�
 7. 在既有状态 envelope 同步 gateGeneration / canAcceptStart，原生串行登记并为 Unity 入站固定 allowedAtIngress / 门槛代次；Flutter 按接收证据和当前事实复核。重点延迟“无 ready 时原生已接收的 true”到恢复后处理，验证仍丢弃；ONE / MIO 首次补入不更换整体门槛代次。
    设备范围以 Dart 同步入站为固定点：平台回调取时后直接同步校验并捕获绑定，再异步执行；原生到 Dart 途中完成的首次补入可参与其后 Dart 入站消息，Dart 已接收的旧帧不得因补入或重连扩展 / 替换绑定。
 8. 状态发布器使用跨 revision / visit / 故障周期共享的固定槽，普通请求最多 1 个、强制关闭额外 1 个，未发送状态只保留最新一份。超时不释放底层未结束请求的槽，恢复事件不重置计数；原生 relay 也合并为一个发送泵，避免回执前后的两端队列增长。
-9. 先按本地 entryOperationId 登记进入和 30 s 启动期限，显示握手绑定原生签发的 hostVisitToken 后才发送最新关闭快照；token 未取得前不占状态请求槽、不计 2 s 提交回执。实际提交后观察 2 s 回执，queued 与当前宿主可 relay 两项均满足后观察 2 s relay。启动正常等待保留有效进入意向，完整证明乱序到达时幂等收尾，token 绑定 / revision 合并均不续期。启动 / relay 真正超时分别记 startupUnknown / relayUnknown 并进入通信故障。恢复使用新关闭同步代次和 revision，受原请求槽与单一 relay 泵限制，不恢复故障已取消的进入意向或播放。
+9. 先按本地 entryOperationId 登记进入，沿用 2.4 从 Gate 放行起计的统一 120 s 绝对期限，显示握手绑定原生签发的 hostVisitToken 后才发送最新关闭快照；token 未取得前不占状态请求槽、不计 2 s 提交回执。实际提交后观察 2 s 回执，queued 与当前宿主可 relay 两项均满足后观察 2 s relay；尚在进入过程中时均不能延长原 entryDeadline。启动正常等待保留有效进入意向，完整证明乱序到达时幂等收尾，token 绑定 / revision 合并均不续期。启动 / relay 真正超时分别记 startupUnknown / relayUnknown 并进入通信故障。恢复使用新关闭同步代次和 revision，受原请求槽与单一 relay 泵限制，不恢复故障已取消的进入意向或播放。
 10. 每设备 preparationTimeout 从首次登记准备起覆盖能力、申请、outputStopping 和授权首包，超时同步终结首次补入资格；request.cancel 与迟到 grant 的 releaseOutput 分别从首次调用观察 preparationCleanupObservationTimeout。调用结果、旧绑定终结与 session 当前状态分别记录，正常返回或较新 idle 均不能证明本次 release 停止成功；旧绑定观察不续期，未知清理继续跟踪原结果，不延长准备、不误释放新 grant、不改变 Device。
 
 当前仍为设计。生产代码尚有 Story 内的单目标选择、单 grant、未过滤双通道和授权状态编排；以上迁移和端到端保证尚未实现，不能把文档变更当成已通过运行验收。
+
+### 2.4 Story 入口检查与数据服务重建（2026-12-12 目标方案，待实施）
+
+#### 问题与方案复核
+
+当前 `StoryScreen.initState` 通过 `ref.read(storyBridgeServiceProvider)` 保存实例，随后执行 `StoryEntryGate.check`。实名认证强制远端刷新可能调用同账号的 `switchUser(force: true)`，使数据库、Repository 及旧 service 重建。Gate 放行后页面仍调用旧实例，`_beginSceneEntry` 因 disposed 返回空，`Future<void>` 正常完成；页面却继续标记 Unity 已显示。因此“原生握手成功”“service 方法返回”和“Unity 显示成功”必须作为三个不同事实。
+
+只在 Gate 后重读一次 service 能修复上述窗口，但不能覆盖引擎初始化、payload 构造、显示和退出期间再次重建。完整方案保留稳定的入口/visit 状态，按数据任务绑定当前存储，并明确重试上限与显示结果；不能把 storage epoch 变化当作新 visit。
+
+当前 `StoryUnitySyncCoordinator` 的 Provider 已 watch 用户存储与 service，会随依赖重建；不能据此认定它永久使用旧实例。它仍需迁移为稳定监听与可切换的数据绑定，以保留当前剧情、去重状态和待同步需求，并检查重建交界处的旧异步 continuation。2.1 的数据服务已独立实现，但生产接线尚未完成；本节规定接线目标。
+
+#### 作用域和所有权
+
+| 对象 | 生命周期与职责 |
+|---|---|
+| `StoryScreen` / `StoryEntryGate` | 页面持有入口句柄并展示检查、等待、失败状态；实名认证与设备历史弹窗继续由 UI 层处理。页面不缓存 storage-bound service，不向长期协调器传入 `BuildContext` 或 `WidgetRef`。 |
+| `StoryEntryCoordinator`（拟新增，Story application） | app-root 常驻，保存入口请求、取消信号、当前剧情上下文和进入阶段；调用已有 lease/host 接口，协调初始化、暂停共鸣、显示及数据 bootstrap；不直接管理 Device grant。 |
+| `StoryControlLeaseCoordinator` / 既有 host lifecycle | 继续持有唯一 visit token、session generation 和原生宿主操作；握手、显示、超时与精确取消使用 2.3 现有身份与接口。入口协调器不建立第二套 visit 或宿主状态机。 |
+| `StoryDataBridgeService` / Story 数据绑定适配器（拟新增） | 数据服务依赖当前 Repository；适配器将当前账号、storage epoch、service 存活身份和绑定 revision 一起交付，在观察到绑定失效后同步阻止尚未提交的数据发送；无法观察的存储切换窗口按下节限制处理。 |
+| `StoryUnitySyncCoordinator` | app-root 保持唯一入站监听，按当前绑定分发剧情数据消息，管理有界待同步需求；不固定捕获一个 Repository/service。 |
+
+Story 内的基础修复涉及 `lib/features/story/` 中的页面、Gate、服务、Provider 和生命周期接线，根部已有 watch 接线按需复用。它读取既有 SessionLifecycle、UserStorage 状态/epoch、Unity host/Device Bridge 接口，暂停共鸣仍通过既有回调调用。严格的数据失效保证需要下述 Storage 合同；精确的 exitScene 提交与宿主终结顺序、生命周期前台确认及 Story payload 的 relay 结果，需要下述 Flutter/原生内部合同，均是额外前置项，不能再将完整严格方案称为“仅改 Story 即可完成”。不修改 Unity 协议指 Unity C#/既有 JSON 不变，不能解释为禁止一切 Flutter↔Android/iOS 内部消息桥扩展；若内部协议也禁止修改，就必须撤回当前方案中尚无证据支持的生命周期确认与 payload relay 保证。本节记录设计要求，不代表已授权修改这些共享实现；Auth、Device/BLE、Controller 与 Resonance 的业务接口不因本节改变。
+
+#### 三种身份分别校验
+
+- 入口句柄：在路由内检查开始前创建，绑定原账号 `userId + sessionGeneration`、单调递增的 attempt ID、不可变入口目标和取消信号。Gate 结果必须带回同一身份，不能只有一个脱离账号的 `true`。
+- visit/宿主身份：Gate 和数据准备通过后取得现有 lease token，并沿用 2.3 的 entryOperationId、hostVisitToken 与场景进入代次；入口句柄不取代这些身份。
+- 数据绑定：`userId + sessionGeneration + storageEpoch + bindingRevision + serviceIdentity`。同账号 storage 重建只替换此绑定，旧任务结果不改贴新身份。`serviceIdentity` 用于存活校验和诊断，不作为 visit 标识。
+
+epoch 不能单独证明存储可用：当前 `switchUser` 可能先关闭旧库、后发布新实例并增加 epoch，也不保证先发布 AsyncLoading。适配器只在完成 Gate 的刷新 Future 或收到完整的新存储绑定后解析数据服务；观察到 loading/error、service dispose、绑定替换或旧库访问失败时撤下绑定，不能继续使用已知失效的旧值。入口在每个 await 后、每次数据发送前同时校验账号、attempt/场景代次和已观察的数据绑定；旧库读取失败按绑定失效/数据失败处理，不将其解释为显示成功。
+
+**现有 Storage 的不可观察窗口。**“旧读取已成功 → switchUser 开始关闭旧库 → epoch/Provider 尚未更新 → Story 校验并发送”完全可能发生。Gate 的刷新 Future 只能约束该次刷新，不能约束随后其他调用者发起的切换。重复读取 epoch、比较 service identity、增加本地 bindingRevision、等待一个事件循环或捕获读异常，都不能消除该窗口。现有写协调器虽在切换时同步将私有 `_acceptingWrites` 置为 false，但没有公开的同步存活校验合同；不能把数据库写队列当作 Unity 发送锁或通过空写操作探测有效性。
+
+因此在“本轮仅改 Story、Storage 保持现状”的范围内，保证限定为：**观察到失效后不再提交旧绑定 payload**。在上述尚未公开失效的窗口，原账号、原 generation、原 visit/场景均有效的任务可能提交此前已成功读取的同账号快照；不能宣称它是最新存储快照或“切换开始后绝无旧发送”。账号/visit 已明确失效时仍须禁止提交，不因本限制放宽这些隔离规则。后续绑定替换只影响尚未提交的工作，已经提交的消息仍受既有不可撤回限制。这是范围约束下的剩余风险说明，尚不能视为产品已接受的兼容性降级。
+
+若验收坚持“从旧存储开始失效起，所有尚未提交的旧结果都必须被阻止”，则本方案存在 **Storage 前置项**，不能以 Story 内部实现标记完成。需要另行确定存储级同步失效合同：旧实例在关闭/等待前撤销只读 lifetime lease；Story 在实际平台提交入口同步检查原 lease，校验到提交之间不 await；重叠/排队切换、直接 dispose、clear 和初始化失败均遵守同一合同，新实例就绪后才发布新的有效 lease。若还有异步发送包装，必须把 guard 传至真正提交处。该合同可设计为只读存活检查，不必让 Story 监听新事件，但需要 Storage 提供原子失效依据，仍属于范围扩展；本节只记录前置要求，不授权或宣称已修改 Storage。原生已提交消息依然不承诺撤回。
+
+适配器通过 Provider 的有效同步接线注册/撤下绑定，向常驻协调器提供普通对象和可取消等待；不能把将被销毁的 Provider Ref 或页面 WidgetRef 保存到长期异步回调。页面 dispose 只用已取得的入口句柄通知稳定协调器，不在 dispose 或迟到 continuation 中重新读取 ProviderScope。
+
+#### 四层启动事实与证据（内部宿主协议前置项）
+
+| 事实 | 可用证据与边界 | Flutter 可据此采取的动作 |
+|---|---|---|
+| 启动请求已接受 `launchAccepted` | 匹配原 entryOperationId 的 showUnityVisit 正常回执；当前 Android 在 startActivity 返回后即回执，initUnityEngine 也只是确认调用。此时 Activity 可能尚未创建。 | 记录启动请求已发起，继续等待；不标记显示、桥就绪或剧情进入成功。 |
+| 宿主到达生命周期前台阶段 `hostPresented` | Android 当前身份绑定的 Activity 已挂接且到达 onResume、未被后续 pause/stop/destroy/退出覆盖；iOS 对应宿主窗口/controller 挂接、显示生命周期条件及 app active。须有原生身份匹配的状态证据，不能只读启动时置为 true 的 unityVisible。 | 可标记 markUnityShown/confirmShown 并更新宿主覆盖 Flutter 的可见性投影；仍等待桥初始化条件。此事实不证明 Surface 已出首帧、像素可见或用户已看到业务页面。 |
+| Unity 通信桥就绪 `bridgeReady` / `canRelay` | 同一有效宿主的 hostPresented、当前 runtime 的既有 unityReady 证据和实际 relay 引用同时成立。热宿主可复用仍有效的同 runtime ready 事实，新 runtime 必须重新确认，不能继承旧 Activity/runtime 的 ready。 | 允许按既有协议向该宿主提交数据，结合初始化关闭 relay 的既有证据判定通信门槛；不等价于设备 ready，更不等价于业务完成。 |
+| Unity 业务或热更完成 `businessReady` | 当前协议没有证明热更、资源下载、场景首帧或剧情可交互全部完成的明确合同；unityReady、storyEntered 和 enterScene 已提交均不能普遍证明这些事实。 | 本轮保持未知，不新增/伪造完成状态，不把它作为 Flutter 120 s 自动进入的成功条件；实际热更与画面完成交给 Unity 自身流程及当前包真机验证。 |
+
+“host 显示确认”统一指第二层的生命周期确认，不再泛指 showUnityVisit Future 完成，也不宣称像素已经显示。当前 UnityHostHandshake/UnityHostEvent 只暴露 canRelay 等字段，不能独立提供第二层证据；现有 canRelay 的计算还使用启动/onCreate 阶段的乐观 unityVisible，因此不能假装现有事件已满足本节。
+
+待实施的最小内部协议扩展是在宿主状态快照/事件中独立提供 hostPresented 与当前 bridgeReady/canRelay，附带 entryOperationId、hostVisitToken 及单调的宿主状态 revision。Android 的 Activity 绑定/重用、新 intent、onResume/onPause/onStop/onDestroy，及 iOS 的窗口/controller/app 生命周期变化，由原生统一串行归约后发布状态。生命周期回调必须先核验其 Activity/controller 挂接代次与原身份；不能在旧 Activity 回调到达时读取“最新 active token”给它补新身份。pause/退出应撤销当前 presented/canRelay，不把“曾经 resumed”作为永远有效的证明。
+
+握手快照可携带已存在的当前生命周期事实，以覆盖热重入或事件早于握手；Flutter 只采用匹配身份的最新 revision。launchAccepted、生命周期与 ready 消息的 Dart 到达顺序可以交错，协调器分别记录当前事实，不要求严格按四阶段线性回调；迟到 accepted 不回退已确认阶段，旧身份/较旧 revision 不恢复已撤销的 presented。原始 unityReady 不带生命周期身份，只能由原生结合其可证明的 runtime/挂接事实形成证据；其无源端代次的已知归属限制继续保留，不宣称获得 Unity 业务 ACK。
+
+该前置项需要修改 Flutter 内部宿主模型、Android/iOS 状态发布和组合层 lifecycle 的确认逻辑，但不修改 Unity C# 或 Unity JSON。本次仅记录设计及待建测试，不能将新增字段、跨平台生命周期实现或真实画面验收标成完成。
+
+#### pause / 后台与同宿主恢复（目标状态转移，待实施）
+
+分别保存历史入口结果 `entryCompletion`（pending/completed/failed/cancelled）与当前宿主可用性（presented/bridgeReady/suspended/recovering）。completed 只表示本次 Flutter/Bridge 进入合同曾完成；pause 会撤销当前 hostPresented/canRelay，但不把历史 completed 改成 pending，也不表示 Unity 业务状态消失。`StoryControlLease.phase=active` 是本 visit 曾达到相应进入节点的租约标记，不是当前前台/可输出状态，不能借 pause 将它重置后重新 acquire。
+
+| 当时状态与事件 | 状态转移及计时 | visit / lease 与后续处理 |
+|---|---|---|
+| Gate 尚未放行时切后台 | Gate 按既有请求/对话框规则完成，但页面暂停时不接受结果启动 Unity；保留一次待处理结果，返回前台先复核原账号和页面，再接受放行并启动 120 s 自动进入预算 | 不提前创建 visit/宿主；页面已退出、切号或 Gate 拒绝则清除结果。非重放事件不扩展为多份队列。 |
+| 入口 pending，已开始 120 s，收到 pause | 记录 suspended，hostPresented=false、canRelay=false；原 entryDeadline 继续流逝，不冻结或重新起算。只暂停需要前台/relay 的新副作用，数据读取可按原任务返回，不因此放行发送 | 暂保留原 visit/lease，不因一次 pause 立即重复 acquire/release；关闭输出并取消进入开启意向，按原准备/清理合同管理设备。 |
+| pending 在后台达到 entryDeadline | 一次性归约为 failed（记录超时所处阶段），取消尚未提交的场景与数据任务，结束原 visit，释放原 lease，并按原身份终结宿主 | 不等待回到前台再给新的预算。Dart/进程被挂起而不能执行时，在恢复后的首个可执行点先按原 deadline 结算，再处理呈现/ready/数据结果；不能承诺 OS 挂起期间恰好第 120 s 执行原生隐藏。 |
+| pending 在原期限内恢复同宿主 | suspended→recovering；复核账号、页面、entry/token/runtime 与最新 lifecycle revision 后继续原 attempt。全部后续步骤仍受原 entryDeadline，恢复本身没有额外 120 s | 已有 visit/lease/握手沿用；从未发起的初始化/显示或未提交 bootstrap 可继续一次，已发起/已 relay/未知的步骤按下述动作规则处理，不整体重启进入。 |
+| completed 后短暂 pause | completed 保留，当前可用状态变 suspended；原 entryDeadline 已完成，不再在后台按其旧时刻报入口失败。pause 本身不发送 exitScene、不 pop 页面、不创建 terminal intent | 保留原 visit、lease、当前剧情、原 dispatch/scene 去重水位与历史成功；实际 logout/requestExit/route dispose 或宿主明确失效仍按退出合同结束，不能因正在后台而忽略。 |
+| completed 后同宿主恢复 | suspended→recovering→当前 presented/bridgeReady；只恢复通信与状态同步。一次恢复周期从首次有效前台恢复证据起采用原 2.3 的 30 s recovery startup 预算，反复 pause/resume 或 ready 通知不续期 | 不改历史 completed，不重新 Gate/acquire/beginVisit/enterScene。恢复失败记当前通信不可用并保持输出关闭，不反写“从未进入成功”；不自动开始无限恢复周期，需后续明确恢复请求。 |
+| 任意阶段发生切号、退出或原宿主/runtime 确认丢失 | 生命周期事件先做身份校验；已终止的原 visit 不因 resume/迟到 ready 复活。新的 runtime 不能仅凭同一 Activity 类名或旧 token 视为原宿主延续 | 对本节的同宿主恢复路径结束原 visit/lease；用户显式重新进入才走新的 Gate/attempt/宿主身份，不悄悄在 resume 中启动另一个 Unity visit。普通 pause/stop 不据此推断 runtime 已丢失。 |
+
+**恢复时允许与禁止的动作：**
+
+- 同一宿主已有启动请求时不再调用 showUnityVisit；普通 resume 交给原生系统生命周期，不能把每次 onResume 当成用户新进入。已有握手与有效 token 不重签发，已完成初始化/暂停共鸣不重跑；若首次入口的某一步从未发起，可在原预算内执行，但必须区分“从未发起”和“发起后结果未知”。
+- hostPresented false→true 只恢复当前呈现投影；`markUnityShown/confirmShown` 的首次进入节点按本 visit 幂等登记一次，不再次建立进入开启意向或重置场景代次。runtime ready 仅在同 runtime 证据有效时复用，不能把历史 bridgeReady 直接设回 true。
+- 后台期间 Bridge 保持 enabled=false，关闭原播放/兼容恢复范围、取消未消费进入意向和首次补入资格；原生在生命周期撤销时同步关闭入站播放门槛，不能只等 Dart 后台回调。暂停不是物理断连，connected 仍由当前 readyOutputs 计算；Device grant 是否仍有效继续按现有授权事实处理，不因保留 Story lease 就宣称授权有效。正常 idle/释放及未知清理仍沿用 2.3 的停止与台账规则，执行不能等待 Unity 通知。
+- 恢复使用同宿主新的关闭同步代次/gateGeneration 及递增状态 revision，同步当前 connected、enabled=false；取得当前 presented/bridgeReady 和完整关闭 relay 证据后才恢复接收开启请求的资格。旧挂起状态请求仍占原固定槽，不重置计数；pause 前的 true/非零和旧关闭回执不恢复播放。即使首次入口随后才完成，其因 pause 取消的进入开启意向也不重建，需既有协议中后续有效 true 或明确的新进入才重新播放，不伪造 Unity 命令。
+- 不自动重放 enterScene 或已完成 bootstrap。首次 pending 的 bootstrap 若尚无平台提交，可在原任务/数据绑定有效、原生场景登记及恢复通信条件满足后继续；已经部分发送或结果未知则按现有 dispatchUnknown/半套规则失败收尾，不以 resume 为理由补发。普通进度只处理尚未开始发送的有效合并需求或后续新接收的请求，不因前台恢复自动发送一整套已发送数据。
+
+后台计时按统一单调时钟经过的时间，不按 Timer 回调次数或 Dart 实际运行时长；系统深睡/挂起下时钟是否覆盖目标间隔需 Android/iOS 当前包验证，不能靠暂停 fake Timer 宣称已验证。所有恢复回调先结算已到的有效期限；入口完成前的 ACK/relay/数据 deadline 不因 pause 停止，超时仍执行原合同。已完成入口的通信恢复可以有新的 recovery 周期，但不能重开原入口预算或抹除先前的故障、在途操作与防重放水位。
+
+原生关闭入站门槛只能阻止后续播放请求，不证明已有 BLE 输出已经物理停止；Dart 获得执行机会处理 pause 时立即按既有 Device 接口登记停止/清理，若 OS 已挂起则只能在首个可执行点完成该处理。不得把保留 lease、关闭本地 enabled 或原生 ingress latch 的断言当成后台硬件停止证据；实际停止结果及挂起窗口须按原有 Device 安全合同和真机结果判断，不在本节虚构新的原生 BLE 停止能力。
+
+原生状态须能区分“生命周期暂停”与“宿主已结束/被替换/runtime 失效”；单一 canRelay=false 无法决定保留还是终结 visit。此分类与 hostPresented/revision 一起纳入前述内部状态合同。当前通信实现将部分 canRelay 下降统一归为 relayUnknown，不能当作已经实现本节的有原因生命周期转移；已在途阶段的真实失败/期限仍记录，但普通 pause 不单独触发一次无条件 terminal。此处不要求改变 Unity 业务、Device 或其他来源的后台策略。
+
+#### 入口时序与成功判定
+
+1. 页面创建入口句柄，捕获活动账号；执行现有强制远端实名认证和设备历史检查。现有路由外预检查可继续作为用户提示，但 Story 直达路由仍必须完成自己的检查；不通过移除第二次检查或缓存认证结果来规避重建。
+2. Gate 返回后先校验页面仍在、未取消、原账号/generation 仍活动，并按后台规则在有效前台阶段接受放行结果。同账号存储更新允许继续；即使 A→B→A 的 userId 相同，generation 不同也必须结束原入口。对话框、设备历史与本地兜底返回均遵守此规则，不拼接 A 的认证结果与 B 的设备历史。
+3. 接受当前 Gate 放行结果时，以统一单调时钟记录 `entryStartedAt` 与 `entryDeadline = entryStartedAt + 120 s`，然后等待当前数据绑定可用并核验账号。Gate 的刷新完成后才首次解析 service；无存储时保留 Flutter 等待态。Gate 不通过、绑定准备失败或页面已退出时，不取得 visit、不创建宿主预留。
+4. 在原 entryDeadline 内、取得 lease 和开始原生进入之前，核验 scene-registration 槽可用，并按下文“terminal 永久挂起时的准入”同步取得退出通道预留；旧登记/terminal 未收敛分别返回 sceneRegistrationBusy/hostExitChannelBusy，不排队启动新宿主。菜单入口也不能绕过登记通道检查后把用户再次送进无法切篇的 Unity。准入后取得现有 lease，登记 Bridge visit 和宿主 entryOperationId；将同一绝对期限交给宿主/通信生命周期，不能从登记时刻再加 120 s。每个入口至多登记一次；存储重建不重复 acquire、beginVisit、握手或建立播放意向，也不刷新期限及原有请求槽。
+5. 引擎初始化调用与暂停共鸣由稳定入口编排持有，完成后重新核验 attempt/visit；通过 host lifecycle 发起显示请求。数据重建不使这两个已完成步骤重跑。正常回执仅记录 launchAccepted；匹配当前身份的 hostPresented 生命周期事实才允许标记 markUnityShown/confirmShown。随后仍需等待同宿主 bridgeReady 及原初始化关闭同步证据，不能用握手、原始 unityReady 或数据服务返回替代。
+6. 菜单进度请求通过当前数据绑定处理；直达剧情在同宿主 hostPresented 与 bridgeReady 成立后，按 2.3 的场景任务规则完成进度读取与 bootstrap，保持既有 Unity payload 和消息顺序。入口分别记录 launchAccepted、hostPresented、bridgeReady、bootstrapDispatchAttempted、bootstrapRelayed/dispatchUnknown，以及 cancelled/failed，避免一个含糊的 shown 布尔值覆盖所有阶段。菜单的 Flutter 入口完成须生命周期前台、桥就绪及所需初始化关闭同步成立；直达还须取得本次 bootstrap 所有必要消息的原宿主 relay 证据。通用 sendToUnity 的 Future 正常返回只能记录调用结束，不能设置 bootstrapRelayed 或报告直达入口完成。即使取得 relay 证据，也只证明原生调用了 Unity 入口，不证明 Unity 已消费 bootstrap、业务/热更完成或实际场景已渲染。
+7. 页面按当前阶段显示检查/启动/等待桥接/失败状态；hostPresented 到达即可更新宿主覆盖 Flutter 的投影，不必等全部入口完成。若账号、页面或 visit 已失效，稳定协调器按原 token 收尾，迟到 accepted/presented/ready 不得设置 _unityVisible=true。被取消的入口不弹失败 Toast，不覆盖新入口状态。
+
+#### 重绑定、期限与副作用的边界
+
+| 重建/失效时机 | 处理 |
+|---|---|
+| 同账号 Gate 内重建 | 等 Gate 的刷新完成后取最新绑定，继续当前 attempt；不提前保留旧 service。 |
+| Gate 后、取得 lease 前数据不可用 | 等待当前绑定；准备失败返回可重试错误，不初始化/显示 Unity。 |
+| 初始化/握手/显示期间重建 | 稳定层继续跟踪原宿主操作；只作废旧数据任务。新数据绑定不得重发显示；原显示成功与否只由原 host 操作判定。 |
+| bootstrap 读取中观察到绑定重建，尚未发送本次数据 | 旧结果丢弃；同账号、同 attempt/visit/场景仍有效时，允许用新绑定重建一次只读 payload，不重放已提交写入或网络副作用。尚未公开的切换窗口不在此即时失效保证内。 |
+| 本次数据已提交平台后重建，或发送结果未知 | 不自动重跑整个 enterScene，不声称撤回旧消息或严格一次；记录该场景失败/结果未知。直达入口未完成时结束该次进入、收尾并允许用户显式重试；普通进度对只要有一条可能已提交，就停止旧任务，不因绑定重建自动重发完整对，详见下节。 |
+| Unity 已显示且入口完成后重建 | 保留 visit、当前剧情上下文、显示事实及协议去重状态，替换数据绑定；不得自动重启 Unity、重置播放或释放原 lease。新数据可用后只处理仍有效的合并同步需求。 |
+| 登出、账号 generation 变化、路由取消 | 同步取消原 attempt 和场景任务；随后按原 token 清理。旧 Gate/数据/显示回调只结束原工作，不能转入新账号或关闭新 visit。 |
+
+**统一入口计时：只有一个 120 s 绝对期限，删除独立的 10 s 数据期限。**从当前 Gate 放行被接受、开始自动进入的首次同步处理起计时，覆盖数据绑定等待/重绑定、lease 登记、引擎冷启动、暂停共鸣、握手、显示及直达剧情 bootstrap。Gate 中远端认证/设备历史采用既有请求超时，用户填写实名和确认对话框不占自动进入预算；不能在 Gate 通过前提前申请宿主来消费该预算。
+
+120 s 是为首次冷启动及可能发生在 unityReady 之前的热更等待预留的保守配置初值，替换原 30 s 硬上限，不代表已证明当前 Unity 包会在 120 s 内完成热更。需以首次安装/清缓存、有更新、弱网和低性能机验证 ready 的真实时机及耗时；热更业务完成仍保持未确认的协议边界。放宽期限不降低播放门槛、不允许发送旧任务，也不改变用户主动返回的立即本地取消与有界原生收尾。
+
+Story 与 Bridge/host/communication 使用同一单调时钟及同一个 entryDeadline；如果现有 begin 接口只能从自身调用时刻建立 120 s，实施时须在组合层补充传入原绝对期限的接线，不能仅在 Story 另设 Timer 却允许 Bridge 重新开窗。只有统一时钟实例的绝对时间可直接传递，不能混用 DateTime 或原生时钟。宿主此时只剩 `entryDeadline - now`，数据先用 8 s 就只剩 112 s；冷启动时没有数据 10 s 的独立提前失败。每个异步完成、准备调用显示/发送以及 Timer 回调都先比较当前时间，`now >= entryDeadline` 先结算超时，迟到回调不能因 Timer 尚未执行而成功。
+
+同次入口内数据重建、自动重绑定、初始化完成、握手返回、unityReady、宿主恢复和当前入口的重复通知均不重置 entryStartedAt/entryDeadline。每个尚未发送的数据任务仍最多自动重绑定一次，上限与期限共同生效；明确的存储错误、数据读取失败或重复失效可提前失败，不把所有错误都等满 120 s。只有用户发起新的显式重试、完成新的 Gate 后才产生新 attempt 与预算；自动切换 service 不属于新重试。
+
+菜单入口须在原期限内达到 hostPresented、bridgeReady 并取得所需初始化关闭同步证据，直达入口还须取得 bootstrapRelayed；业务/热更完成不在本预算的可证明目标内。2.3 的 startupDeadline 沿用 entryDeadline，hostPresented 只能标记生命周期阶段，不能提前取消桥启动观察。直达 bootstrap 尚未取得 relay 证据时，其入口观察也保留到原期限，不因宿主提前 ready 续期或丢失观察；只收到通用 void 返回不能取消该观察。到期只将尚未完成的阶段结算一次：数据等待/读取挂起返回数据准备超时；启动请求已接受却未达到 presented/bridgeReady 时沿用 startupUnknown 并附记缺失阶段；初始化关闭同步缺少证据按原通信阶段归约，bootstrap 缺少证据记 dispatchUnknown。不能把纯数据超时伪装成设备断连，也不能把未观察的 Unity 热更描述成失败原因；多个未完成阶段可分别记录事实，入口结果和清理只执行一次。
+
+#### Story 数据发送证据与进度对的非原子性
+
+| 证据 | 能证明的结果 |
+|---|---|
+| Dart sender 被调用 / void Future 返回 | 只证明调用发起/结束。当前包装捕获平台异常，Android 无 active visit 丢弃时也可正常返回；不能据此证明入队。 |
+| 原生明确返回 queued | 只证明宿主接受入队，队列之后仍可能因退出、替换或错误被清空。现有通用 sendToUnity 没有这样的类型化回执，不能虚构此证据。 |
+| 原宿主逐消息 relayed 证据 | 证明匹配身份的原生 relay 调用正常返回，不表示 Unity 处理成功；部分 relay 与全部 relay 必须分别记录。 |
+| Unity 明确确认应用了这次 bootstrap/进度版本 | 现有协议不具备此 ACK；不修改 Unity 时保持未知，不能用 unityReady、storyEntered 或本地去重记录代替。 |
+
+要以 bootstrapRelayed 作为直达入口的 Bridge 完成条件，须新增专用于 Story 数据的内部宿主发送合同（待实施）：携带原 nativeIncarnation/entryOperationId/hostVisitToken、可比较的 sceneEntryGeneration、带单调 dispatchSequence 的 dispatchOperationId 及按既有协议顺序排列的不可变消息。原生核验原宿主当前可 relay、消息代次等于已登记最新场景代次后，按串行顺序尝试这些消息，返回/发布逐项 relayed、未尝试、明确拒绝或结果未知；不把它们放入无结果的通用队列后就报告完成。记录已尝试的操作身份，重复登记原操作不能自动重发；relay 可能执行后抛错时记未知，不能假定未产生效果。身份保留及回收按下节，不能只保留随机 ID 集合。无需 Unity 新增字段或 ACK，也不借用设备状态发送泵的 revision/槽位。该合同与生命周期、终结合同一样需要 Flutter/Android/iOS 适配；当前仅有通用 sender 时，这项严格完成条件尚不可实现。
+
+#### 原生最新场景代次与 relay 前拒旧（待实施）
+
+宿主 token 只证明仍属同一宿主；dispatchOperationId 只用于同一操作的重复识别，两者都不表达场景新旧。原生须在每个有效宿主身份下独立保存 `latestSceneGeneration`，由稳定 Story 协调层分配的单调递增 sceneEntryGeneration 驱动。它与宿主状态 revision、设备状态 availabilityRevision、数据绑定 revision 各自独立，不能比较随机 operation ID、storyId 或完成时间来决定最新场景。
+
+1. Dart 同步接受场景 C 时，先推进本地 sceneEntryGeneration 并使 B 失效，在读取 C 的进度/checkpoints 之前发起带原 entry/token 的 `advanceStorySceneGeneration` 内部登记。token 尚未取得时只合并保存最新待登记代次，绑定有效 token 后首先登记；不等待 C 的 payload 构造完成才通知原生。登记只推进失效门槛，不发送 enterScene、不重建 visit，也不代表 C 已进入成功。
+2. 原生登记、Story 数据分发、实际 relay 前检查和宿主终结使用同一串行归约边界。合法的新代次只向前推进，较旧登记返回 stale 且不降低门槛；相等登记幂等。原生仅在更新完成后回传匹配 entry/token/sceneGeneration 的登记确认。Dart 等到本次确认且复核当前场景仍为 C 后，才允许发 C 的场景数据；确认迟到时若本地已接受 D，不得用它放行 C。
+3. 每份场景数据只在 sceneEntryGeneration **等于**当前已登记代次时可 relay；小于则 stale，大于则 generationNotRegistered，不得由 payload 自行升代或隐式等候后补发。dispatchOperationId 去重只在场景闸门通过后处理，相同 ID 不能跨身份/代次复用。C 登记确认缺失或失败时保留原门槛并结束/失败本次任务，不自动降回 B；首次入口未完成时受原 entryDeadline 限制，入口完成后的新切篇采用下节的 sceneDeadline/sceneRegistrationDeadline，不重开原宿主 startup 期限。
+4. 在批次每条消息实际调用 relay 前再次校验宿主未终结和代次仍匹配，检查到调用之间不 await、不另排无校验闭包。已有待执行任务只保留原身份，登记 C 时可标记 B 的未 relay 部分过期，但不能只在入队时过滤。未来若 relay 泵分多次调度，每次调度都必须复核；禁止旧 B 经通用 sendToUnity 路径绕过闸门。
+5. B 的平台调用先发出但晚到，若原生已登记/relay C，则 B 返回 stale、不得 relay enterScene(B) 或其场景附带进度；同 storyId 的 B/C 也按代次判断。若 B 第一条已 relay、后续才登记 C，B 已 relay 部分保留事实，尚未 relay 部分被拒绝，不报告旧整批成功。即使 C 后续构造失败或 relay 失败，也不恢复 B 的资格。
+6. 同账号 storage/service 重建不清零稳定层计数器或原生门槛；重新绑定仍携原任务身份，不能把 B 的结果改标 C。新 visit/token 使用独立门槛，旧宿主登记不能修改新宿主；退出后该身份不可由迟到登记复活。全目录/菜单独立进度使用明确的 account/visit 数据作用域，不得借其名义夹带 enterScene；当前场景的附带进度必须携该场景代次，不能降为目录作用域来绕过拒旧。
+
+登记确认只证明原生已建立拒旧门槛，不是 Unity ACK。普通 Flutter 测试验证本地失效、登记先于新场景发送与乱序回执处理，Android/iOS 原生测试验证串行边界与 relay 拒旧；必须同时覆盖“C relay 后 B 晚到”和“Dart 已接受 C、原生尚未知 C”的不同顺序，不能把前者的成功测试扩张成后者的零旧 relay 保证。
+
+#### 入口完成后的切篇与场景登记期限（待实施）
+
+原 entryDeadline 只约束首次自动进入；entryCompletion=completed 后，它即使已过期也不约束未来的下一篇。明确接受的新场景任务需要自己的有界预算，不能用“原入口/通信期限”指代一个已经不存在的观察。新场景预算不是新的 visit 或宿主启动预算，不触发 Gate、acquire、begin/show，也不刷新任何现存通信阶段的 deadline。
+
+| 当前事实 | 场景任务总期限 | 场景代次登记确认期限 |
+|---|---|---|
+| 首次入口尚未完成 | 继承原 entryDeadline，含 token 等待、场景登记、数据和 bootstrap；不再额外加 120 s | 继承该剩余期限及当前仍有效的通信阶段期限，先到者生效。首次冷启动期间不增加独立 2 s 登记限制，避免切割原 120 s 冷启动预算。 |
+| 入口已完成，当前宿主健康且无通信观察阶段 | 接受新场景 C 的同步归约时记录 sceneAcceptedAt，sceneDeadline=sceneAcceptedAt+30 s，覆盖登记、进度/checkpoints 和本次 bootstrap relay | 实际调用 advanceStorySceneGeneration 前记录 registrationStartedAt，sceneRegistrationDeadline=min(sceneDeadline, registrationStartedAt+2 s)。本节配置初值 sceneRegistrationAckTimeout=2 s；不能继续等待已过期的 entryDeadline，也不能无限等待。 |
+| 入口已完成，已有仍有效的 startup/recovery/ACK/relay 观察 | 新场景 C 仍记录自己的 sceneDeadline，已有阶段保持原 deadline；按 2.3 先结算已到期阶段，再接受新意向 | 除上述 2 s/sceneDeadline 上限外，同时受登记时捕获的有效通信阶段 deadline 约束，取最早者固定本次登记观察；即使原阶段随后正常完成，也不延长已固定的登记期限，已超时的阶段不能被迟到成功消除。 |
+
+原生场景登记只更新门槛并回执，不等 Unity ready、数据构造或业务/热更完成；因此入口完成后的 2 s 是一次内部控制请求的确认观察。确认必须匹配原 incarnation/entry/token/sceneGeneration 与当前任务。每次 await/回调先比较当前时刻，恰好等于 deadline 也算到期；重复登记通知、数据绑定重建、pause/resume 或 Timer 投递延迟都不续期。sceneDeadline 覆盖已完成入口之后的这一次新业务请求，重复接收同一任务不另建预算；真正被接受的 D 可拥有自己的场景任务预算，但不刷新已有平台请求的观察、原通信期限或在途槽。后台期间这些已开始的场景期限也继续流逝。
+
+登记调用额外使用稳定适配层的一个固定 scene-registration 在途槽，与数据 dispatch/terminal 槽分别计数但同样跨 service/visit 有界。若旧登记 Future 尚未结束，新场景先在本地升代使旧任务失效，但返回 sceneRegistrationBusy，不另发并行登记、不为其积累等待队列；明确失败的场景不因旧槽稍后释放而自动启动。超时只结束本地观察，槽仍保留到原请求真正结束，不能换 ID/重建 Provider 绕过。尚无 token 时，首次入口仅保留最新待登记代次并受原 entryDeadline 约束，不虚构登记调用的起算时刻。
+
+入口已完成后的登记到期记 sceneRegistrationUnknown，槽忙记 sceneRegistrationBusy；终止 C 的未提交数据与本次进入/播放意向，保持输出关闭。**不再保留活动 visit 等待用户在 Unity 内重试**，按下节触发一次返回 Flutter 的故障收尾，释放原 Story lease，并通过既有终结合同结束原宿主。历史 completed 只作为曾进入成功的记录保留，不表示当前 visit 仍活动。分别记录“最后已知进入的剧情”和“失败/未知的请求目标”，不能将 C 标为已显示或声称回滚 Unity。缺少登记证据本身不改变原宿主的物理可见事实，也不冒充 startupUnknown；若同时有通信阶段真实超时则保留对应故障。旧 C 确认迟到只能收尾其原槽/结果，不重新打开已结束 visit 或发送 C。首次入口中的同类超时同样按原入口失败收尾，但失败页展示须等待 Flutter 实际可呈现。
+
+#### 切篇登记失败的可见反馈与恢复入口（待实施）
+
+返回值、Flutter Toast 或被 Unity 覆盖的页面错误状态，都不能作为“用户已经看到失败”的证据。不修改 Unity C#/JSON，且 Unity 既有页面没有该错误回包合同，因此本方案采用 **退出当前剧情容器、回到 Flutter 失败页** 的降级；撤回“保留当前 Unity 宿主并仅返回 sceneRegistrationBusy/Unknown”的默认行为。该体验变化是待实施方案，不伪装为 Unity 内已有的提示/重试能力。
+
+1. 稳定协调器首次记录该场景的可见故障后，先关闭本地任务/播放，释放原 lease 并登记 Device 清理，同时创建绑定原 attempt/visit/entry 的单份 faultReturn 记录。使用为当前 visit 预留的 terminal 额度按原身份结束宿主；该槽独立于 scene-registration 槽，不能把 finish 排在挂起登记 Future 的后面。宿主仍有效且可 relay 时可尝试既有 exitScene，再按终结合同返回 Flutter；不等待登记结果，也不等 Unity 消费 exitScene 才返回。不额外发送 Unity 错误消息。
+2. 返回原因固定为 sceneChangeFailed，区分用户正常 requestExit。Flutter Story 路由为故障返回保留原失败页，不按普通 Unity 退出事件立即 pop 掉它；如果该路由已被用户移除，只完成旧收尾，将一份错误保留在同账号的 Story 入口状态供后续访问读取，不强行重建路由或宣称错误已可见。切号/会话终止由认证导航接管，不能把旧账号错误覆盖到新入口。重复 requestExit、dispose 与终结回执归并到原 faultReturn，只收尾一次，不二次 pop。
+3. faultReturning 阶段仅记录“正在返回/结果未知”。收到匹配原身份的原生返回完成/窗口所有权交接证据且 Flutter/app 可呈现后，才进入 errorVisible，显示持久文案“切换剧情未完成，请重新进入剧情”，并提供“返回”和有条件的“重试”。不以本地 lease 已释放、路由已 pop、canRelay=false 或 terminal Future 已结束把错误标成已展示；后台返回结果等前台可见后呈现，身份过期时丢弃，不积累 Toast。
+4. scene-registration 原请求尚未结束时，失败页显示“剧情服务暂未恢复，请稍后重试”，禁用“重试”，始终允许返回 Flutter 的其他页面；新的菜单/直达入口也执行相同准入检查。按钮只有在已知登记槽/terminal 槽空闲且原宿主已终结时才可用；这只是 UI 资格，点击后仍重新核验实际状态并执行原生原子准入，不保证点击时状态一定未变。UI 按真实状态变化更新，不轮询重发登记，不靠等待超时、Provider 重建或新 operation ID 解锁。
+5. 旧登记请求真正结束后只更新恢复可用性，不自动切到 C、不自动重开 Unity；用户明确点击“重试”才重新 Gate，建立新 attempt/visit 并按原失败目标进入。若结果为仍 occupied/unknown，则继续留在 Flutter 错误页，不把用户送回尚无安全进入条件的 Unity。已有半套数据/不确定命令继续按防重放合同处理，不继承到新的任务。永久未结束且无法证明旧桥接已被隔离时，只能保持不可重试；进程完整重启/已确认安全的新桥接周期是外部恢复边界，不自动杀进程或清掉记录假装恢复。
+
+**用户显式重试的业务边界：**显式重试是一次新的业务操作，使用新的 attempt/visit/dispatch 身份，不保证 Unity 侧严格一次执行。原 enterScene 即使在 Flutter 中结果未知，也可能已经被 Unity 处理；对同一目标的新进入仍可能再次触发其业务行为，原操作去重不能覆盖新操作。如果 enterScene 可能触发奖励、扣费、一次性解锁或其他不可重复的副作用，需要对当前实际 Unity 包验证重复进入的业务结果，或由产品明确接受并登记该风险；记录包版本、目标场景、验证结论或风险接受依据。用户点击“重试”本身不等于产品已接受重复副作用风险，本轮也不将上述消费语义视为已验证。
+
+**可见性保证的边界：**若仅旧登记回执丢失而原生串行线程仍可执行，独立 terminal 路径可返回 Flutter，普通测试与真机回归需验证这条闭环；若同一原生/UI 线程本身永久卡死，finish、窗口切换或新原生遮罩也可能无法执行，本方案无法保证在 Unity 上方展示 Flutter 错误，亦不声称用户已知失败。terminal 的 2 s 观察到期只记 faultReturnUnknown，保留原返回责任，不释放在途槽、不循环发 finish，不继续自动进入。应用恢复执行或系统正常返回 Flutter 后再显示那一份有效错误；系统返回行为不能代替终结证据或解锁新准入。该限制仍需如实记录，不以“不改 Unity 协议”为由承诺不存在的错误反馈路径。
+
+批次只是 Bridge 的关联和顺序单位，不是 Unity 的原子事务。即使原生在一个串行任务里依次 relay 两条消息，Unity 仍可能只处理第一条后中断。新数据绑定不能把旧任务的已发送第一条与新快照的第二条拼成“同一对”；也不能撤回第一条。所有可能在途的操作继续按原身份跟踪，超时或本地取消不清零已尝试记录，不对新绑定重贴任务身份。
+
+默认恢复规则收紧如下，不再默认重发完整进度对：
+
+| 原进度对的发送事实 | 数据绑定变化后的处理 |
+|---|---|
+| 只读构造完成，尚无任何平台提交 | 原任务失效后，允许在原期限/一次重绑定额度内以新绑定构造新的完整快照。 |
+| 第一条可能已提交，第二条尚未提交，或任何一条结果未知 | 失效旧任务并停止未提交部分，标记 progressSyncUnconfirmed；消费掉该次自动同步需求，不自动用新绑定重发第一条或补第二条。原生已接收部分仍不可撤回，不能承诺 Unity 没看到半套数据。 |
+| 两条均有匹配原操作的 relay 证据 | 记录该任务 Bridge 发送完成；仅因数据绑定变化不重发。同一 Bridge 任务的重复分发/重建通知合并，不能将“去重”描述为 Unity 只消费一次。原始 Unity 请求没有请求 ID，不能证明两条相同入站消息究竟是重复还是新请求。 |
+| 后续新接收的 requestUserProgress 或用户明确重同步 | 按既有接收语义作为新需求，从当前绑定构造完整快照，沿用原协议；第一条仍可能与之前相同，不能因此宣称严格无重复或第一次一定失败，也不证明该请求在 Unity 端是新产生的。未知旧任务不自动变为该新需求。 |
+
+独立的新同步本来就可能重复状态，但本方案不据此推断 Unity handler 幂等。若希望进一步启用“半套后自动完整重发”，必须先对当前实际 Unity 包验证 userProgress/restoreUnlockProgress 为可重复应用的状态赋值，重复及不同版本交错不会重复解锁奖励、倒退进度或触发其他一次性行为，并明确接受中间半套/重复状态。当前仓库没有可供本方案证明这些消费语义的 Unity 源码，本轮不将其标记已成立或产品已接受。无法证明时保持上述保守恢复规则；不修改 Unity 的条件下不能同时承诺原子对、严格一次消费与失败后自动必达。enterScene 属于有进入副作用的命令，不能随进度快照恢复一起自动重放。
+
+用户显式发起的新 enterScene 另按前述“用户显式重试的业务边界”处理：允许新业务操作不等于承诺 Unity 严格一次执行，其不可重复副作用仍需当前包验证或产品风险接受，不能用 Bridge 对旧 dispatchOperationId 的去重测试替代。
+
+通信 ACK/relay 的原 2 s 是实际提交后开始的阶段观察，不是额外可延长入口的预算；入口未完成时与剩余 entryDeadline 先到者生效。已完成入口后的独立进度重同步另设从该次需求开始的 30 s 绝对期限，合并需求、替换绑定均不续期，其失败不重启已完成的 Unity 进入。退出终结的 2 s 观察从首次终结调用单独起算，即使入口预算已经耗尽也必须执行必要本地清理；它不延长原进入资格。设备准备原有的 10 s 属于 2.3 的逐设备合同，不是数据等待期限，不因本节改动。
+
+超时终止的是本地等待和后续发送资格；底层 Future 迟到仍只收尾原任务。保留 2.3 的场景发送前校验、状态请求槽和原生身份闸门，不将数据重试纳入设备状态发送泵。已提交的消息/写入不承诺回滚；重试的只读 payload 构造不得隐含重复上传。
+
+#### 进度消息、会话交接与退出
+
+**检查点更新后的进度回传：账号和 visit 作用域。**Unity 的 `checkpointReached` / `checkpointProgress` 按既有业务保存、上传检查点后，Flutter 如需回传 `userProgress` 和 `restoreUnlockProgress`，将其作为独立进度同步需求，而不是 Flutter 发起的场景 bootstrap 附带数据。该需求绑定接收时捕获的账号 lease/generation、Story visit 和目标剧情信息，使用本节的账号/visit 目录作用域、原宿主身份及逐项 dispatch 合同；不附会或借用 Flutter 场景代次，也不发送 `enterScene`。
+
+在处理消息的首次异步等待之前捕获原账号、visit 和由消息/当时剧情会话解析出的目标；后续保存、上传、读取和发送的延续均核验原账号与 visit，不能把旧结果重新标记为新账号或新 visit 的需求，也不能从后来的当前剧情会话补取不同目标。退出、切号或原 visit 失效后，不再发起尚未提交的回传；已提交的消息仍按原身份收尾，无法撤回。存储不可用时遵守本节既有的写入类消息拒绝规则，不为新账号积压或补发。
+
+同一 visit 内切篇本身不使该独立需求失效：旧剧情检查点回传可以在新剧情接受或进入之后送达，payload 仍标明原剧情。这是选择账号/visit 作用域接受的行为，不表示旧消息属于新场景，也不保证 Unity 对不同剧情进度消息的处理顺序或幂等性。Unity 原始通知不携发送时 visit/场景身份，原生接收时能核验的身份及既有迟到消息限制不因此扩大。此规则不改变 Flutter `enterScene` 及其附带进度必须携原场景代次、切篇后拒绝旧场景数据的要求。
+
+检查点回传仍是非原子的两条进度消息：只读构造尚未平台提交时，同一需求在原期限内最多重绑定一次；任一条已提交、可能已提交或结果未知后，不因绑定变化或切篇自动重发整对或补发半对。后续新收到的检查点通知是新的业务需求，不从旧任务的未知结果推断 Unity 是否已处理。原生 relay 只证明对应调用返回，不证明 Unity 消费或应用成功；入口未完成时使用原 entryDeadline，已完成入口后的该次独立需求使用原有 30 s 预算，不因切篇、重绑定或重复观察续期。
+
+检查点回传需求与菜单需求分别限额，检查点最多保留 32 个尚未结束的需求；新检查点不会取消另一个仍有效的检查点需求。额度耗尽时记录本次回传未确认，不创建无界等待或自动重发；原账号和 visit 仍有效时，检查点本身的保存和上传继续按既有业务处理。任务完成、到期或 visit 结束时释放其需求额度；已提交的平台调用仍由共享发送槽跟踪到实际结束，不能因需求额度释放而允许并发提交。
+
+当前剧情目标、Unity surface visit 计数、configReady 去重和未完成同步需求迁至稳定 Story 协调层，数据服务仅保存绑定内的读写工作。入站监听在 app-root 创建一次，数据绑定变化不取消再订阅非重放 stream；监听和数据绑定的生命周期分别测试。
+
+观察到存储不可用时，尚未发送的 configReady 合并一条全目录恢复需求，requestUserProgress 只保留最新目标；各自附带原账号 generation、visit 和场景上下文，切号/退出时清除，不能把旧账号需求贴到新账号。观察到旧绑定失效后，其尚未提交的部分停止发送；新绑定只继续仍有效且从未开始平台提交的需求。已经部分发送/结果未知的任务按上节标记未确认并停止自动重发，不将旧半套续发或完整重发伪装成原子恢复。涉及账号的剧情状态更新、进度写入消息在无有效绑定时明确拒绝并记录，不扩展为无界队列或跨账号自动重试。匿名启动时现有 readiness 缓存与账号内进度请求分别管理，不扩大无标识 Unity 消息的可归属保证。
+
+退出须分别处理本地入口/播放失效、Device 释放与原生宿主终结。先同步关闭原 attempt、数据发送资格及 Bridge 播放，按 2.3 立即登记 Device 释放责任；这一步不等 Unity 协议消息或宿主调用完成。平台 cleanup 不依赖数据 service，也不在页面 dispose 中重读 Provider。原生 `requestExit` 延续既有不回发 `exitScene` 的规则。无数据存储仍能退出；无 visit 标识的迟到 Unity 消息继续按 2.2/2.3 的协议限制记录。
+
+#### exitScene 提交与宿主终结顺序
+
+**现有顺序不能兑现 exitScene 提交。**Android 取消 active visit 时会进入 `requestReturnToFlutter`，使原 active visit 与待发队列失效；取消后再 `sendToUnity(exitScene)` 会因无 active visit 被丢弃。当前 lease 的 `onLeaseReleased` 已调用 `host.end`，所以即使只将文案中的“取消宿主”后移，先释放 lease 仍会提前触发取消。iOS 通用发送也采用异步队列，不能据 Dart 调用顺序推断原宿主收到消息。
+
+单纯改成“先 await 通用 sendToUnity，再 release/cancel”仍不足够：原生可能仅入队即返回，之后取消会清空尚未 relay 的消息；无 active visit 被丢弃时 Android 也可正常返回，Flutter 包装还会捕获平台异常。通用 sendToUnity 不带预期宿主身份，旧调用迟到时还可能被绑定到当时的新宿主。不能用“Future 正常结束”“sender 被调用一次”或两个不同 MethodChannel 的发起顺序作为成功提交给原宿主的证据。
+
+若维持现有原生接口，只能提供当前宿主仍可用时的 best-effort 退出通知，退出本地与 Device 清理不能被它阻塞；不能宣称 exitScene 一定入队/relay 给原宿主，也不能为补发而向新 visit 发送。此限制尚未被产品接受。要保留“Flutter 主动退出向原宿主提交一次退出通知”的严格目标，需要补齐以下终结合同（待实施），不能继续写成现有 Story 接线已具备的能力：
+
+1. 在 Flutter/原生宿主 Bridge 增加按 `entryOperationId`、已取得时的 `hostVisitToken` 精确终结的内部操作，例如 `finishUnityVisit`。字段只用于宿主桥，不加入 Unity JSON；原生仍调用既有 `exitScene` handler。此操作同时负责退出通知决策和原宿主取消，不能拆成无关联的通用 send 和 cancel。
+2. 本地退出在首次处理时捕获原身份和退出原因，并同步登记该身份的一份 terminal intent。Flutter 主动退出且原宿主 active、可 relay 时，原生在同一串行处理步骤内校验身份、尝试 relay 一次 exitScene，然后终结原 visit、清队列并返回 Flutter；不能把 exitScene 放进将被自身清空的普通队列，也不能在校验与 relay 之间插入异步调度。原生已退出、只有 pending 预留或从未显示时只取消对应身份，不创建新宿主来补发。
+3. 原宿主未 ready/无 relay 引用、已被新宿主取代、relay 抛错时，返回明确的 skipped/failed/stale 结果并结束匹配宿主；不等待 Unity ready，不重试到新宿主，不阻塞 Device 清理。`relayed` 仅表示原生调用了原宿主 relay 且正常返回，不证明 Unity 消费或场景实际退出。无法 relay 的路径不承诺通知成功，终结结果必须与之区分。
+4. Story lease 释放回调与主动退出统一走同一 terminal intent，不能继续一边无条件 `host.end → cancelUnityVisit`，另一边再独立发送 exitScene。首次退出原因固定是否通知：原生 requestExit、账号终止及未显示的启动失败不回发；Flutter 已显示页面主动返回或 sceneChangeFailed 故障回退可请求通知，通知不成功仍执行适用的宿主返回。Device 释放仍立即执行；宿主通知/终结由稳定生命周期对象持有，不等待旧数据 service 存活。具体接线需要同步检查 `UnityHostVisitLifecycle` 等组合层，不能只改 StoryScreen。
+5. 重复路由 dispose、requestExit 和 lease release 合并为该身份的一次终结决策；原生按身份拒绝重复 relay。旧终结操作迟到、新 visit 建立或显示迟到均不隐藏/取消新宿主。通知失败也只结束原操作，不回滚新入口。入站/设备播放在本地已先关闭，不因宿主尚未返回保持可输出。
+6. Flutter 对终结回执采用可注入的 2 s 观察期限，超时只标记结果未知并结束页面等待，不把旧请求当作已取消，也不另发无身份 exitScene。迟到请求/回执只能处理原 entry；相同身份的原生终结必须幂等。若原生串行线程本身阻塞，不能保证在 2 s 内实际隐藏，只保证 Flutter/Device 本地关闭不等待它。用户看到的页面返回也不能冒充原生已经完成终结。
+
+该前置合同需要 Flutter 宿主适配层与 Android/iOS 原生桥的设计及测试，超出“仅改 Story”范围；本次只登记，不修改其代码。Storage 的严格失效前置项与此项独立，解决其中一项不能证明另一项已解决。
+
+#### 操作身份、水位与有界回收（dispatch / terminal 共用原则，待实施）
+
+“不能重复执行”与“始终能返回原结果”是两项不同保证。拒绝旧操作依赖不会倒退的水位/宿主成员关系；结果详情只使用固定容量缓存。缓存未命中不等于从未执行，不允许以缓存 TTL 到期、visit 结束或超时为理由重新 relay。
+
+当前 Android/iOS `UnityVisitRegistry` 已保留单调 latestEntryGeneration 及 active/pending，clear 不清水位；它能拒绝退休 entry 再次 begin，但不等于已经实现本节的 dispatch/terminal 记录。新合同沿用该机制，并补充原生 Registry 存续身份 nativeIncarnation：首次只读握手取得，后续 begin/activate/cancel/advance/dispatch/finish 均带原 incarnation。仅当 Registry 真正重新创建时生成新 incarnation；旧实例的迟到请求/闭包一律 stale，不能拿旧 entry/token 在新实例重试。账号切换、service/Provider 重建、Unity 引擎卸载和普通 clear 都不构成同一 Registry 内水位清零的理由。
+
+| 类别 | 身份作用域 | 防重放的最小常驻事实 | 可回收的结果详情 |
+|---|---|---|---|
+| 宿主进入 | nativeIncarnation + entryOperationId（包含单调 hostEntryGeneration），签发后再匹配 hostVisitToken | Registry 全生命周期的 hostEntry 高水位，以及至多一个 active 和一个 pending 的精确成员身份；检查现存成员后才按水位拒绝其余旧身份，不能把仍 active 的较小 entry 误判退休 | 原握手/结束结果可缓存；退休 entry 不在成员中且代次不大于高水位时始终拒绝重新 begin |
+| scene dispatch（含独立目录数据的发送） | nativeIncarnation + entry/token + dispatchSequence；sceneEntryGeneration 或 catalog 作用域为该操作不可变属性 | 每个仍存续宿主一个 dispatchHighWatermark，覆盖其所有 scene/catalog 发送；场景最新代次另行保留，不用 dispatchSequence 判断场景新旧 | 原操作的 payload 摘要、逐项结果和完成状态，放入固定结果缓存；淘汰后低于/等于水位的请求返回 stale，previousOutcome=unknown |
+| terminal intent | nativeIncarnation + entryOperationId，绑定其已签发 token（如有）；同一宿主只有一个 canonical terminal intent，不由每次调用另造 UUID | 存续宿主的 terminalStarted/closed 标志与第一次退出原因；宿主移除后由 hostEntry 水位和不在 active/pending 中的事实继续拒绝旧调用 | 可缓存首个终结结果；移除后无缓存也只返回 stale/previousOutcome=unknown，不能再次发 exitScene、隐藏窗口或新建宿主 |
+
+dispatchSequence 由稳定 app/visit 协调层在实际发起新操作前分配，在同一宿主内严格递增，service/场景切换不重置；dispatchOperationId 必须包含/绑定此序号，随机 UUID 不能替代水位。重复请求必须携原序号与完全相同的不可变身份/payload；不能通过换序号把原任务伪装成重试。已知需要重新执行的独立新业务请求才分配新序号，并继续遵守场景代次、权限与进度对恢复合同。水位允许跳号：更大的有效操作先被原生处理后，较小的迟到操作即使从未执行也保守拒绝，不要求保存无限乱序集合或补执行序号空洞；接受这一丢弃语义，不承诺所有并发发送都必达。
+
+原生对首次处理的 dispatch 先核验 incarnation、宿主成员关系及场景，再判断序号。序号不大于高水位时不产生副作用：仍有同一完整身份/摘要记录则返回已有结果或 inProgress；记录已淘汰则 stale/unknown，同序号不同内容能查明时返回 identityConflict，不能覆盖原记录。更大且有效的新操作在任何外部 relay 调用之前同步推进高水位、登记 started 及摘要，随后才执行；即使明确失败、部分 relay、relay 抛错或回执丢失也不回退水位。较新场景登记使旧场景直接 stale，即便其旧结果缓存尚在也不能据此恢复执行资格。
+
+terminal 在第一次归约时先登记 terminalStarted、固定退出原因/是否通知，并同步禁止该 entry 接受新 dispatch，再执行一次适用的 exitScene relay 和宿主终结。重入/重复 finish 或 cancel 共享该决定；close 后不会因为回执未送达再次尝试通知。pending 预留或原身份尚未签发 token 时仍按原 entry 关闭；针对已分配且单调有效的待进入 entry，提前取消须保留其退休水位，随后迟到 begin 不得创建它。任意未知 finish 不能代替 begin 创造宿主，旧 finish 不得删除当前 active/pending 的其他身份。
+
+**记录保留上限与回收条件：**
+
+- 每个 Registry 仅保留 active/pending 的常数个宿主记录及各自的场景/dispatch 水位、terminal 标记；已关闭的历史宿主不保留逐 visit tombstone 集合，由 hostEntry 高水位拒旧。结果详情共用固定 `operationResultCacheCapacity=32` 的全局 FIFO 缓存，scene dispatch 与 terminal 合计不超过 32 条；条目只保存固定字段摘要（身份、payload digest、终态、已尝试/relayed 数量、失败索引/未知位），不保存无限逐消息列表、历史 payload、Activity/controller 引用或 Ref。无法从摘要恢复的旧逐项结果返回 unknown，不能为补齐结果重新执行。重复查询不增加容量，也不延长记录寿命。
+- 只有操作不再执行 relay/清理副作用后，其详情才可转为已完成缓存或被淘汰；超时不等于底层已结束。在途操作由固定槽持有，不作为普通完成记录随意驱逐。Dart 宿主适配层对 Story 数据分发和 terminal 各限一个未完成平台请求，跨 visit/service 共享额度。场景和菜单需求各保留其有效的最新任务；检查点回传可按前节保留最多 32 个独立业务需求，各自在原期限内等待同一个数据发送槽，不能因此并发发起平台调用。terminal 意向只归属于已准入宿主，合并其重复退出，不能借此排队启动新宿主。原生接入侧不为同一重复请求创建独立工作/等待者。超时不释放仍未完成请求的槽，业务需求达到各自上限时按对应合同处理；终止旧 visit 时作废其尚未提交的数据需求，不补执行历史意向，但不能丢掉原宿主必要的终结责任。
+- 场景推进后旧场景的完成记录可立即回收，dispatch 高水位仍保留在宿主记录；hostEntry 从 active/pending 移除后，其场景/dispatch 水位与 terminal 标记也可回收，因为该身份已经不能通过宿主成员校验，hostEntry 高水位仍保留。若有已在途闭包，只保留固定槽内的原操作及最小结果跟踪；执行前必须重新核验成员关系，不能因闭包持有旧对象而继续 relay。
+- 结果缓存淘汰、定时清理、账号切换、visit 结束和 app-root 数据服务重建都不能降低任何仍有作用的拒旧水位。只有整个 Registry 销毁且新 incarnation 建立后才可释放其水位；新实例不接纳旧 incarnation 的请求。无需持久化跨进程历史，但需拒绝跨实例旧请求，不能在原生存活而 Dart 计数器被重建时偷偷重新从 1 接纳。
+- 序号使用两端可无损传输的统一有界正整数；检查溢出/非法值，不允许回绕或静默截断。临近上限时拒绝新操作并显式重建受新 incarnation 隔离的桥接周期，不在同一身份作用域内重置计数器。
+
+“stale/previousOutcome=unknown”表示请求没有新的执行资格且原结果已不可追溯，不表示原操作从未执行。调用方收到它不得重发旧任务、自动换 ID 重试或将它当作 relayed；必须按已有 dispatchUnknown/退出未知规则处理。该机制只保证 Bridge 对同一原操作不再次发起副作用，不保证 Unity 消费恰好一次，也不保证永远能查询历史成功。固定在途槽和结果缓存都需独立断言有界，大量连续进入不能用“理论上会 GC”替代验收。
+
+#### terminal 永久挂起时的准入与退出完成口径（待实施）
+
+跨 visit 共享一个 terminal 在途槽、超时不释放槽，与“旧 terminal 永久挂起仍无条件进入新原生 visit 并保证其原生退出”不能同时成立。新增一个备用槽也只能容纳有限次挂起，不能证明长时间运行中每次退出都能发起。本方案保留有界槽，明确采用退出通道准入门槛；撤回对永久挂起情形“不阻塞新原生进入”的承诺。这是可用性取舍，不能写成只改错误提示就已获得原生退出能力。
+
+| 完成/故障事实 | 保证与处理 |
+|---|---|
+| Flutter 本地退出 | 立即失效原入口/播放/数据任务、释放本地 Story lease、登记 Device 停止/释放责任并结束页面等待；不依赖 terminal 回执，也不声称原生窗口已隐藏或 Device 物理停止已完成。 |
+| cleanup 明确抛错且 Future 已实际结束 | 只释放原平台请求槽，原生宿主状态置为待确认；不因此允许新宿主进入。须另取得旧宿主已终结且当前可准入的原生证据，才可继续 Gate 后的准入；旧宿主仍 active/pending/returning 或状态未知时保守拒绝。 |
+| terminal Future 永久未结束/仅本地 2 s 超时 | 保留原请求占槽；本地退出不阻塞。所有新的原生 visit 立即得到 hostExitChannelBusy，保留在 Flutter 可操作的错误态，不创建新 lease、beginUnityVisit 或 showUnityVisit，也不为此等待完整 120 s 入口预算。 |
+| 旧 terminal 此后真正成功或失败结束 | 只释放原槽并记录其原身份结果；独立更新是否有宿主终结证据，不自动执行此前被拒绝的新进入。用户明确重试后重新 Gate、通道额度检查和原生宿主准入检查，全部通过才可开始新 visit。 |
+| 原生 Unity 已自行 requestExit/系统返回 Flutter，但旧 terminal 回执仍挂起 | 可以记录原窗口返回事实并完成本地退出，但不能仅凭该事件假定底层平台请求已经结束或擅自释放槽；同 Registry/通道仍按忙处理。 |
+
+稳定宿主适配器维护至多一份 `terminalReservation`：在取得新 visit lease、登记原生 begin 之前，同步检查无未完成 terminal、无仍需发起的旧宿主终结意向，再为本次进入预留退出额度。准入检查到预留之间不 await；所有生产 Story 进入路径均经该入口，不能在 _launch 与 lease acquire 之间只做一次随后可失效的“槽为空”读取。**该预留只证明有退出请求额度，不证明原生宿主已空闲**；继续进入还必须满足下文独立的宿主准入合同。预留期间不发送空 terminal，也不让旧 route dispose、迟到 callback 或其他旧身份占用它；旧请求按本地已关闭记录归并/拒绝，不作为新的平台调用提交。
+
+当前被准入 visit 的首次退出，原子地将预留转换为其唯一 terminal 请求槽，再按原身份调用 finishUnityVisit；即使它挂起，本地退出仍立即执行，但下一个原生进入被门槛拒绝。首次进入在尚未调用任何原生方法前取消，可直接归还预留；若 begin/握手已在途或已签发宿主，则必须沿原身份终结合同处理，不能因为尚未显示就跳过责任并把退出额度交给下一个 visit。所有自动失败、账号终止和路由返回也经过同一所有者，不能直接旁路发出第二条 finish/cancel。
+
+若平台/原生线程本身被永久阻塞，任何依赖该线程的 finish、cancel、reset 或备用 MethodChannel 都不能保证隐藏窗口；本设计不承诺这种情况下的新原生进入/退出。页面只报告“退出处理未确认/暂不可重新进入”，不伪装已完成原生 cleanup，也不反复发恢复请求。Provider 重建、改 nativeIncarnation 或本地删除记录不能证明旧请求已收敛；旧请求真实结束后仍须确认宿主可准入，或者平台确认旧桥接实例已被销毁且不会继续副作用并建立独立新通道后，再按相应生命周期规则恢复准入。无法证明时保持拒绝；进程完整重启作为外部恢复边界，不自动杀进程。
+
+因此测试中的“cleanup 失败不阻塞新进入”须限定为 **失败 Future 已结束、且另有原生宿主可准入证据时的后续显式重试**，或仅验证不阻塞本地 lease/页面收尾；不能推广为槽空闲即可启动，更不能涵盖永久挂起。原生层仍保留旧身份拒绝/终结幂等的防御测试，但通过直接注入强行制造新宿主的原生用例不能充当 Flutter 准入可用性的证明。
+
+#### 退出请求结束与原生宿主可准入分离（待实施）
+
+采用保守拒绝策略，不在新 begin 中隐式接管/原子替换尚未终结的旧 active 宿主。准入条件是 `sceneRegistrationChannelAvailable && terminalChannelAvailable && nativeHostAdmissionGranted`；前两者是独立的本地请求额度，后者由原生统一串行边界作最终判断，不能互相代替。登记槽长期未收敛时，不能仅因旧窗口已结束就允许新菜单宿主进入并再次把切篇失败藏在 Unity 后面。
+
+终结结果拆成三个维度：请求是否已结束（决定槽是否可释放）、exitScene 通知结果（relayed/skipped/failed/unknown）、宿主终结状态（returning/ended/unknown）。只有匹配原身份的 ended 证据才能说明原宿主退出合同已完成；通知 relay 失败但原生确认 ended 时仍可继续准入检查，通知已 relay 但窗口返回未知时则不可。PlatformException、正常 void 返回、canRelay=false、pause、Registry 已移除 active 或原生只发起了 returnToFlutter，都不能单独作为 ended 证据。
+
+原生 ended 的目标合同包括：旧 entry 已退休、无其 active/pending 成员，旧宿主已完成返回 Flutter 的对应生命周期/窗口所有权处理，且在途旧回调不能使其重新占有前台。可缓存 Unity runtime/Activity 供后续复用，但必须处于无有效 visit 的空闲状态；不要求销毁 Unity 引擎，也不声称已经证明实际像素渲染。若原生只是 post 了返回任务，则先返回 returning，等匹配生命周期事实归约后再发布 ended/可准入状态，不提前报告完成。
+
+| 原生宿主现状 | 新进入决策 |
+|---|---|
+| 确认空闲：没有 active/pending entry，也没有未完成的返回/所有权转交；旧进入的退休水位仍有效 | 可形成带 nativeIncarnation 和单调 admissionRevision 的可准入快照，交给后续原子 begin 复核 |
+| 旧 entry 仍 active/pending、正在返回 Flutter，或 legacy Unity 窗口仍占有宿主 | 返回 hostOccupied/hostReturnPending；不分配新 token、不创建新 pending，不以新 begin 隐式清除/覆盖旧宿主 |
+| 通道错误后不知道旧宿主是否存在，或快照缺少上述事实 | 返回 hostStateUnknown；允许一次有界只读状态核验，但未确认前不开始新宿主，不无限轮询 |
+
+宿主状态核验通过稳定适配层的单个只读状态请求槽执行，首次实际调用起观察 2 s，并受本次入口剩余 entryDeadline 限制；超时返回 hostStateUnknown，原底层请求若未结束仍占该槽，后续请求不能并行追加。该查询不发送 exitScene、不重试原 terminal、不改变水位，不把失败清理伪装成成功；旧结果晚到也不自动发起已被拒绝的进入。已有匹配身份的终结/空闲证据可以用于准备，但最终准入必须由原生 begin 再核验。
+
+为避免“查询空闲 → 旧请求迟到激活 → 新 begin”竞态，新的 begin 必须带期望的 nativeIncarnation/admissionRevision，并在**同一原生串行步骤**中核验当前确实仍可准入，然后推进 hostEntry 水位、分配 token 并建立本次 pending。宿主成员、返回阶段或窗口所有权变化都推进 admissionRevision；版本不匹配/已被占用时 begin 无副作用地拒绝。仍存续的同一 entry 重复 begin 可按其身份幂等返回，但 terminalStarted/closed 的身份不得被此例外复活。activate/show 只能操作该 pending，不能把其他旧 active 当作可替换资源。
+
+若查询后旧 begin 先激活，原子新 begin 会因 occupied/版本变化拒绝；若新 begin 先成功保留 pending 并推进水位，旧 begin/激活/返回回调须按原身份和水位拒绝，不能取最新 token 继续执行。这里复用既有入口身份隔离，但原生原子空闲准入与 ended/returning 证据是额外前置实现，当前仅有 Registry 的 active/pending 不足以证明窗口交接完成。
+
+Flutter 的顺序为：Gate 放行后预留退出通道额度，取得有效宿主状态证据，再发起原子 begin；本地 lease/visit 登记与 begin 拒绝要有匹配的补偿收尾，不得留下 entering lease 或误称已启动。明确被拒绝且未创建 pending 的 begin 可释放本次本地预留/lease，不发不存在宿主的 exitScene；begin 已发起但结果未知则继续保留原进入的终结责任，不能仅靠本地释放额度启动下一个。旧 terminal 虽结束但宿主仍 occupied/unknown 时，用户显式重试也只是再次进行上述准入验证，不获得绕过权限。
+
+#### 实施步骤与验收
+
+- [ ] A：先在 Gate 后重读 service 并校验账号与存活身份，为旧入口记录 accepted/取消/失败结果；现有 show 回执只能表示请求接受，不能提前标记生命周期显示或完整进入成功。此项是局部修复，不单独宣称覆盖进入途中重建。完整成功判定须先落实上述原生生命周期状态合同。
+- [ ] B：新增稳定 `StoryEntryCoordinator` 与数据绑定适配器；页面改持入口句柄，UI Gate 与后台编排分离；实现原身份、一次重绑定，以及 Gate 放行起统一的 120 s entryDeadline，接至原 lease/Bridge/host 生命周期，禁止数据和宿主分别重新计时。实现前明确不可观察切换窗口的验收选择：若要求从存储切换开始严格阻止旧发送，须先补齐上述 Storage 合同，不能在仅改 Story 时标记该强保证完成。
+- [ ] C：接入 `StoryDataBridgeService`，迁出旧 service 中的初始化/显示/退出及跨绑定会话状态；补齐数据绑定失效 guard，菜单与直达入口都遵守生命周期与 bootstrap relay 证据合同。先提供类型化的 Story 宿主发送结果、场景登记、水位与有界操作记录，再实现严格的直达 Bridge 完成判定；进度对部分发送或结果未知时默认不自动完整重发，不宣称原子性或 Unity 消费幂等。
+- [ ] D：将 `StoryUnitySyncCoordinator` 接为稳定单订阅与动态数据绑定，迁移去重/当前剧情及有界待同步需求，统一无存储退出和迟到回调收尾。若保留原宿主退出通知的严格目标，须先落实精确宿主终结合同、terminal 额度预留与新进入准入门槛，并移除 lease release 中与其竞争的无条件取消；未落实前不标记该通知保证完成。
+- [ ] E：按 [UnityBridge 测试清单 3.5](../test/Flutter测试清单-UnityBridge.md#35-story-入口与数据服务重建目标契约待实施) 实现普通测试，再完成真机显示回归；测试未实施/运行前保持待建立状态。
+
+验收必须分别证明：Gate 内重建后能实际调用当前宿主显示；已观察到旧 service/绑定失效后无新增提交；同次进入只有一个 lease/宿主操作；显示/数据静默跳过不能算成功；进入中重建与退出交错后无遗留租约且新 visit 不受旧回调影响。另单独暴露“读取成功、关闭已开始、epoch 尚未发布”的窗口；仅改 Story 的测试不得通过提前发布 loading/dispose 来冒充已经覆盖严格失效。日志记录 attempt、session generation、storage epoch、binding revision/service identity、visit token、entryOperationId、所处阶段及结果，不记录实名资料、token 内容或剧情进度 payload。

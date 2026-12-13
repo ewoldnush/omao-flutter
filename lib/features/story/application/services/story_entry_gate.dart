@@ -26,7 +26,14 @@ class StoryEntryGate {
   /// 返回 true 表示放行，可以 push `RouteNames.story`。
   /// 返回 false 表示已被某一关挡下，调用方什么都不要再做（弹窗 / 跳转
   /// 已由本方法处理完毕）。
-  static Future<bool> check(BuildContext context, WidgetRef ref) async {
+  static Future<bool> check(
+    BuildContext context,
+    WidgetRef ref, {
+    bool Function()? isCurrent,
+  }) async {
+    bool valid() => context.mounted && (isCurrent?.call() ?? true);
+    if (!context.mounted || !valid()) return false;
+    AppLogger().unityEntry('gate verification start');
     // 第一关：实名认证
     // Unity is a restricted entry point: always use the server's latest
     // verification result instead of the cached login state.
@@ -34,12 +41,15 @@ class StoryEntryGate {
       context,
       ref,
       forceRemoteCheck: true,
+      isCurrent: isCurrent,
     );
+    AppLogger().unityEntry('gate verification complete passed=$verified');
     if (!verified) return false;
-    if (!context.mounted) return false;
+    if (!context.mounted || !valid()) return false;
 
     // 第二关：设备连接历史
     bool? backendHasConnected;
+    AppLogger().unityEntry('gate device history start');
     try {
       // keepAlive provider 可能缓存了旧的"未连接过"，先 invalidate 再读。
       ref.invalidate(hasEverConnectedDeviceProvider);
@@ -51,21 +61,26 @@ class StoryEntryGate {
       AppLogger().debug('[StoryEntryGate] stack: $stackTrace');
       backendHasConnected = null;
     }
+    AppLogger().unityEntry(
+      'gate device history complete result=$backendHasConnected',
+    );
+    if (!context.mounted || !valid()) return false;
     if (backendHasConnected == null) {
       ref.invalidate(hasEverConnectedDeviceProvider);
     }
-    if (!context.mounted) return false;
+    if (!context.mounted || !valid()) return false;
     if (backendHasConnected == true) return true;
 
     // 后端成功响应但无连接记录 → 不以本地数据放行。
     if (backendHasConnected == false) {
-      return _showNoDeviceDialog(context);
+      return _showNoDeviceDialog(context, valid);
     }
 
     // 网络不可用/超时 → 仅在此情况下用任一已确认的本地 binding 兜底。
     // Story does not choose a control target here; it only verifies that this
     // account has connected a recoverable device before.
     final localBindingsAsync = ref.read(activeDeviceBindingsProvider);
+    AppLogger().unityEntry('gate local device history fallback');
     final localBindings = localBindingsAsync.valueOrNull;
     if (localBindings?.any(
           (binding) =>
@@ -77,7 +92,7 @@ class StoryEntryGate {
 
     try {
       final fetched = await ref.read(activeDeviceBindingsProvider.future);
-      if (!context.mounted) return false;
+      if (!context.mounted || !valid()) return false;
       if (fetched.any(
         (binding) =>
             binding.identityStatus == DeviceBindingIdentityStatus.resolved,
@@ -89,12 +104,15 @@ class StoryEntryGate {
         '[StoryEntryGate] deviceBindings read failed: $error',
       );
     }
-    if (!context.mounted) return false;
+    if (!context.mounted || !valid()) return false;
 
-    return _showNoDeviceDialog(context);
+    return _showNoDeviceDialog(context, valid);
   }
 
-  static Future<bool> _showNoDeviceDialog(BuildContext context) async {
+  static Future<bool> _showNoDeviceDialog(
+    BuildContext context,
+    bool Function() valid,
+  ) async {
     final goConnect = await showOmaoConfirmDialog(
       context,
       title: '未连接设备',
@@ -103,7 +121,7 @@ class StoryEntryGate {
       confirmLabel: '去连接',
       messageAlign: TextAlign.center,
     );
-    if (!context.mounted) return false;
+    if (!context.mounted || !valid()) return false;
     if (goConnect == true) {
       context.goNamed(RouteNames.controller);
     }

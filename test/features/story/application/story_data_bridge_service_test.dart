@@ -11,11 +11,97 @@ import 'package:omao_app/features/story/domain/models/story_progress.dart';
 import 'package:omao_app/features/story/domain/repositories/story_repository.dart';
 
 void main() {
+  test('story.data-bridge.unscoped-progress.rejects-direct-send', () async {
+    final lifecycle = SessionLifecycle()..beginSession('story-user');
+    final sent = <UnityMessage>[];
+    final repository = _FakeStoryRepository();
+    final service = StoryDataBridgeService(storyRepository: repository,
+      sendToUnity: (message) async { sent.add(message); }, invalidateStoryProgress: (_, __) {},
+      invalidateStoryCheckpoints: (_) {}, sessionLifecycle: lifecycle);
+    addTearDown(lifecycle.dispose);
+    await expectLater(service.publishStoryProgress(storyId: 'story'), throwsStateError);
+    await expectLater(service.publishMenuProgress(), throwsStateError);
+    final pair = await service.prepareProgressPair(storyId: 'story', characterId: 'role', isCurrent: () => true);
+    expect(pair?.map((message) => message.type), [FlutterToUnityMessages.userProgress,
+      FlutterToUnityMessages.restoreUnlockProgress]);
+    expect(sent, isEmpty);
+  });
+
+  test('story.data-bridge.scene.superseded-build-sends-nothing', () async {
+    final lifecycle = SessionLifecycle()..beginSession('story-user');
+    final barrier = Completer<List<StoryCheckpoint>>();
+    var current = true;
+    final sent = <UnityMessage>[];
+    final service = StoryDataBridgeService(
+      storyRepository: _FakeStoryRepository(syncOverride: (_) => barrier.future),
+      sendToUnity: (message) async { sent.add(message); },
+      invalidateStoryProgress: (_, __) {}, invalidateStoryCheckpoints: (_) {},
+      sessionLifecycle: lifecycle,
+    );
+    final old = service.prepareScene(characterId: 'role', sceneId: 'scene', storyId: 'story',
+      isCurrent: () => current);
+    current = false;
+    barrier.complete([]);
+    expect(await old, isNull);
+    expect(sent, isEmpty);
+    lifecycle.dispose();
+  });
+
+  test('story.data-bridge.progress.revoked-read-produces-no-snapshot', () async {
+    final lifecycle = SessionLifecycle()..beginSession('story-user');
+    final pending = Completer<List<StoryCheckpoint>>();
+    var current = true;
+    final sent = <UnityMessage>[];
+    final service = StoryDataBridgeService(storyRepository: _FakeStoryRepository(getOverride: (_) => pending.future),
+      sendToUnity: (message) async { sent.add(message); }, invalidateStoryProgress: (_, __) {},
+      invalidateStoryCheckpoints: (_) {}, sessionLifecycle: lifecycle);
+    final pair = service.prepareProgressPair(storyId: 'story', characterId: 'role', isCurrent: () => current);
+    current = false;
+    pending.complete(const [StoryCheckpoint(storyId: 'story', checkpointId: '1', sectionId: 'old')]);
+    expect(await pair, isNull);
+    expect(sent, isEmpty);
+    lifecycle.dispose();
+  });
+
+  test('story.data-bridge.refresh.revoked-binding-skips-invalidation', () async {
+    final lifecycle = SessionLifecycle()..beginSession('story-user');
+    final pending = Completer<List<StoryCheckpoint>>();
+    final invalidated = <String>[];
+    var current = true;
+    final service = StoryDataBridgeService(storyRepository: _FakeStoryRepository(syncOverride: (_) => pending.future),
+      sendToUnity: (_) async {}, invalidateStoryProgress: (_, __) {},
+      invalidateStoryCheckpoints: invalidated.add, sessionLifecycle: lifecycle);
+    final refresh = service.refreshSceneProgressOnce('story', isCurrent: () => current);
+    current = false;
+    pending.complete(const []);
+    await refresh;
+    expect(invalidated, isEmpty);
+    lifecycle.dispose();
+  });
+
+  test('story.data-bridge.scene.builds-immutable-bootstrap-without-sending', () async {
+    final lifecycle = SessionLifecycle()..beginSession('story-user');
+    final sent = <UnityMessage>[];
+    final service = StoryDataBridgeService(storyRepository: _FakeStoryRepository(),
+      sendToUnity: (message) async { sent.add(message); }, invalidateStoryProgress: (_, __) {},
+      invalidateStoryCheckpoints: (_) {}, sessionLifecycle: lifecycle);
+    final permissions = ['permission'];
+    final messages = await service.prepareScene(characterId: 'role', sceneId: 'scene', storyId: 'story',
+      permissions: permissions, isCurrent: () => true);
+    permissions.add('later');
+    expect(messages!.map((message) => message.type), [FlutterToUnityMessages.enterScene,
+      FlutterToUnityMessages.userProgress, FlutterToUnityMessages.restoreUnlockProgress]);
+    expect(messages.first.data['permissions'], ['permission']);
+    expect(() => messages.first.data['storyId'] = 'changed', throwsUnsupportedError);
+    expect(sent, isEmpty);
+    lifecycle.dispose();
+  });
+
   test('story.data-bridge.progress.publishes-restore-pair', () async {
     final lifecycle = SessionLifecycle()..beginSession('story-user');
     final sent = <UnityMessage>[];
     final invalidatedCheckpoints = <String>[];
-    final service = StoryDataBridgeService(
+    final service = StoryDataBridgeService(enableLegacyTestTransport: true, 
       storyRepository: _FakeStoryRepository(
         checkpoints: const [
           StoryCheckpoint(
@@ -55,7 +141,7 @@ void main() {
   test('story.data-bridge.session.inactive-suppresses-output', () async {
     final lifecycle = SessionLifecycle();
     final sent = <UnityMessage>[];
-    final service = StoryDataBridgeService(
+    final service = StoryDataBridgeService(enableLegacyTestTransport: true, 
       storyRepository: _FakeStoryRepository(),
       sendToUnity: (message) async => sent.add(message),
       invalidateStoryProgress: (_, _) {},
@@ -81,7 +167,7 @@ void main() {
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       final sent = <UnityMessage>[];
       final invalidatedCheckpoints = <String>[];
-      final service = StoryDataBridgeService(
+      final service = StoryDataBridgeService(enableLegacyTestTransport: true, 
         storyRepository: _FakeStoryRepository(
           checkpoints: const [
             StoryCheckpoint(
@@ -116,7 +202,7 @@ void main() {
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       final sync = Completer<List<StoryCheckpoint>>();
       final sent = <UnityMessage>[];
-      final service = StoryDataBridgeService(
+      final service = StoryDataBridgeService(enableLegacyTestTransport: true, 
         storyRepository: _FakeStoryRepository(syncOverride: (_) => sync.future),
         sendToUnity: (message) async => sent.add(message),
         invalidateStoryProgress: (_, _) {},
@@ -143,7 +229,7 @@ void main() {
       final lifecycle = SessionLifecycle()..beginSession('story-user');
       final releaseFirstSend = Completer<void>();
       final sent = <UnityMessage>[];
-      final service = StoryDataBridgeService(
+      final service = StoryDataBridgeService(enableLegacyTestTransport: true, 
         storyRepository: _FakeStoryRepository(),
         sendToUnity: (message) async {
           sent.add(message);
@@ -176,7 +262,7 @@ void main() {
   test('story.data-bridge.menu.numeric-id-resolves-catalog-story', () async {
     final lifecycle = SessionLifecycle()..beginSession('story-user');
     final sent = <UnityMessage>[];
-    final service = StoryDataBridgeService(
+    final service = StoryDataBridgeService(enableLegacyTestTransport: true, 
       storyRepository: _FakeStoryRepository(),
       sendToUnity: (message) async => sent.add(message),
       invalidateStoryProgress: (_, _) {},
@@ -195,7 +281,7 @@ void main() {
   test('story.data-bridge.menu.all-stories-publish-restore-pairs', () async {
     final lifecycle = SessionLifecycle()..beginSession('story-user');
     final sent = <UnityMessage>[];
-    final service = StoryDataBridgeService(
+    final service = StoryDataBridgeService(enableLegacyTestTransport: true, 
       storyRepository: _FakeStoryRepository(),
       sendToUnity: (message) async => sent.add(message),
       invalidateStoryProgress: (_, _) {},
