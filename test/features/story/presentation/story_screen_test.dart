@@ -11,6 +11,7 @@ import 'package:omao_app/features/auth/domain/repositories/auth_repository.dart'
 import '../../../support/fake_user_storage.dart';
 import 'package:omao_app/bridges/unity_device/unity_device_bridge.dart';
 import 'package:omao_app/bridges/unity_device/unity_communication_coordinator.dart';
+import 'package:omao_app/bridges/unity_device/unity_host_visit_lifecycle.dart';
 import 'package:omao_app/core/bluetooth/ble_connection_manager.dart';
 import 'package:omao_app/core/platform/unity_bridge.dart';
 import 'package:omao_app/core/platform/unity_message.dart';
@@ -35,11 +36,14 @@ import 'package:omao_app/features/story/presentation/screens/story_screen.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('story.entry.pending-cutover.completes-only-latest-bootstrap', (tester) async {
+  testWidgets('story.entry.pending-cutover.completes-only-latest-bootstrap', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     final sessions = SessionLifecycle()..beginSession('user-1');
     final unity = _FakeUnityBridge();
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     const nativeChannel = MethodChannel('com.omao/native');
     const unityChannel = MethodChannel('com.omao/unity');
     final states = <Map<String, dynamic>>[];
@@ -48,24 +52,41 @@ void main() {
     messenger.setMockMethodCallHandler(nativeChannel, (call) async {
       hostCalls.add(call.method);
       if (call.method == 'queryUnityHostAdmission') {
-        return {'status': 'idle', 'nativeIncarnation': 'widget-registry', 'admissionRevision': 1};
+        return {
+          'status': 'idle',
+          'nativeIncarnation': 'widget-registry',
+          'admissionRevision': 1,
+        };
       }
       if (call.method == 'beginUnityVisit') {
         final args = Map<String, dynamic>.from(call.arguments as Map);
-        return {'entryOperationId': args['entryOperationId'], 'hostVisitToken': 7, 'canRelay': false};
+        return {
+          'entryOperationId': args['entryOperationId'],
+          'hostVisitToken': 7,
+          'canRelay': false,
+        };
       }
       if (call.method == 'advanceStorySceneGeneration') {
-        return {...Map<String, dynamic>.from(call.arguments as Map), 'status': 'registered'};
+        return {
+          ...Map<String, dynamic>.from(call.arguments as Map),
+          'status': 'registered',
+        };
       }
-      if (call.method == 'finishUnityVisit') return {'notification': 'skipped', 'hostState': 'ended'};
+      if (call.method == 'finishUnityVisit') {
+        return {'notification': 'skipped', 'hostState': 'ended'};
+      }
       return null;
     });
     messenger.setMockMethodCallHandler(unityChannel, (call) async {
       final args = Map<String, dynamic>.from(call.arguments as Map);
       if (call.method == 'submitUnityState') {
         states.add(args);
-        return {'hostVisitToken': args['hostVisitToken'], 'availabilityRevision': args['availabilityRevision'],
-          'attemptId': args['attemptId'], 'status': 'queued'};
+        return {
+          'hostVisitToken': args['hostVisitToken'],
+          'availabilityRevision': args['availabilityRevision'],
+          'attemptId': args['attemptId'],
+          'status': 'queued',
+        };
       }
       if (call.method == 'relayStorySceneMessage') {
         messages.add(args);
@@ -73,14 +94,19 @@ void main() {
       }
       return null;
     });
-    final container = ProviderContainer(overrides: [
-      userStorageNotifierProvider.overrideWith(() => _RebuildableUserStorageNotifier(_NoopUserStorageService())),
-      sessionLifecycleProvider.overrideWithValue(sessions),
-      unityBridgeProvider.overrideWithValue(unity),
-      storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
-      authNotifierProvider.overrideWith(_VerifiedAuthNotifier.new),
-      hasEverConnectedDeviceProvider.overrideWith((_) async => true),
-    ]);
+    final container = ProviderContainer(
+      overrides: [
+        _isolatedHostOverride(),
+        userStorageNotifierProvider.overrideWith(
+          () => _RebuildableUserStorageNotifier(_NoopUserStorageService()),
+        ),
+        sessionLifecycleProvider.overrideWithValue(sessions),
+        unityBridgeProvider.overrideWithValue(unity),
+        storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
+        authNotifierProvider.overrideWith(_VerifiedAuthNotifier.new),
+        hasEverConnectedDeviceProvider.overrideWith((_) async => true),
+      ],
+    );
     addTearDown(() {
       container.dispose();
       unity.dispose();
@@ -88,48 +114,129 @@ void main() {
       messenger.setMockMethodCallHandler(nativeChannel, null);
       messenger.setMockMethodCallHandler(unityChannel, null);
     });
-    await tester.pumpWidget(UncontrolledProviderScope(container: container,
-      child: const MaterialApp(home: StoryScreen(initialStoryId: 'ch01_v0_stage_sec01'))));
-    for (var i = 0; i < 12; i++) { await tester.pump(); }
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: StoryScreen(initialStoryId: 'ch01_v0_stage_sec01'),
+        ),
+      ),
+    );
+    for (var i = 0; i < 12; i++) {
+      await tester.pump();
+    }
     expect(hostCalls.where((call) => call == 'beginUnityVisit'), hasLength(1));
     expect(hostCalls.where((call) => call == 'showUnityVisit'), hasLength(1));
     final handle = container.read(storyEntryCoordinatorProvider).current!;
     final originalDeadline = handle.deadlineMs;
     expect(handle.completion, StoryEntryCompletion.pending);
-    unity.emit(const UnityMessage(type: UnityToFlutterMessages.requestNextStory));
-    for (var i = 0; i < 6; i++) { await tester.pump(); }
+    unity.emit(
+      const UnityMessage(type: UnityToFlutterMessages.requestNextStory),
+    );
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
     expect(messages, isEmpty);
     expect(handle.deadlineMs, originalDeadline);
     final communication = container.read(unityDeviceCommunicationProvider);
     final entry = communication.entryOperationId!;
-    communication.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState', 'entryOperationId': entry,
-      'hostVisitToken': 7, 'hostStateRevision': 1, 'hostPresented': true, 'canRelay': true}));
-    for (var i = 0; i < 4; i++) { await tester.pump(); }
+    communication.handleHostEvent(
+      UnityHostEvent.fromMap({
+        'type': 'hostState',
+        'entryOperationId': entry,
+        'hostVisitToken': 7,
+        'hostStateRevision': 1,
+        'hostPresented': true,
+        'canRelay': true,
+      }),
+    );
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
     expect(states, isNotEmpty);
     final state = states.last;
-    communication.handleHostEvent(UnityHostEvent.fromMap({'type': 'relayCompleted', 'entryOperationId': entry,
-      'hostVisitToken': 7, 'availabilityRevision': state['availabilityRevision'],
-      'attemptId': state['attemptId'], 'closedSyncGeneration': state['closedSyncGeneration']}));
-    for (var i = 0; i < 12; i++) { await tester.pump(); }
-    final sent = messages.map((args) => Map<String, dynamic>.from(args['message'] as Map)).toList();
-    expect(sent.map((message) => message['type']), [FlutterToUnityMessages.enterScene,
-      FlutterToUnityMessages.userProgress, FlutterToUnityMessages.restoreUnlockProgress]);
+    communication.handleHostEvent(
+      UnityHostEvent.fromMap({
+        'type': 'relayCompleted',
+        'entryOperationId': entry,
+        'hostVisitToken': 7,
+        'availabilityRevision': state['availabilityRevision'],
+        'attemptId': state['attemptId'],
+        'closedSyncGeneration': state['closedSyncGeneration'],
+      }),
+    );
+    for (var i = 0; i < 80 && messages.length < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1)),
+      );
+    }
+    final sent =
+        messages
+            .map((args) => Map<String, dynamic>.from(args['message'] as Map))
+            .toList();
+    expect(
+      sent.map((message) => message['type']),
+      [
+        FlutterToUnityMessages.enterScene,
+        FlutterToUnityMessages.userProgress,
+        FlutterToUnityMessages.restoreUnlockProgress,
+      ],
+      reason:
+          'scene=${container.read(storySceneCoordinatorProvider).current?.phase} '
+          'failure=${container.read(storySceneCoordinatorProvider).current?.failure} '
+          'host=$hostCalls',
+    );
     expect((sent.first['data'] as Map)['storyId'], 'ch01_v0_stage_sec02');
+    for (
+      var i = 0;
+      i < 80 && handle.completion == StoryEntryCompletion.pending;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1)),
+      );
+    }
     expect(handle.completion, StoryEntryCompletion.completed);
     expect(hostCalls.where((call) => call == 'beginUnityVisit'), hasLength(1));
     expect(hostCalls.where((call) => call == 'showUnityVisit'), hasLength(1));
-    communication.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState', 'entryOperationId': entry,
-      'hostVisitToken': 7, 'hostStateRevision': 2, 'hostPresented': false, 'canRelay': false,
-      'lifecycle': 'suspended'}));
+    communication.handleHostEvent(
+      UnityHostEvent.fromMap({
+        'type': 'hostState',
+        'entryOperationId': entry,
+        'hostVisitToken': 7,
+        'hostStateRevision': 2,
+        'hostPresented': false,
+        'canRelay': false,
+        'lifecycle': 'suspended',
+      }),
+    );
     await tester.pump();
     expect(handle.completion, StoryEntryCompletion.completed);
-    expect(container.read(storyControlLeaseCoordinatorProvider).currentLease, isNotNull);
-    communication.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState', 'entryOperationId': entry,
-      'hostVisitToken': 7, 'hostStateRevision': 3, 'hostPresented': true, 'canRelay': true,
-      'lifecycle': 'foreground'}));
-    for (var i = 0; i < 4; i++) { await tester.pump(); }
+    expect(
+      container.read(storyControlLeaseCoordinatorProvider).currentLease,
+      isNotNull,
+    );
+    communication.handleHostEvent(
+      UnityHostEvent.fromMap({
+        'type': 'hostState',
+        'entryOperationId': entry,
+        'hostVisitToken': 7,
+        'hostStateRevision': 3,
+        'hostPresented': true,
+        'canRelay': true,
+        'lifecycle': 'foreground',
+      }),
+    );
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
     expect(handle.completion, StoryEntryCompletion.completed);
-    expect(((states.last['bluetoothToggle'] as Map)['data'] as Map)['enabled'], isFalse);
+    expect(
+      ((states.last['bluetoothToggle'] as Map)['data'] as Map)['enabled'],
+      isFalse,
+    );
     expect(messages, hasLength(3));
     expect(hostCalls.where((call) => call == 'beginUnityVisit'), hasLength(1));
     expect(hostCalls.where((call) => call == 'showUnityVisit'), hasLength(1));
@@ -137,11 +244,14 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('story.scene.fault-return.waits-for-host-and-retains-page', (tester) async {
+  testWidgets('story.scene.fault-return.waits-for-host-and-retains-page', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     final sessions = SessionLifecycle()..beginSession('user-1');
     final unity = _FakeUnityBridge();
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     const nativeChannel = MethodChannel('com.omao/native');
     const unityChannel = MethodChannel('com.omao/unity');
     final registration = Completer<Map<String, dynamic>>();
@@ -150,11 +260,19 @@ void main() {
     var terminals = 0;
     messenger.setMockMethodCallHandler(nativeChannel, (call) async {
       if (call.method == 'queryUnityHostAdmission') {
-        return {'status': 'idle', 'nativeIncarnation': 'fault-registry', 'admissionRevision': 1};
+        return {
+          'status': 'idle',
+          'nativeIncarnation': 'fault-registry',
+          'admissionRevision': 1,
+        };
       }
       if (call.method == 'beginUnityVisit') {
         final args = Map<String, dynamic>.from(call.arguments as Map);
-        return {'entryOperationId': args['entryOperationId'], 'hostVisitToken': 7, 'canRelay': false};
+        return {
+          'entryOperationId': args['entryOperationId'],
+          'hostVisitToken': 7,
+          'canRelay': false,
+        };
       }
       if (call.method == 'advanceStorySceneGeneration') {
         registrations++;
@@ -170,60 +288,129 @@ void main() {
       final args = Map<String, dynamic>.from(call.arguments as Map);
       if (call.method == 'submitUnityState') {
         states.add(args);
-        return {'hostVisitToken': args['hostVisitToken'], 'availabilityRevision': args['availabilityRevision'],
-          'attemptId': args['attemptId'], 'status': 'queued'};
+        return {
+          'hostVisitToken': args['hostVisitToken'],
+          'availabilityRevision': args['availabilityRevision'],
+          'attemptId': args['attemptId'],
+          'status': 'queued',
+        };
       }
-      if (call.method == 'relayStorySceneMessage') return {...args, 'status': 'relayed'};
+      if (call.method == 'relayStorySceneMessage') {
+        return {...args, 'status': 'relayed'};
+      }
       return null;
     });
-    final container = ProviderContainer(overrides: [
-      userStorageNotifierProvider.overrideWith(() => _RebuildableUserStorageNotifier(_NoopUserStorageService())),
-      sessionLifecycleProvider.overrideWithValue(sessions), unityBridgeProvider.overrideWithValue(unity),
-      storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
-      authNotifierProvider.overrideWith(_VerifiedAuthNotifier.new),
-      hasEverConnectedDeviceProvider.overrideWith((_) async => true),
-    ]);
+    final container = ProviderContainer(
+      overrides: [
+        _isolatedHostOverride(),
+        userStorageNotifierProvider.overrideWith(
+          () => _RebuildableUserStorageNotifier(_NoopUserStorageService()),
+        ),
+        sessionLifecycleProvider.overrideWithValue(sessions),
+        unityBridgeProvider.overrideWithValue(unity),
+        storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
+        authNotifierProvider.overrideWith(_VerifiedAuthNotifier.new),
+        hasEverConnectedDeviceProvider.overrideWith((_) async => true),
+      ],
+    );
     addTearDown(() {
       if (!registration.isCompleted) registration.complete({});
-      container.dispose(); unity.dispose(); sessions.dispose();
+      container.dispose();
+      unity.dispose();
+      sessions.dispose();
       messenger.setMockMethodCallHandler(nativeChannel, null);
       messenger.setMockMethodCallHandler(unityChannel, null);
     });
-    await tester.pumpWidget(UncontrolledProviderScope(container: container,
-      child: const MaterialApp(home: StoryScreen())));
-    for (var i = 0; i < 12; i++) { await tester.pump(); }
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: StoryScreen()),
+      ),
+    );
+    for (var i = 0; i < 12; i++) {
+      await tester.pump();
+    }
     final communication = container.read(unityDeviceCommunicationProvider);
     final entry = communication.entryOperationId!;
-    communication.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostState', 'entryOperationId': entry,
-      'hostVisitToken': 7, 'hostStateRevision': 1, 'hostPresented': true, 'canRelay': true}));
-    for (var i = 0; i < 4; i++) { await tester.pump(); }
+    communication.handleHostEvent(
+      UnityHostEvent.fromMap({
+        'type': 'hostState',
+        'entryOperationId': entry,
+        'hostVisitToken': 7,
+        'hostStateRevision': 1,
+        'hostPresented': true,
+        'canRelay': true,
+      }),
+    );
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
     expect(states, isNotEmpty);
     final state = states.last;
-    communication.handleHostEvent(UnityHostEvent.fromMap({'type': 'relayCompleted', 'entryOperationId': entry,
-      'hostVisitToken': 7, 'availabilityRevision': state['availabilityRevision'],
-      'attemptId': state['attemptId'], 'closedSyncGeneration': state['closedSyncGeneration']}));
-    for (var i = 0; i < 6; i++) { await tester.pump(); }
-    expect(container.read(storyEntryCoordinatorProvider).current?.completion, StoryEntryCompletion.completed);
-    unity.emit(const UnityMessage(type: UnityToFlutterMessages.requestNextStory,
-      data: {'storyId': 'ch01_v0_stage_sec01'}));
-    for (var i = 0; i < 4; i++) { await tester.pump(); }
+    communication.handleHostEvent(
+      UnityHostEvent.fromMap({
+        'type': 'relayCompleted',
+        'entryOperationId': entry,
+        'hostVisitToken': 7,
+        'availabilityRevision': state['availabilityRevision'],
+        'attemptId': state['attemptId'],
+        'closedSyncGeneration': state['closedSyncGeneration'],
+      }),
+    );
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
+    expect(
+      container.read(storyEntryCoordinatorProvider).current?.completion,
+      StoryEntryCompletion.completed,
+    );
+    unity.emit(
+      const UnityMessage(
+        type: UnityToFlutterMessages.requestNextStory,
+        data: {'storyId': 'ch01_v0_stage_sec01'},
+      ),
+    );
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
     expect(registrations, 1);
-    unity.emit(const UnityMessage(type: UnityToFlutterMessages.requestNextStory));
-    for (var i = 0; i < 6; i++) { await tester.pump(); }
+    unity.emit(
+      const UnityMessage(type: UnityToFlutterMessages.requestNextStory),
+    );
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
     expect(registrations, 1);
     expect(terminals, 1);
     expect(find.text('切换剧情未完成，请重新进入剧情'), findsNothing);
-    communication.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostEnded', 'entryOperationId': entry,
-      'hostVisitToken': 7, 'nativeIncarnation': 'wrong'}));
+    communication.handleHostEvent(
+      UnityHostEvent.fromMap({
+        'type': 'hostEnded',
+        'entryOperationId': entry,
+        'hostVisitToken': 7,
+        'nativeIncarnation': 'wrong',
+      }),
+    );
     await tester.pump();
     expect(find.text('切换剧情未完成，请重新进入剧情'), findsNothing);
-    communication.handleHostEvent(UnityHostEvent.fromMap({'type': 'hostEnded', 'entryOperationId': entry,
-      'hostVisitToken': 7, 'nativeIncarnation': 'fault-registry'}));
+    communication.handleHostEvent(
+      UnityHostEvent.fromMap({
+        'type': 'hostEnded',
+        'entryOperationId': entry,
+        'hostVisitToken': 7,
+        'nativeIncarnation': 'fault-registry',
+      }),
+    );
     await tester.pump();
     await tester.pump();
     expect(find.text('切换剧情未完成，请重新进入剧情'), findsOneWidget);
     expect(find.text('剧情服务暂未恢复，请稍后重试'), findsOneWidget);
-    expect(tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, '重试')).onPressed, isNull);
+    expect(
+      tester
+          .widget<ElevatedButton>(find.widgetWithText(ElevatedButton, '重试'))
+          .onPressed,
+      isNull,
+    );
     unity.emit(const UnityMessage(type: UnityToFlutterMessages.requestExit));
     await tester.pump();
     expect(find.byType(StoryScreen), findsOneWidget);
@@ -278,6 +465,7 @@ void main() {
     });
     final container = ProviderContainer(
       overrides: [
+        _isolatedHostOverride(),
         fixture!.providerOverride,
         authRepositoryProvider.overrideWithValue(repository),
         unityBridgeProvider.overrideWithValue(unity),
@@ -405,7 +593,8 @@ void main() {
       exitStoryControl: () {},
     );
     var calls = 0;
-    final service = StoryBridgeService(enableLegacyTestTransport: true, 
+    final service = StoryBridgeService(
+      enableLegacyTestTransport: true,
       unityMessages: unity.messages,
       sendToUnity: (_) async {},
       showUnity: () async {
@@ -422,6 +611,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
           userStorageNotifierProvider.overrideWith(
             () => _RebuildableUserStorageNotifier(_NoopUserStorageService()),
           ),
@@ -451,105 +641,167 @@ void main() {
     });
   });
 
-  testWidgets('story.entry.background-gate.defers-unity-launch', (tester) async {
+  testWidgets('story.entry.background-gate.defers-unity-launch', (
+    tester,
+  ) async {
     final gate = Completer<void>();
     final auth = _VerifiedAuthNotifier(onRefresh: () => gate.future);
     final sessions = SessionLifecycle()..beginSession('user-1');
     final unity = _FakeUnityBridge();
     final deviceBridge = UnityDeviceBridge(clock: StopwatchUnityDeviceClock());
-    final leases = StoryControlLeaseCoordinator(sessionLifecycle: sessions,
-      enterStoryControl: () {}, exitStoryControl: () {});
+    final leases = StoryControlLeaseCoordinator(
+      sessionLifecycle: sessions,
+      enterStoryControl: () {},
+      exitStoryControl: () {},
+    );
     var initializations = 0;
-    final service = StoryBridgeService(unityMessages: unity.messages, sendToUnity: (_) async {},
-      showUnity: () async {}, showFlutter: () async {},
-      initUnityEngine: () async { initializations++; }, storyRepository: _FakeStoryRepository(),
-      invalidateStoryProgress: (_, __) {}, invalidateStoryCheckpoints: (_) {},
-      sessionLifecycle: sessions, listenToUnityMessages: false);
+    final service = StoryBridgeService(
+      unityMessages: unity.messages,
+      sendToUnity: (_) async {},
+      showUnity: () async {},
+      showFlutter: () async {},
+      initUnityEngine: () async {
+        initializations++;
+      },
+      storyRepository: _FakeStoryRepository(),
+      invalidateStoryProgress: (_, __) {},
+      invalidateStoryCheckpoints: (_) {},
+      sessionLifecycle: sessions,
+      listenToUnityMessages: false,
+    );
     addTearDown(() async {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await leases.dispose();
-      service.dispose(); deviceBridge.dispose(); unity.dispose(); sessions.dispose();
+      service.dispose();
+      deviceBridge.dispose();
+      unity.dispose();
+      sessions.dispose();
     });
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await tester.pumpWidget(ProviderScope(overrides: [
-      userStorageNotifierProvider.overrideWith(() => _RebuildableUserStorageNotifier(_NoopUserStorageService())),
-      sessionLifecycleProvider.overrideWithValue(sessions), unityBridgeProvider.overrideWithValue(unity),
-      unityDeviceBridgeProvider.overrideWithValue(deviceBridge),
-      storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
-      storyControlLeaseCoordinatorProvider.overrideWithValue(leases),
-      storyBridgeServiceProvider.overrideWithValue(service), authNotifierProvider.overrideWith(() => auth),
-      hasEverConnectedDeviceProvider.overrideWith((_) async => true),
-    ], child: const MaterialApp(home: StoryScreen())));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          userStorageNotifierProvider.overrideWith(
+            () => _RebuildableUserStorageNotifier(_NoopUserStorageService()),
+          ),
+          sessionLifecycleProvider.overrideWithValue(sessions),
+          unityBridgeProvider.overrideWithValue(unity),
+          unityDeviceBridgeProvider.overrideWithValue(deviceBridge),
+          storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
+          storyControlLeaseCoordinatorProvider.overrideWithValue(leases),
+          storyBridgeServiceProvider.overrideWithValue(service),
+          authNotifierProvider.overrideWith(() => auth),
+          hasEverConnectedDeviceProvider.overrideWith((_) async => true),
+        ],
+        child: const MaterialApp(home: StoryScreen()),
+      ),
+    );
     await tester.pump();
     expect(auth.refreshCalls, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     gate.complete();
-    for (var i = 0; i < 4; i++) { await tester.pump(); }
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
     expect(leases.currentLease, isNull);
     expect(initializations, 0);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    for (var i = 0; i < 8; i++) { await tester.pump(); }
+    for (var i = 0; i < 8; i++) {
+      await tester.pump();
+    }
     expect(leases.currentLease, isNotNull);
     expect(initializations, 1);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
 
-  testWidgets('story.entry.background-gate.stale-attempt-never-starts', (tester) async {
-    for (final change in ['account', 'dispose']) {
+  for (final change in ['account', 'dispose']) {
+    testWidgets('story.entry.background-gate.$change.cancels-entry', (
+      tester,
+    ) async {
       final gate = Completer<void>();
       final auth = _VerifiedAuthNotifier(onRefresh: () => gate.future);
       final sessions = SessionLifecycle()..beginSession('user-1');
       final unity = _FakeUnityBridge();
-      final deviceBridge = UnityDeviceBridge(clock: StopwatchUnityDeviceClock());
-      final leases = StoryControlLeaseCoordinator(sessionLifecycle: sessions,
-        enterStoryControl: () {}, exitStoryControl: () {});
+      final deviceBridge = UnityDeviceBridge(
+        clock: StopwatchUnityDeviceClock(),
+      );
+      final leases = StoryControlLeaseCoordinator(
+        sessionLifecycle: sessions,
+        enterStoryControl: () {},
+        exitStoryControl: () {},
+      );
       var initializations = 0;
-      final service = StoryBridgeService(unityMessages: unity.messages, sendToUnity: (_) async {},
-        showUnity: () async {}, showFlutter: () async {},
-        initUnityEngine: () async { initializations++; }, storyRepository: _FakeStoryRepository(),
-        invalidateStoryProgress: (_, __) {}, invalidateStoryCheckpoints: (_) {},
-        sessionLifecycle: sessions, listenToUnityMessages: false);
-      var cleaned = false;
+      final service = StoryBridgeService(
+        unityMessages: unity.messages,
+        sendToUnity: (_) async {},
+        showUnity: () async {},
+        showFlutter: () async {},
+        initUnityEngine: () async {
+          initializations++;
+        },
+        storyRepository: _FakeStoryRepository(),
+        invalidateStoryProgress: (_, __) {},
+        invalidateStoryCheckpoints: (_) {},
+        sessionLifecycle: sessions,
+        listenToUnityMessages: false,
+      );
       addTearDown(() async {
-        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-        if (!cleaned) {
-          await leases.dispose();
-          service.dispose(); deviceBridge.dispose(); unity.dispose(); sessions.dispose();
-        }
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await leases.dispose();
+        service.dispose();
+        deviceBridge.dispose();
+        unity.dispose();
+        sessions.dispose();
       });
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      await tester.pumpWidget(ProviderScope(overrides: [
-        userStorageNotifierProvider.overrideWith(() => _RebuildableUserStorageNotifier(_NoopUserStorageService())),
-        sessionLifecycleProvider.overrideWithValue(sessions), unityBridgeProvider.overrideWithValue(unity),
-        unityDeviceBridgeProvider.overrideWithValue(deviceBridge),
-        storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
-        storyControlLeaseCoordinatorProvider.overrideWithValue(leases),
-        storyBridgeServiceProvider.overrideWithValue(service), authNotifierProvider.overrideWith(() => auth),
-        hasEverConnectedDeviceProvider.overrideWith((_) async => true),
-      ], child: const MaterialApp(home: StoryScreen())));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            userStorageNotifierProvider.overrideWith(
+              () => _RebuildableUserStorageNotifier(_NoopUserStorageService()),
+            ),
+            sessionLifecycleProvider.overrideWithValue(sessions),
+            unityBridgeProvider.overrideWithValue(unity),
+            unityDeviceBridgeProvider.overrideWithValue(deviceBridge),
+            storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
+            storyControlLeaseCoordinatorProvider.overrideWithValue(leases),
+            storyBridgeServiceProvider.overrideWithValue(service),
+            authNotifierProvider.overrideWith(() => auth),
+            hasEverConnectedDeviceProvider.overrideWith((_) async => true),
+          ],
+          child: const MaterialApp(home: StoryScreen()),
+        ),
+      );
       await tester.pump();
       expect(auth.refreshCalls, 1, reason: change);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       gate.complete();
-      for (var i = 0; i < 4; i++) { await tester.pump(); }
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
       expect(leases.currentLease, isNull, reason: change);
       if (change == 'account') {
-        final termination = sessions.beginTermination(SessionTerminationReason.accountSwitch);
+        final termination = sessions.beginTermination(
+          SessionTerminationReason.accountSwitch,
+        );
         sessions.completeTermination(termination);
         sessions.beginSession('other-user');
       } else {
+        tester.binding.scheduleForcedFrame();
         await tester.pumpWidget(const SizedBox());
+        expect(find.byType(StoryScreen), findsNothing);
       }
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      for (var i = 0; i < 6; i++) { await tester.pump(); }
+      for (var i = 0; i < 6; i++) {
+        await tester.pump();
+      }
       expect(leases.currentLease, isNull, reason: change);
       expect(initializations, 0, reason: change);
       expect(tester.takeException(), isNull, reason: change);
       await tester.pumpWidget(const SizedBox());
-      await leases.dispose();
-      service.dispose(); deviceBridge.dispose(); unity.dispose(); sessions.dispose();
-      cleaned = true;
-    }
-  });
+    });
+  }
 
   testWidgets('story.entry.device-history-disposal.cancels-before-launch', (
     tester,
@@ -563,7 +815,8 @@ void main() {
       exitStoryControl: () {},
     );
     var calls = 0;
-    final service = StoryBridgeService(enableLegacyTestTransport: true, 
+    final service = StoryBridgeService(
+      enableLegacyTestTransport: true,
       unityMessages: unity.messages,
       sendToUnity: (_) async {},
       showUnity: () async {
@@ -579,6 +832,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
           userStorageNotifierProvider.overrideWith(
             () => _RebuildableUserStorageNotifier(_NoopUserStorageService()),
           ),
@@ -621,7 +875,8 @@ void main() {
     var initializations = 0;
     var launches = 0;
     var deviceChecks = 0;
-    final service = StoryBridgeService(enableLegacyTestTransport: true, 
+    final service = StoryBridgeService(
+      enableLegacyTestTransport: true,
       unityMessages: unity.messages,
       sendToUnity: (_) async {},
       showUnity: () async {
@@ -639,6 +894,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
           userStorageNotifierProvider.overrideWith(
             () => _RebuildableUserStorageNotifier(_NoopUserStorageService()),
           ),
@@ -689,7 +945,8 @@ void main() {
       exitStoryControl: () {},
     );
     var shows = 0;
-    final service = StoryBridgeService(enableLegacyTestTransport: true, 
+    final service = StoryBridgeService(
+      enableLegacyTestTransport: true,
       unityMessages: unity.messages,
       sendToUnity: (_) async {},
       showUnity: () async {
@@ -704,6 +961,7 @@ void main() {
     );
     final container = ProviderContainer(
       overrides: [
+        storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
         userStorageNotifierProvider.overrideWith(() => storage),
         sessionLifecycleProvider.overrideWithValue(lifecycle),
         unityBridgeProvider.overrideWithValue(unity),
@@ -761,6 +1019,7 @@ void main() {
     var built = 0;
     final container = ProviderContainer(
       overrides: [
+        storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
         sessionLifecycleProvider.overrideWithValue(lifecycle),
         unityBridgeProvider.overrideWithValue(unity),
         storyControlLeaseCoordinatorProvider.overrideWithValue(lease),
@@ -770,7 +1029,8 @@ void main() {
         storyBridgeServiceProvider.overrideWith((ref) {
           ref.watch(userStorageNotifierProvider);
           built++;
-          final service = StoryBridgeService(enableLegacyTestTransport: true, 
+          final service = StoryBridgeService(
+            enableLegacyTestTransport: true,
             unityMessages: unity.messages,
             sendToUnity: (_) async {},
             showUnity: () async {
@@ -847,6 +1107,7 @@ void main() {
     var built = 0;
     final container = ProviderContainer(
       overrides: [
+        storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
         sessionLifecycleProvider.overrideWithValue(lifecycle),
         unityBridgeProvider.overrideWithValue(unity),
         storyControlLeaseCoordinatorProvider.overrideWithValue(lease),
@@ -856,7 +1117,8 @@ void main() {
         storyBridgeServiceProvider.overrideWith((ref) {
           ref.watch(userStorageNotifierProvider);
           built++;
-          final service = StoryBridgeService(enableLegacyTestTransport: true, 
+          final service = StoryBridgeService(
+            enableLegacyTestTransport: true,
             unityMessages: unity.messages,
             sendToUnity: (_) async {},
             showUnity: () {
@@ -935,6 +1197,7 @@ void main() {
     );
     final container = ProviderContainer(
       overrides: [
+        storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
         sessionLifecycleProvider.overrideWithValue(lifecycle),
         unityBridgeProvider.overrideWithValue(unity),
         storyControlLeaseCoordinatorProvider.overrideWithValue(lease),
@@ -944,7 +1207,8 @@ void main() {
         storyBridgeServiceProvider.overrideWith((ref) {
           ref.watch(userStorageNotifierProvider);
           final index = services.length;
-          final service = StoryBridgeService(enableLegacyTestTransport: true, 
+          final service = StoryBridgeService(
+            enableLegacyTestTransport: true,
             unityMessages: unity.messages,
             sendToUnity: (_) async {},
             showUnity: () async {
@@ -998,7 +1262,8 @@ void main() {
     );
     var calls = 0;
     var deviceChecks = 0;
-    final service = StoryBridgeService(enableLegacyTestTransport: true, 
+    final service = StoryBridgeService(
+      enableLegacyTestTransport: true,
       unityMessages: unity.messages,
       sendToUnity: (_) async {},
       showUnity: () async {
@@ -1019,6 +1284,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
           userStorageNotifierProvider.overrideWith(
             () => _RebuildableUserStorageNotifier(_NoopUserStorageService()),
           ),
@@ -1051,7 +1317,8 @@ void main() {
   });
 
   test('story.entry.disposed-service.reports-cancellation', () async {
-    final service = StoryBridgeService(enableLegacyTestTransport: true, 
+    final service = StoryBridgeService(
+      enableLegacyTestTransport: true,
       unityMessages: const Stream.empty(),
       sendToUnity: (_) async {},
       showUnity: () async {},
@@ -1073,7 +1340,8 @@ void main() {
   test('story.entry.in-flight-invalidation.reports-cancellation', () async {
     final init = Completer<void>();
     var showCalls = 0;
-    final service = StoryBridgeService(enableLegacyTestTransport: true, 
+    final service = StoryBridgeService(
+      enableLegacyTestTransport: true,
       unityMessages: const Stream.empty(),
       sendToUnity: (_) async {},
       showUnity: () async {
@@ -1094,7 +1362,8 @@ void main() {
   });
 
   test('story.entry.init-failure.reports-failure', () async {
-    final service = StoryBridgeService(enableLegacyTestTransport: true, 
+    final service = StoryBridgeService(
+      enableLegacyTestTransport: true,
       unityMessages: const Stream.empty(),
       sendToUnity: (_) async {},
       showUnity: () async {},
@@ -1127,7 +1396,8 @@ void main() {
         enterStoryControl: () async {},
         exitStoryControl: () {},
       );
-      final service = StoryBridgeService(enableLegacyTestTransport: true, 
+      final service = StoryBridgeService(
+        enableLegacyTestTransport: true,
         unityMessages: unityBridge.messages,
         sendToUnity: (_) async {},
         showUnity: () async => showStoryMenuCalls += 1,
@@ -1155,6 +1425,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
             userStorageNotifierProvider.overrideWith(
               () => _RebuildableUserStorageNotifier(_NoopUserStorageService()),
             ),
@@ -1196,7 +1467,8 @@ void main() {
       enterStoryControl: () async {},
       exitStoryControl: () => exitCalls++,
     );
-    final service = StoryBridgeService(enableLegacyTestTransport: true, 
+    final service = StoryBridgeService(
+      enableLegacyTestTransport: true,
       unityMessages: unityBridge.messages,
       sendToUnity: (_) async {},
       showUnity: () async => throw StateError('show failed'),
@@ -1223,6 +1495,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
           userStorageNotifierProvider.overrideWith(
             () => _RebuildableUserStorageNotifier(_NoopUserStorageService()),
           ),
@@ -1262,7 +1535,8 @@ void main() {
       enterStoryControl: () async {},
       exitStoryControl: () => exitCalls++,
     );
-    final service = StoryBridgeService(enableLegacyTestTransport: true, 
+    final service = StoryBridgeService(
+      enableLegacyTestTransport: true,
       unityMessages: unityBridge.messages,
       sendToUnity: (_) async {},
       showUnity: () async => showUnityCalls++,
@@ -1289,6 +1563,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
           userStorageNotifierProvider.overrideWith(
             () => _RebuildableUserStorageNotifier(_NoopUserStorageService()),
           ),
@@ -1323,7 +1598,8 @@ void main() {
     final sentMessages = <UnityMessage>[];
     final lifecycle = SessionLifecycle()..beginSession('story-user');
     late ProviderContainer container;
-    final service = StoryBridgeService(enableLegacyTestTransport: true, 
+    final service = StoryBridgeService(
+      enableLegacyTestTransport: true,
       unityMessages: unityBridge.messages,
       sendToUnity: (message) async => sentMessages.add(message),
       showUnity: () async {},
@@ -1347,8 +1623,10 @@ void main() {
       sessionLifecycle: lifecycle,
       pendingBuffer: StoryUnityPendingMessageBuffer(),
       onVisitExit: (lease) {
-        container.read(storyUnityVisitExitProvider.notifier).state =
-            (sessionGeneration: lease.sessionGeneration, visitToken: lease.token);
+        container.read(storyUnityVisitExitProvider.notifier).state = (
+          sessionGeneration: lease.sessionGeneration,
+          visitToken: lease.token,
+        );
       },
     );
     final router = GoRouter(
@@ -1388,6 +1666,9 @@ void main() {
         container:
             container = ProviderContainer(
               overrides: [
+                storyRepositoryProvider.overrideWithValue(
+                  _FakeStoryRepository(),
+                ),
                 userStorageNotifierProvider.overrideWith(
                   () => _RebuildableUserStorageNotifier(
                     _NoopUserStorageService(),
@@ -1454,8 +1735,10 @@ void main() {
     expect(secondLease.token, isNot(firstLease.token));
     container.read(storyUnityVisitExitProvider.notifier).state = null;
     await tester.pump();
-    container.read(storyUnityVisitExitProvider.notifier).state =
-        (sessionGeneration: firstLease.sessionGeneration, visitToken: firstLease.token);
+    container.read(storyUnityVisitExitProvider.notifier).state = (
+      sessionGeneration: firstLease.sessionGeneration,
+      visitToken: firstLease.token,
+    );
     await tester.pump();
     expect(find.byType(StoryScreen), findsOneWidget);
     expect(controlLeaseCoordinator.currentLease?.token, secondLease.token);
@@ -1481,7 +1764,8 @@ void main() {
       var exitCalls = 0;
       final sentMessages = <UnityMessage>[];
       late ProviderContainer container;
-      final service = StoryBridgeService(enableLegacyTestTransport: true, 
+      final service = StoryBridgeService(
+        enableLegacyTestTransport: true,
         unityMessages: unityBridge.messages,
         sendToUnity: (message) async => sentMessages.add(message),
         showUnity: () async {},
@@ -1504,8 +1788,10 @@ void main() {
         sessionLifecycle: lifecycle,
         pendingBuffer: StoryUnityPendingMessageBuffer(),
         onVisitExit: (lease) {
-          container.read(storyUnityVisitExitProvider.notifier).state =
-              (sessionGeneration: lease.sessionGeneration, visitToken: lease.token);
+          container.read(storyUnityVisitExitProvider.notifier).state = (
+            sessionGeneration: lease.sessionGeneration,
+            visitToken: lease.token,
+          );
         },
       );
       final router = GoRouter(
@@ -1541,6 +1827,9 @@ void main() {
           container:
               container = ProviderContainer(
                 overrides: [
+                  storyRepositoryProvider.overrideWithValue(
+                    _FakeStoryRepository(),
+                  ),
                   userStorageNotifierProvider.overrideWith(
                     () => _RebuildableUserStorageNotifier(
                       _NoopUserStorageService(),
@@ -1633,7 +1922,8 @@ void main() {
       // read instance, which is the failure topology seen in production.
       ref.watch(userStorageNotifierProvider);
       final serviceIndex = services.length + 1;
-      final service = StoryBridgeService(enableLegacyTestTransport: true, 
+      final service = StoryBridgeService(
+        enableLegacyTestTransport: true,
         unityMessages: unityBridge.messages,
         sendToUnity: (_) async {},
         showUnity: () async => showUnityCalls++,
@@ -1661,6 +1951,26 @@ void main() {
         storyRepositoryProvider.overrideWithValue(_FakeStoryRepository()),
         sessionLifecycleProvider.overrideWithValue(lifecycle),
         storyBridgeServiceProvider.overrideWith(createRebuildableService),
+        storyUnitySyncCoordinatorProvider.overrideWith((ref) {
+          final coordinator = StoryUnitySyncCoordinator(
+            unityBridge: unityBridge,
+            storyBridgeService: null,
+            bindingRegistry: ref.read(storyDataBindingRegistryProvider),
+            storyControlLeaseCoordinator: leaseCoordinator,
+            sessionLifecycle: lifecycle,
+            pendingBuffer: ref.read(storyUnityPendingMessageBufferProvider),
+            hostVisitToken: () => 7,
+            requireExitEvidence: true,
+            onVisitExit:
+                (lease) =>
+                    ref.read(storyUnityVisitExitProvider.notifier).state = (
+                      sessionGeneration: lease.sessionGeneration,
+                      visitToken: lease.token,
+                    ),
+          );
+          ref.onDispose(() => unawaited(coordinator.dispose()));
+          return coordinator;
+        }),
         authNotifierProvider.overrideWith(_VerifiedAuthNotifier.new),
         hasEverConnectedDeviceProvider.overrideWith((_) async => true),
       ],
@@ -1718,13 +2028,49 @@ void main() {
   });
 }
 
+Override _isolatedHostOverride() =>
+    unityHostVisitLifecycleProvider.overrideWith((ref) {
+      final bridge = ref.read(unityDeviceBridgeProvider);
+      final communication = ref.read(unityDeviceCommunicationProvider);
+      final native = ref.read(unityHostNativeBridgeProvider);
+      final host = UnityHostVisitLifecycle(
+        bridge: bridge,
+        communication: communication,
+        handshake: native.beginUnityVisit,
+        handshakeAdmitted: native.beginUnityVisitWithAdmission,
+        show: native.showUnityVisit,
+        cancel: native.cancelUnityVisit,
+        finish: native.finishUnityVisit,
+        terminalSlot: UnityTerminalSlot(),
+      );
+      final subscription = ref
+          .read(sessionLifecycleProvider)
+          .changes
+          .listen(
+            (snapshot) =>
+                bridge.dispatchAsyncEvent(() => host.observeSession(snapshot)),
+          );
+      ref.onDispose(() {
+        unawaited(subscription.cancel());
+        host.dispose();
+      });
+      return host;
+    });
+
 Future<void> _emitNativeUnityMessage(UnityMessage message) async {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   await messenger.handlePlatformMessage(
     'com.omao/unity',
     const StandardMethodCodec().encodeMethodCall(
-      MethodCall('onUnityMessage', jsonEncode(message.toJson())),
+      MethodCall('onUnityIngress', {
+        'json': jsonEncode(message.toJson()),
+        'evidence': {
+          'ingressSequence': 1,
+          'hostVisitToken': 7,
+          'allowedAtIngress': false,
+        },
+      }),
     ),
     (_) {},
   );
@@ -1814,8 +2160,7 @@ class _FakeStoryRepository implements StoryRepository {
   Future<void> flushPendingCheckpointUploads() async {}
 
   @override
-  Future<List<StoryCheckpoint>> getCheckpoints(String storyId) async =>
-      const [];
+  Future<List<StoryCheckpoint>> getCheckpoints(String storyId) async => const [];
 
   @override
   Future<StoryProgress?> getProgress(

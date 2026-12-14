@@ -744,7 +744,16 @@ void main() {
         unityHostNativeBridgeProvider.overrideWithValue(native),
       ],
     );
-    addTearDown(() {
+    addTearDown(() async {
+      if (!native.terminalReply!.isCompleted) {
+        native.terminalReply!.complete(
+          const UnityHostTerminalResult(
+            notification: 'skipped',
+            hostState: 'ended',
+          ),
+        );
+      }
+      await _flush();
       container.dispose();
       account.dispose();
     });
@@ -752,7 +761,12 @@ void main() {
     final first = (await owner.acquire())!;
     await owner.release(first.token, reason: 'unity-request-exit');
     expect(bridge.visit, isNull);
-    expect(await owner.acquire(), isNull);
+    await expectLater(
+      owner.acquire(),
+      throwsA(isA<StateError>().having(
+        (error) => error.message, 'message', 'Story host admission is busy',
+      )),
+    );
     expect(native.handshakeCalls, ['1:1:1']);
     expect(native.cancellations, ['1:1:1']);
     native.terminalReply!.complete(
@@ -886,10 +900,14 @@ void main() {
     );
     await container.pump();
     var exits = 0;
+    final reentrantResult = Completer<Object?>();
     final exitBridge = _ReentrantExitBridge(bridge, () {
       if (owner.currentLease?.token != first.token) return;
       unawaited(owner.release(first.token, reason: 'page-exit'));
-      unawaited(owner.acquire());
+      unawaited(owner.acquire().then<void>(
+        (lease) => reentrantResult.complete(lease),
+        onError: (Object error, StackTrace _) => reentrantResult.complete(error),
+      ));
     });
     final coordinator = StoryUnitySyncCoordinator(
       unityBridge: transport,
@@ -912,6 +930,12 @@ void main() {
     );
     await _flush();
     // Reentrant acquisition is rejected while the terminal request owns its slot.
+    expect(
+      await reentrantResult.future,
+      isA<StateError>().having(
+        (error) => error.message, 'message', 'Story host admission is busy',
+      ),
+    );
     expect(owner.currentLease, isNull);
     final current = await owner.acquire();
     expect(current, isNotNull);
@@ -1048,12 +1072,17 @@ void main() {
     final owner = container.read(storyControlLeaseCoordinatorProvider);
     final old = await owner.acquire();
     expect(old, isNotNull);
-    account.beginSession('second');
+    final termination = account.beginTermination(
+      SessionTerminationReason.accountSwitch,
+    );
     expect(native.cancellations, contains('1:1:1'));
     await _flush();
+    account.completeTermination(termination);
+    account.beginSession('second');
     final current = await owner.acquire();
     expect(current, isNotNull);
-    expect(native.handshakes.keys, ['1:1:1', '2:2:2']);
+    final currentEntry = '${current!.sessionGeneration}:${current.token}:2';
+    expect(native.handshakes.keys, ['1:1:1', currentEntry]);
     native.handshakes['1:1:1']!.complete(
       const UnityHostHandshake(
         entryOperationId: '1:1:1',
@@ -1062,17 +1091,17 @@ void main() {
       ),
     );
     await container.pump();
-    expect(bridge.visit?.sessionGeneration, current!.sessionGeneration);
-    expect(native.cancellations, isNot(contains('2:2:2')));
-    native.handshakes['2:2:2']!.complete(
-      const UnityHostHandshake(
-        entryOperationId: '2:2:2',
+    expect(bridge.visit?.sessionGeneration, current.sessionGeneration);
+    expect(native.cancellations, isNot(contains(currentEntry)));
+    native.handshakes[currentEntry]!.complete(
+      UnityHostHandshake(
+        entryOperationId: currentEntry,
         hostVisitToken: 8,
         canRelay: false,
       ),
     );
     await container.pump();
-    expect(communication.entryOperationId, '2:2:2');
+    expect(communication.entryOperationId, currentEntry);
     await owner.release(current.token, reason: 'test-exit');
   });
 
@@ -1341,6 +1370,7 @@ void main() {
     final h = await _StorageTransitionHarness.create();
     addTearDown(h.dispose);
     h.lifecycle.beginSession('story-user');
+    h.container.read(userStorageNotifierProvider);
     h.storageNotifier.markReady();
     final coordinator = h.container.read(storyUnitySyncCoordinatorProvider);
     await _flush();

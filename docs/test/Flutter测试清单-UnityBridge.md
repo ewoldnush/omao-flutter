@@ -768,7 +768,8 @@ submit accepted 是逻辑接收，不是 BLE 写完成。API 顺序用例不能�
 | `story.entry.device-history-disposal.cancels-before-launch` | 等待设备历史时卸载页面，迟到异常不读取已销毁页面的 WidgetRef、不发起宿主请求。 | Widget + 可控设备历史 Future | ✅ | 同上 | 无 |
 | `story.entry.route-disposal.cancels-before-launch` | 分别挂起 post-frame 启动、实名认证与设备历史，卸载页面后完成旧等待；不得继续读取 WidgetRef、显示 Unity、更新页面或弹 Toast | Widget + 可控 Future | ⬜ | 同上 | 无 |
 | `story.entry.background-gate.defers-unity-launch` | 后台 Gate 放行不取得 lease 或启动宿主，恢复前台后启动一次 | Widget + controllable Gate / app lifecycle | 🟡 | 同上 | 无 |
-| `story.entry.background-gate.stale-attempt-never-starts` | 后台 Gate 放行后切号或卸载页面，再恢复前台不能取得 lease 或初始化宿主 | Widget + 可控 Gate / SessionLifecycle | 🟡 | 同上 | 无 |
+| `story.entry.background-gate.account.cancels-entry` | 后台 Gate 放行后切号，再恢复前台不能取得 lease 或初始化宿主 | Widget + 可控 Gate / SessionLifecycle | 🟡 | 同上 | 无 |
+| `story.entry.background-gate.dispose.cancels-entry` | 后台 Gate 放行后卸载页面，恢复前台不能取得 lease 或初始化宿主 | Widget + 可控 Gate / SessionLifecycle | 🟡 | 同上 | 无 |
 | `story.scene.failure-return.shows-persistent-flutter-error` | Unity 覆盖阶段发生登记超时/槽忙，保持 faultReturning；只有匹配宿主返回完成且 Flutter 前台可呈现后才在保留的 Story 路由展示持久失败文字及返回/重试，不依赖 Unity 错误消息或后台 Toast。terminal Future 正常结束但宿主 returning/unknown 不能误报错误已展示 | Widget + controllable host visibility/termination / registration | ⬜ | 同上 | 无 |
 | `story.scene.fault-return.waits-for-exact-ended-and-free-registration` | 登记槽挂起时独立终结原宿主；匹配 ended 与槽释放后才查询准入，重试期间切号及迟到准入结果不能恢复旧错误 | 稳定协调器 + 可控 terminal / registration / admission | 🟡 | `test/features/story/application/story_scene_fault_coordinator_test.dart` | 无 |
 | `story.scene.fault-view.retry-follows-eligibility-and-back-remains-available` | 故障视图持久显示提示；重试随资格禁用，返回始终可用 | Widget | 🟡 | `test/features/story/presentation/story_scene_fault_view_test.dart` | 无 |

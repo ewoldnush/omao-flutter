@@ -186,6 +186,7 @@ core.storage.media-path.legacy-resolves
 | 类型 | 源码逻辑测试 ID / 模板 | 清单 ID 或覆盖性质 | 测试文件 | 说明 |
 |---|---|---|---|
 | 参数化测试 | `controller.favorite-slot.save-persists-config-changes.${channel.name}` | `controller.favorite-slot.save-persists-config-changes.swing`、`controller.favorite-slot.save-persists-config-changes.vibration` | `test/features/controller/presentation/edit_waveforms_main_screen_test.dart` | `channel.name` 分别展开为 `swing` 与 `vibration`；每个展开用例独立对应清单合同。 |
+| 参数化测试 | `story.entry.background-gate.$change.cancels-entry` | `story.entry.background-gate.account.cancels-entry`、`story.entry.background-gate.dispose.cancels-entry` | `test/features/story/presentation/story_screen_test.dart` | `change` 分别为 `account` 和 `dispose`，覆盖后台校验期间切号及页面销毁。 |
 | 参数化测试 | `core.database.migration.v${version}-to-v14.initializes-controller-cards` | `core.database.migration.v1-to-v14.initializes-controller-cards` 至 `core.database.migration.v7-to-v14.initializes-controller-cards` | `test/core/database/app_database_migration_test.dart` | `version` 依次为 1～7；每个历史迁移边界均在独立真实 SQLite 文件中直接升级并验证 v15 最终控制器目录和双通道可读性。 |
 | 测试基础设施 | `support.resources.releases-owned-resources-in-reverse-order` | 不计入业务覆盖 | `test/support/test_support_test.dart` | 验证 `TestResources` 的释放顺序和幂等性。 |
 | 测试基础设施 | `support.fake-storage.isolates-user-directories` | 不计入业务覆盖 | 同上 | 验证 FakeUserStorage 为不同用户创建隔离的临时根目录与数据库。 |

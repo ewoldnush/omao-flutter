@@ -159,16 +159,21 @@ void main() {
 
   test('story.scene.relay.duplicate-reuses-original-attempt', () async {
     final pending = Completer<StoryDataDispatchResult>();
+    final started = Completer<void>();
     var calls = 0;
     final owner = StorySceneCoordinator(advance: (_, __) async => true,
-      relay: (_, __, ___, ____) { calls++; return pending.future; });
+      relay: (_, __, ___, ____) {
+        calls++;
+        if (!started.isCompleted) started.complete();
+        return pending.future;
+      });
     owner.bindHost(visit, '1:1:1');
     final task = owner.accept(visit: visit, target: target, requestKey: 'a', isValid: () => true, entryCompleted: true);
     await task.registration;
     const message = UnityMessage(type: FlutterToUnityMessages.enterScene, data: {'storyId': 'story'});
     final first = owner.relayOnce(task, message);
     final duplicate = owner.relayOnce(task, message);
-    await Future<void>.value();
+    await started.future.timeout(const Duration(seconds: 1));
     expect(calls, 1);
     pending.complete(_result('1:1:1', task.generation, 1, message, StoryDataRelayOutcome.relayed));
     expect(await first, isTrue);
@@ -463,8 +468,12 @@ void main() {
 
   test('story.scene.phase.read-binding-replacement-stops-at-platform-submission', () async {
     final pending = Completer<StoryDataDispatchResult>();
+    final started = Completer<void>();
     final owner = StorySceneCoordinator(advance: (_, __) async => true,
-      relay: (_, __, ___, ____) => pending.future);
+      relay: (_, __, ___, ____) {
+        started.complete();
+        return pending.future;
+      });
     owner.bindHost(visit, '1:1:1');
     final task = owner.accept(visit: visit, target: target, requestKey: 'a', isValid: () => true, entryCompleted: true);
     expect(await task.registration, isTrue);
@@ -482,7 +491,7 @@ void main() {
     expect(task.phase, StorySceneTaskPhase.prepared);
     const message = UnityMessage(type: FlutterToUnityMessages.enterScene);
     final sending = owner.relayOnce(task, message);
-    await Future<void>.value();
+    await started.future.timeout(const Duration(seconds: 1));
     expect(task.platformSubmission, StoryPlatformSubmission.possible);
     expect(owner.beginPreparation(task, bindingIdentity: secondBinding), isNull);
     pending.complete(_result('1:1:1', task.generation, 1, message, StoryDataRelayOutcome.relayed));
