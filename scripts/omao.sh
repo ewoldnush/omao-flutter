@@ -53,6 +53,8 @@ usage() {
          all            → 先 Android 后 iOS
          固定执行 clean → pub get → 官方目录迁移索引生成 → build_runner → flutter build
          android debug  → 使用 staging 配置和 lib/main_debug.dart 打 Debug APK
+         --no-clean / --locked / --no-codegen 可分别跳过清理、严格检查锁文件或跳过代码生成
+         --clean / --pub-get / --codegen 可显式选择默认行为
 EOF
 }
 
@@ -203,13 +205,16 @@ prepare_build_pipeline() {
     load_build_config "${BUILD_TYPE}"
     TIMESTAMP="$(date '+%Y%m%d%H%M%S')"
     load_env_file "${PROJECT_ROOT}/.env.${BUILD_TYPE}"
+    if [[ -n "${OMAO_ANDROID_KEYSTORE_OVERRIDE:-}" ]]; then
+        export ANDROID_STORE_FILE="${OMAO_ANDROID_KEYSTORE_OVERRIDE}"
+    fi
     apply_native_build_env "${BUILD_TYPE}" "${APPLICATION_ID}" "${APP_NAME}"
 
-    run_flutter_clean
-    run_flutter_pub_get
+    if [[ "${BUILD_CLEAN:-1}" == 1 ]]; then run_flutter_clean; fi
+    if [[ "${BUILD_LOCKED:-0}" == 1 ]]; then flutter pub get --enforce-lockfile; else run_flutter_pub_get; fi
     apply_build_versions
     run_controller_official_catalog_migration_index_generator
-    run_build_runner
+    if [[ "${BUILD_CODEGEN:-1}" == 1 ]]; then run_build_runner; fi
 }
 
 print_build_banner() {
@@ -282,6 +287,9 @@ parse_build_args() {
     BUILD_PLATFORM=""
     BUILD_TYPE="staging"
     BUILD_MODE="release"
+    BUILD_CLEAN=1
+    BUILD_LOCKED=0
+    BUILD_CODEGEN=1
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -329,10 +337,12 @@ parse_build_args() {
                 BUILD_TYPE="staging"
                 BUILD_MODE="debug"
                 ;;
-            --clean|--codegen|-d)
-                echo "[ERR] build 不支持 ${1}，可选参数请用于 run 子命令" >&2
-                exit 1
-                ;;
+            --clean) BUILD_CLEAN=1 ;;
+            --no-clean) BUILD_CLEAN=0 ;;
+            --pub-get) BUILD_LOCKED=0 ;;
+            --locked) BUILD_LOCKED=1 ;;
+            --codegen) BUILD_CODEGEN=1 ;;
+            --no-codegen) BUILD_CODEGEN=0 ;;
             *)
                 echo "[ERR] 未知参数: $1" >&2
                 usage >&2
@@ -498,6 +508,9 @@ cmd_build_apk() {
 
     mkdir -p "${OUTPUT_DIR}"
     cp "${flutter_apk}" "${OUTPUT_ARTIFACT}"
+    if [[ -n "${OMAO_ARTIFACT_MANIFEST:-}" ]]; then
+        printf '%s\n' "${OUTPUT_ARTIFACT}" > "${OMAO_ARTIFACT_MANIFEST}"
+    fi
 
     local size
     size="$(du -h "${OUTPUT_ARTIFACT}" | awk '{print $1}')"
