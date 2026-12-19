@@ -1,0 +1,38 @@
+# Build separately from the test image; no device access is required.
+ARG BASE_IMAGE=omao-flutter-dev:3.41.0
+FROM ${BASE_IMAGE}
+USER root
+ARG UBUNTU_MIRROR=https://mirrors.aliyun.com/ubuntu
+ENV ANDROID_HOME=/opt/android-sdk \
+    ANDROID_SDK_ROOT=/opt/android-sdk \
+    JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \
+    GRADLE_USER_HOME=/cache/gradle \
+    PATH=/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:$PATH
+RUN sed -i "s|http://archive.ubuntu.com/ubuntu|${UBUNTU_MIRROR}|g; s|http://security.ubuntu.com/ubuntu|${UBUNTU_MIRROR}|g" /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get -o Acquire::Retries=3 update \
+    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends openjdk-17-jdk-headless \
+    && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /opt/android-sdk/cmdline-tools /cache/gradle \
+    && curl -fL --retry 3 -o /tmp/android-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip \
+    && unzip -q /tmp/android-tools.zip -d /opt/android-sdk/cmdline-tools \
+    && mv /opt/android-sdk/cmdline-tools/cmdline-tools /opt/android-sdk/cmdline-tools/latest \
+    && rm /tmp/android-tools.zip \
+    && (yes | sdkmanager --licenses >/dev/null || true)
+RUN sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1' \
+    && chown -R flutter:flutter /opt/android-sdk /cache/gradle
+RUN sdkmanager 'build-tools;35.0.0' && chown -R flutter:flutter /opt/android-sdk/build-tools/35.0.0
+RUN sdkmanager 'platforms;android-35' && chown -R flutter:flutter /opt/android-sdk/platforms/android-35
+COPY platform-34.zip /tmp/platform-34.zip
+RUN echo '1f2e9478d6a7601425ceaa553311dc43191f103d  /tmp/platform-34.zip' | sha1sum -c - \
+    && mkdir /tmp/platform-34 && unzip -q /tmp/platform-34.zip -d /tmp/platform-34 \
+    && platform_dir="$(dirname "$(find /tmp/platform-34 -name android.jar -type f -print -quit)")" \
+    && test -f "$platform_dir/source.properties" && mv "$platform_dir" /opt/android-sdk/platforms/android-34 \
+    && chown -R flutter:flutter /opt/android-sdk/platforms/android-34 && rm -rf /tmp/platform-34 /tmp/platform-34.zip
+COPY platform-33.zip /tmp/platform-33.zip
+RUN echo '394bc86d8d3452aa4d419b67743025a6fb2cd9d0  /tmp/platform-33.zip' | sha1sum -c - \
+    && mkdir /tmp/platform-33 && unzip -q /tmp/platform-33.zip -d /tmp/platform-33 \
+    && platform_dir="$(dirname "$(find /tmp/platform-33 -name android.jar -type f -print -quit)")" \
+    && test -f "$platform_dir/source.properties" && mv "$platform_dir" /opt/android-sdk/platforms/android-33 \
+    && chown -R flutter:flutter /opt/android-sdk/platforms/android-33 && rm -rf /tmp/platform-33 /tmp/platform-33.zip
+ENTRYPOINT []
+CMD ["sleep", "infinity"]

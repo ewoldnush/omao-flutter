@@ -1,0 +1,32 @@
+// Applied to every Gradle build, including Flutter's included build.
+def addMirrors = { repositories ->
+    repositories.maven { url = uri('https://maven.aliyun.com/repository/gradle-plugin') }
+    repositories.maven { url = uri('https://maven.aliyun.com/repository/google') }
+    repositories.maven { url = uri('https://maven.aliyun.com/repository/public') }
+}
+// The root build can add google() to child projects before beforeProject runs.
+// Prepend instead of appending so Gradle selects mirror metadata and artifacts.
+def prependMirrors = { repositories ->
+    [
+        'https://maven.aliyun.com/repository/public',
+        'https://maven.aliyun.com/repository/gradle-plugin',
+        'https://maven.aliyun.com/repository/google',
+    ].each { mirrorUrl ->
+        def mirror = repositories.maven { url = uri(mirrorUrl) }
+        repositories.remove(mirror)
+        repositories.addFirst(mirror)
+    }
+}
+def allowProjectRepositories = true
+gradle.beforeSettings { settings ->
+    addMirrors(settings.pluginManagement.repositories)
+    addMirrors(settings.dependencyResolutionManagement.repositories)
+}
+gradle.settingsEvaluated { settings ->
+    def mode = settings.dependencyResolutionManagement.repositoriesMode.get()
+    allowProjectRepositories = mode.name() == 'PREFER_PROJECT'
+}
+gradle.beforeProject { project ->
+    prependMirrors(project.buildscript.repositories)
+    if (allowProjectRepositories) prependMirrors(project.repositories)
+}
