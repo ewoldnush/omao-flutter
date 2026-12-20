@@ -7,6 +7,9 @@ internal fun backgroundControlConnectionLabel(status: String): String? = when (s
     else -> null
 }
 
+internal fun backgroundControlSuppressStopStatus(product: BackgroundControlProduct): Boolean =
+    product.connectionStatus == "connected" && product.disabledReason == "outputStopping"
+
 /** Validated wire data; no device control or Android view ownership lives here. */
 internal data class BackgroundControlSnapshot(
     val sessionGeneration: Int,
@@ -45,7 +48,7 @@ internal data class BackgroundControlProduct(
             val logical = map.nullableString("logicalDeviceId")
             val session = map.nullableInt("connectionSessionId", 1)
             val canControl = map["canControl"] as? Boolean ?: invalid()
-            val reason = map.nullableEnumValue("disabledReason", setOf("connectionNotReady", "contextLoading", "contextFailed", "targetUnavailable", "productConflict", "controlStateNotAligned"))
+            val reason = map.nullableEnumValue("disabledReason", setOf("connectionNotReady", "contextLoading", "contextFailed", "outputStopping", "targetUnavailable", "productConflict", "controlStateNotAligned"))
             val channels = (map["channels"] as? List<*>)?.map { BackgroundControlChannel.parse(it) } ?: invalid()
             require(channels.map { it.channel }.toSet().size == channels.size)
             require(id != "omao_mio" || channels.all { it.channel == "vibration" })

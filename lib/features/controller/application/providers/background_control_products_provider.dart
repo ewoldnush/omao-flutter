@@ -103,6 +103,10 @@ final backgroundControlProductsProvider = Provider<
                 BackgroundControlDisabledReason.contextLoading,
               (false, _, _, _, _) =>
                 BackgroundControlDisabledReason.contextFailed,
+              (_, _, _, false, _)
+                  when target is DeviceTargetUnavailable &&
+                      target.reason == DeviceTargetUnavailableReason.outputStopping =>
+                BackgroundControlDisabledReason.outputStopping,
               (_, _, _, false, _) =>
                 BackgroundControlDisabledReason.targetUnavailable,
               (_, _, _, _, false) =>

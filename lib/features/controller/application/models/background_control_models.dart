@@ -48,6 +48,7 @@ enum BackgroundControlDisabledReason {
   connectionNotReady,
   contextLoading,
   contextFailed,
+  outputStopping,
   targetUnavailable,
   productConflict,
   controlStateNotAligned,

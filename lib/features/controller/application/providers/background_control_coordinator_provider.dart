@@ -5,9 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/devices/models/omao_product_id.dart';
 import '../../../../core/session/session_lifecycle.dart';
+import '../../../device/application/control/device_control_manager.dart';
 import '../../domain/models/device_connection_status.dart';
 import '../models/background_control_models.dart';
 import '../services/background_control_coordinator.dart';
+import '../services/background_control_domain_observer.dart';
 import 'background_control_products_provider.dart';
 import 'background_control_window_session_provider.dart';
 
@@ -29,6 +31,21 @@ final backgroundControlCoordinatorProvider = NotifierProvider<
   BackgroundDeviceControlUiState
 >(BackgroundControlCoordinatorOwner.new);
 
+final backgroundControlDomainWatchProvider =
+    Provider<BackgroundControlDomainWatch>(
+      (ref) => (logicalDeviceId, connectionSessionId) {
+        if (!ref.exists(deviceControlManagerProvider)) {
+          return const Stream.empty();
+        }
+        return ref
+            .read(deviceControlManagerProvider)
+            .watchOutputDomain(
+              logicalDeviceId: logicalDeviceId,
+              connectionSessionId: connectionSessionId,
+            );
+      },
+    );
+
 class BackgroundControlCoordinatorOwner
     extends Notifier<BackgroundDeviceControlUiState> {
   BackgroundControlCoordinator? _coordinator;
@@ -37,6 +54,7 @@ class BackgroundControlCoordinatorOwner
   Future<void>? _retiring;
   bool _disposed = false;
   bool _cleanupPromptPending = false;
+  late final BackgroundControlDomainObserver _domainObserver;
   final _events = StreamController<BackgroundControlUiEvent>.broadcast(
     sync: true,
   );
@@ -52,7 +70,25 @@ class BackgroundControlCoordinatorOwner
 
   @override
   BackgroundDeviceControlUiState build() {
-    ref.listen(backgroundControlProductsProvider, (_, __) {
+    _domainObserver = BackgroundControlDomainObserver(
+      watchDomain: ref.read(backgroundControlDomainWatchProvider),
+      onChanged: () {
+        final generation = _generation;
+        if (_disposed ||
+            _coordinator == null ||
+            generation == null ||
+            !ref.read(sessionLifecycleProvider).isActiveGeneration(generation)) {
+          return;
+        }
+        // Reading forces Riverpod's invalidated projection to refresh even
+        // while Flutter has no foreground frames.
+        final products = ref.read(backgroundControlProductsProvider);
+        _domainObserver.updateProducts(products);
+        _coordinator?.productsChanged();
+      },
+    );
+    ref.listen(backgroundControlProductsProvider, (_, products) {
+      if (_coordinator != null) _domainObserver.updateProducts(products);
       _coordinator?.productsChanged();
     });
     final lifecycle = ref.read(sessionLifecycleProvider);
@@ -78,6 +114,7 @@ class BackgroundControlCoordinatorOwner
     ref.onDispose(() {
       _disposed = true;
       listener.dispose();
+      _domainObserver.dispose();
       unawaited(subscription.cancel());
       unawaited(_events.close());
       final coordinator = _coordinator;
@@ -136,6 +173,9 @@ class BackgroundControlCoordinatorOwner
                 state.phase != BackgroundControlPhase.cleanupFailed) {
               _cleanupPromptPending = true;
             }
+            if (next.phase == BackgroundControlPhase.off) {
+              _domainObserver.updateProducts(const []);
+            }
             state = next;
           }
         },
@@ -150,6 +190,7 @@ class BackgroundControlCoordinatorOwner
         },
       );
     }
+    _domainObserver.updateProducts(ref.read(backgroundControlProductsProvider));
     await _coordinator?.requestEnable(entryIsCurrent: entryIsCurrent);
   }
 

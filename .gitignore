@@ -95,6 +95,7 @@ app.*.map.json
 # Secrets & credentials
 *.env
 *.env.*
+!/docker/toolchain.env
 !*.env.example
 !*.env.template
 credentials.json

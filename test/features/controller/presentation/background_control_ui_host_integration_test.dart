@@ -16,6 +16,130 @@ import 'package:omao_app/features/controller/presentation/widgets/controller_bac
 import 'package:omao_app/features/controller/presentation/models/background_control_card_view_model.dart';
 
 void main() {
+  testWidgets(
+    'controller.background-window.output-recovery.syncs-while-paused',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel('com.omao/background_control');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final syncedAvailability = <bool>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'isOverlayPermissionGranted':
+          case 'showFloatingWindow':
+            return true;
+          case 'syncFloatingUi':
+            final args = call.arguments as Map;
+            final products = args['products'] as List;
+            syncedAvailability.add(
+              (products.single as Map)['canControl'] as bool,
+            );
+            return true;
+          case 'moveAppToBackground':
+            final args = Map<String, Object?>.from(call.arguments as Map)
+              ..['visibility'] = 'background';
+            await messenger.handlePlatformMessage(
+              channel.name,
+              channel.codec.encodeMethodCall(
+                MethodCall('onFloatingHostVisibilityChanged', args),
+              ),
+              (_) {},
+            );
+            return null;
+          case 'hideFloatingWindow':
+          case 'invalidateSession':
+            return null;
+        }
+        return null;
+      });
+      BackgroundControlProduct product(bool available) =>
+          BackgroundControlProduct(
+            productId: OmaoProductId.omaoMio,
+            displayName: 'MIO',
+            connectionStatus: DeviceConnectionStatus.connected,
+            logicalDeviceId: 'mio',
+            connectionSessionId: 1,
+            canControl: available,
+            disabledReason:
+                available
+                    ? null
+                    : BackgroundControlDisabledReason.targetUnavailable,
+            channels: const [],
+          );
+      final products = StateProvider<List<BackgroundControlProduct>>(
+        (_) => [product(true)],
+      );
+      final domainEvents = StreamController<Object?>.broadcast(sync: true);
+      addTearDown(domainEvents.close);
+      final lifecycle = SessionLifecycle()..beginSession('user');
+      addTearDown(lifecycle.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          sessionLifecycleProvider.overrideWithValue(lifecycle),
+          backgroundControlProductsProvider.overrideWith(
+            (ref) => ref.watch(products),
+          ),
+          backgroundControlDomainWatchProvider.overrideWith(
+            (ref) => (_, __) => domainEvents.stream,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const SizedBox(),
+        ),
+      );
+      final owner = container.read(
+        backgroundControlCoordinatorProvider.notifier,
+      );
+      await owner.requestEnable(OmaoProductId.omaoMio);
+      expect(
+        container.read(backgroundControlCoordinatorProvider).phase,
+        BackgroundControlPhase.on,
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      addTearDown(() {
+        final binding = tester.binding;
+        if (binding.lifecycleState == AppLifecycleState.paused) {
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        }
+        if (binding.lifecycleState == AppLifecycleState.hidden) {
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        }
+        if (binding.lifecycleState == AppLifecycleState.inactive) {
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        }
+      });
+
+      container.read(products.notifier).state = [product(false)];
+      domainEvents.add(null);
+      await tester.idle();
+      expect(syncedAvailability.last, isFalse);
+
+      container.read(products.notifier).state = [product(true)];
+      domainEvents.add(null);
+      await tester.idle();
+      expect(syncedAvailability.last, isTrue);
+      final count = syncedAvailability.length;
+      await owner.close();
+      domainEvents.add(null);
+      await tester.idle();
+      expect(syncedAvailability, hasLength(count));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
+
   testWidgets('controller.background-window.navigation.retains-global-owner', (
     tester,
   ) async {

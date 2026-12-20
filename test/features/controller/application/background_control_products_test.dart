@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omao_app/core/bluetooth/ble_connection_registry.dart';
+import 'package:omao_app/core/bluetooth/ble_device_output_router.dart';
+import 'package:omao_app/core/bluetooth/ble_output_stop_registry.dart';
 import 'package:omao_app/core/devices/models/device_channel.dart';
 import 'package:omao_app/core/devices/models/omao_product_id.dart';
 import 'package:omao_app/features/controller/application/models/background_control_models.dart';
@@ -9,11 +13,15 @@ import 'package:omao_app/features/controller/application/providers/background_co
 import 'package:omao_app/features/controller/application/providers/background_device_control_providers.dart';
 import 'package:omao_app/features/controller/application/providers/controller_connection_flow.dart';
 import 'package:omao_app/features/controller/application/providers/controller_providers.dart';
+import 'package:omao_app/features/controller/application/services/background_control_domain_observer.dart';
+import 'package:omao_app/features/controller/application/services/background_control_wire_codec.dart';
 import 'package:omao_app/features/controller/domain/models/device_connection_status.dart';
 import 'package:omao_app/features/controller/domain/models/controller_preset_candidates.dart';
 import 'package:omao_app/features/device/application/connection/device_runtime_catalog.dart';
 import 'package:omao_app/features/device/application/control/device_control_target.dart';
 import 'package:omao_app/features/device/application/control/device_control_actions.dart';
+import 'package:omao_app/features/device/application/control/device_control_manager.dart';
+import 'package:omao_app/features/device/application/control/device_logical_output_adapter.dart';
 import 'package:omao_app/features/device/application/control/device_target_provider.dart';
 import 'package:omao_app/features/device/domain/models/device_capability.dart';
 import 'package:omao_app/features/device/domain/models/device_connection_state.dart';
@@ -81,6 +89,37 @@ class _Catalog implements DeviceConnectionRuntimeCatalog {
       throw UnimplementedError();
 }
 
+class _StopFactory
+    implements DeviceLogicalOutputAdapterFactory, DeviceLogicalOutputAdapter {
+  _StopFactory(this.pending);
+  final Completer<DeviceOutputStopRequest> pending;
+
+  @override
+  DeviceLogicalOutputAdapter? create(BleDeviceOutputTarget target) => this;
+
+  @override
+  Set<WaveformChannel> get supportedChannels => {WaveformChannel.vibration};
+
+  @override
+  Future<DeviceOutputAdapterSubmissionResult> submit({
+    required DeviceOutputDispatch dispatch,
+    required DeviceOutputOwner owner,
+  }) async => const DeviceOutputAdapterSubmitted();
+
+  @override
+  Future<DeviceOutputAdapterSubmissionResult> submitIdle() async =>
+      const DeviceOutputAdapterSubmitted();
+
+  @override
+  void stop(DeviceOutputStopRequest request) {
+    if (!pending.isCompleted) {
+      pending.complete(request);
+    } else {
+      request.reportCompletion(BleOutputStopExecutionResult.stopped);
+    }
+  }
+}
+
 DeviceRuntimeSnapshot _device(
   OmaoProductId product,
   int session, {
@@ -94,82 +133,264 @@ DeviceRuntimeSnapshot _device(
   isOutputAvailable: output,
   product: product,
 );
-ProviderContainer _container({bool rejectSideEffects = false}) =>
-    ProviderContainer(
-      overrides: [
-        if (rejectSideEffects)
-          backgroundDeviceControlBridgeProvider.overrideWith(
-            (ref) => throw StateError('Unexpected window access'),
-          ),
-        if (rejectSideEffects)
-          for (final product in OmaoProductId.values)
-            controllerPresetOutputControlForProductProvider(
-              product,
-            ).overrideWith(
-              (ref) => throw StateError('Unexpected output access'),
+ProviderContainer _container({
+  bool rejectSideEffects = false,
+  DeviceControlManager? manager,
+}) => ProviderContainer(
+  overrides: [
+    if (manager != null)
+      deviceControlManagerProvider.overrideWithValue(manager),
+    if (rejectSideEffects)
+      backgroundDeviceControlBridgeProvider.overrideWith(
+        (ref) => throw StateError('Unexpected window access'),
+      ),
+    if (rejectSideEffects)
+      for (final product in OmaoProductId.values)
+        controllerPresetOutputControlForProductProvider(
+          product,
+        ).overrideWith((ref) => throw StateError('Unexpected output access')),
+    deviceConnectionRuntimeCatalogProvider.overrideWith(
+      (ref) => _Catalog(ref.watch(_devices)),
+    ),
+    controllerConnectionFlowProvider.overrideWith(_Flow.new),
+    oneControllerStateNotifierProvider.overrideWith(_One.new),
+    mioControllerStateNotifierProvider.overrideWith(_Mio.new),
+    for (final product in OmaoProductId.values)
+      controllerProductDeviceContextProvider(product).overrideWith((ref) {
+        final devices =
+            ref.watch(_devices).where((d) => d.product == product).toList();
+        final device = devices.length == 1 ? devices.single : null;
+        if (device == null) {
+          return const ControllerSelectedDeviceContext(
+            logicalDeviceId: null,
+            runtime: null,
+            target: DeviceTargetUnavailable(
+              DeviceTargetUnavailableReason.deviceMissing,
             ),
-        deviceConnectionRuntimeCatalogProvider.overrideWith(
-          (ref) => _Catalog(ref.watch(_devices)),
-        ),
-        controllerConnectionFlowProvider.overrideWith(_Flow.new),
-        oneControllerStateNotifierProvider.overrideWith(_One.new),
-        mioControllerStateNotifierProvider.overrideWith(_Mio.new),
-        for (final product in OmaoProductId.values)
-          controllerProductDeviceContextProvider(product).overrideWith((ref) {
-            final devices =
-                ref.watch(_devices).where((d) => d.product == product).toList();
-            final device = devices.length == 1 ? devices.single : null;
-            if (device == null) {
-              return const ControllerSelectedDeviceContext(
-                logicalDeviceId: null,
-                runtime: null,
-                target: DeviceTargetUnavailable(
-                  DeviceTargetUnavailableReason.deviceMissing,
-                ),
-                context: null,
-              );
-            }
-            final loading = ref.watch(_loading);
-            return ControllerSelectedDeviceContext(
-              logicalDeviceId: device.logicalDeviceId,
-              runtime: device,
-              target:
-                  ref.watch(_targetOverride) ??
-                  (device.isOutputAvailable
-                      ? DeviceTargetAvailable(
-                        product: product,
-                        target: DeviceSignalControlTarget(
-                          logicalDeviceId: device.logicalDeviceId,
-                          connectionSessionId: device.connectionSessionId,
-                        ),
-                      )
-                      : const DeviceTargetUnavailable(
-                        DeviceTargetUnavailableReason.outputUnavailable,
-                      )),
-              context:
-                  ref.watch(_contextOverride) ??
-                  (loading
-                      ? const AsyncLoading()
-                      : AsyncData(
-                        DeviceContextAvailable(
-                          logicalDeviceId: device.logicalDeviceId,
-                          product: product,
-                          capability: DeviceCapability.create(
-                            supportedChannels:
-                                product == OmaoProductId.omaoOne
-                                    ? WaveformChannel.values
-                                    : [WaveformChannel.vibration],
-                            version: 1,
-                          ),
-                          capabilitySource:
-                              DeviceCapabilitySource.confirmedConnection,
-                        ),
-                      )),
-            );
-          }),
-      ],
-    );
+            context: null,
+          );
+        }
+        final loading = ref.watch(_loading);
+        return ControllerSelectedDeviceContext(
+          logicalDeviceId: device.logicalDeviceId,
+          runtime: device,
+          target:
+              ref.watch(_targetOverride) ??
+              (manager != null
+                  ? ref.watch(deviceTargetProvider(device.logicalDeviceId))
+                  : device.isOutputAvailable
+                  ? DeviceTargetAvailable(
+                    product: product,
+                    target: DeviceSignalControlTarget(
+                      logicalDeviceId: device.logicalDeviceId,
+                      connectionSessionId: device.connectionSessionId,
+                    ),
+                  )
+                  : const DeviceTargetUnavailable(
+                    DeviceTargetUnavailableReason.outputUnavailable,
+                  )),
+          context:
+              ref.watch(_contextOverride) ??
+              (loading
+                  ? const AsyncLoading()
+                  : AsyncData(
+                    DeviceContextAvailable(
+                      logicalDeviceId: device.logicalDeviceId,
+                      product: product,
+                      capability: DeviceCapability.create(
+                        supportedChannels:
+                            product == OmaoProductId.omaoOne
+                                ? WaveformChannel.values
+                                : [WaveformChannel.vibration],
+                        version: 1,
+                      ),
+                      capabilitySource:
+                          DeviceCapabilitySource.confirmedConnection,
+                    ),
+                  )),
+        );
+      }),
+  ],
+);
 void main() {
+  test(
+    'controller.background-products.output-stop.restores-without-frame',
+    () async {
+      final stop = Completer<DeviceOutputStopRequest>();
+      final manager = DeviceControlManager(adapterFactory: _StopFactory(stop));
+      const target = BleDeviceOutputTarget(
+        logicalDeviceId: 'omaoMio',
+        connectionSessionId: 1,
+      );
+      await manager.handleTargetLifecycle(const BleOutputTargetReady(target));
+      final request = manager.requestOutput(
+        target: const DeviceSignalControlTarget(
+          logicalDeviceId: 'omaoMio',
+          connectionSessionId: 1,
+        ),
+        owner: DeviceOutputOwner.preset,
+        requestId: 'background-recovery',
+      );
+      final grant = (await request.result as DeviceOutputGranted).grant;
+      final c = _container(manager: manager);
+      c.read(_devices.notifier).state = [_device(OmaoProductId.omaoMio, 1)];
+      c.read(_mio.notifier).state = const MioControllerUiState(
+        logicalDeviceId: 'omaoMio',
+        connectionSessionId: 1,
+      );
+      final unavailable = Completer<bool>();
+      final recovered = Completer<bool>();
+      final subscription = c.listen(backgroundControlProductsProvider, (
+        _,
+        products,
+      ) {
+        final canControl =
+            products
+                .singleWhere((p) => p.productId == OmaoProductId.omaoMio)
+                .canControl;
+        if (!canControl && !unavailable.isCompleted) {
+          unavailable.complete(canControl);
+        } else if (canControl &&
+            unavailable.isCompleted &&
+            !recovered.isCompleted) {
+          recovered.complete(canControl);
+        }
+      });
+      // Reproduce the Flutter-backed scheduler without issuing a frame.
+      void noFrame(void Function() task) {}
+      // ignore: invalid_use_of_internal_member
+      c.scheduler.flutterVsyncs.add(noFrame);
+      final observer = BackgroundControlDomainObserver(
+        watchDomain:
+            (id, session) => manager.watchOutputDomain(
+              logicalDeviceId: id,
+              connectionSessionId: session,
+            ),
+        onChanged: () => c.read(backgroundControlProductsProvider),
+      );
+      observer.updateProducts(c.read(backgroundControlProductsProvider));
+      addTearDown(() async {
+        observer.dispose();
+        subscription.close();
+        c.dispose();
+        await Future<void>.delayed(Duration.zero);
+        await manager.dispose().timeout(const Duration(seconds: 2));
+      });
+      final releasing = manager.releaseOutput(grant);
+      final stopRequest = await stop.future;
+      expect(
+        await unavailable.future.timeout(const Duration(seconds: 2)),
+        isFalse,
+      );
+      final stopping = c.read(backgroundControlProductsProvider).singleWhere(
+        (product) => product.productId == OmaoProductId.omaoMio,
+      );
+      expect(stopping.connectionStatus, DeviceConnectionStatus.connected);
+      expect(
+        stopping.disabledReason,
+        BackgroundControlDisabledReason.outputStopping,
+      );
+      final payload = BackgroundControlWireCodec.snapshot(
+        BackgroundControlSnapshot(
+          sessionGeneration: 1,
+          activationGeneration: 1,
+          products: [stopping],
+        ),
+      );
+      final wireProduct = (payload['products'] as List).single as Map;
+      expect(wireProduct['disabledReason'], 'outputStopping');
+      expect(wireProduct['canControl'], isFalse);
+      stopRequest.reportCompletion(BleOutputStopExecutionResult.stopped);
+      await releasing;
+      expect(
+        await recovered.future.timeout(const Duration(seconds: 2)),
+        isTrue,
+        reason: '停止完成后无需前台帧即可恢复',
+      );
+    },
+  );
+
+  testWidgets(
+    'controller.background-products.availability.restores-while-paused',
+    (tester) async {
+      final c = _container();
+      addTearDown(c.dispose);
+      c.read(_devices.notifier).state = [_device(OmaoProductId.omaoMio, 1)];
+      c.read(_mio.notifier).state = const MioControllerUiState(
+        logicalDeviceId: 'omaoMio',
+        connectionSessionId: 1,
+      );
+      final updates = <BackgroundControlProduct>[];
+      final subscription = c.listen(backgroundControlProductsProvider, (
+        _,
+        products,
+      ) {
+        updates.add(
+          products.singleWhere((p) => p.productId == OmaoProductId.omaoMio),
+        );
+      });
+      addTearDown(subscription.close);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(container: c, child: const SizedBox()),
+      );
+      expect(
+        c
+            .read(backgroundControlProductsProvider)
+            .singleWhere((p) => p.productId == OmaoProductId.omaoMio)
+            .canControl,
+        isTrue,
+      );
+      final domainEvents = StreamController<Object?>.broadcast(sync: true);
+      addTearDown(domainEvents.close);
+      final observer = BackgroundControlDomainObserver(
+        watchDomain: (_, __) => domainEvents.stream,
+        onChanged: () => c.read(backgroundControlProductsProvider),
+      );
+      observer.updateProducts(c.read(backgroundControlProductsProvider));
+      addTearDown(observer.dispose);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      addTearDown(() {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+      });
+
+      c.read(_targetOverride.notifier).state = const DeviceTargetUnavailable(
+        DeviceTargetUnavailableReason.outputStopping,
+      );
+      // An action response reads the latest projection while the stop is pending.
+      expect(
+        c
+            .read(backgroundControlProductsProvider)
+            .singleWhere((p) => p.productId == OmaoProductId.omaoMio)
+            .canControl,
+        isFalse,
+      );
+      updates.clear();
+      c.read(_targetOverride.notifier).state = const DeviceTargetAvailable(
+        product: OmaoProductId.omaoMio,
+        target: DeviceSignalControlTarget(
+          logicalDeviceId: 'omaoMio',
+          connectionSessionId: 1,
+        ),
+      );
+      domainEvents.add(null);
+
+      // The floating window must get the recovery while Flutter is paused;
+      // idle drains async work without producing a new Flutter frame.
+      await tester.idle();
+      final updatesWhilePaused = List<BackgroundControlProduct>.of(updates);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(updates, isNotEmpty, reason: '恢复界面帧后应能观察到状态');
+      expect(updates.last.canControl, isTrue);
+      expect(updatesWhilePaused, isNotEmpty, reason: '恢复状态必须在后台主动通知悬浮窗');
+      expect(updatesWhilePaused.last.canControl, isTrue);
+    },
+  );
+
   test(
     'controller.background-products.read.does-not-access-window-or-output',
     () async {

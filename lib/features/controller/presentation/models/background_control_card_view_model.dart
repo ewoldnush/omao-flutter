@@ -70,6 +70,7 @@ class BackgroundControlCardViewModel {
             BackgroundControlDisabledReason.connectionNotReady => '设备连接尚未就绪',
             BackgroundControlDisabledReason.contextLoading => '正在获取设备能力',
             BackgroundControlDisabledReason.contextFailed => '设备能力暂不可用',
+            BackgroundControlDisabledReason.outputStopping => '设备正在停止',
             BackgroundControlDisabledReason.targetUnavailable => '设备暂不可控制',
             BackgroundControlDisabledReason.productConflict => '该型号存在多个连接设备',
             BackgroundControlDisabledReason.controlStateNotAligned =>

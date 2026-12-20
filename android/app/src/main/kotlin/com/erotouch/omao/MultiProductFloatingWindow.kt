@@ -256,7 +256,8 @@ internal class MultiProductFloatingWindow(
             val key = if (logical != null && session != null) BackgroundControlSession.ChannelKey(product.productId, logical, session, channel.channel) else null
             key != null && requestingSince[key]?.let { SystemClock.elapsedRealtime() - it >= 1_500 } == true
         }
-        val statusText = if (suffix.isNotEmpty()) suffix.removePrefix(" · ")
+        val statusText = if (backgroundControlSuppressStopStatus(product)) null
+            else if (suffix.isNotEmpty()) suffix.removePrefix(" · ")
             else if (problem != null) controlReason(problem.controlReason)
             else if (slowRequest) "处理中" else null
         if (statusText != null) {

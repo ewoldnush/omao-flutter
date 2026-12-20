@@ -185,6 +185,8 @@
 | `controller.background-products.control.projects-current-result-only` | 展示当前会话的控制拒绝原因，不复用旧会话结果。 | Provider | ✅ | 同上 |
 | `controller.background-products.changes.notify-only-for-display-fields` | 非展示状态变化不通知，强度变化通知并更新。 | Provider | ✅ | 同上 |
 | `controller.background-products.scope.isolates-provider-containers` | 不同 ProviderContainer 的产品连接事实相互隔离。 | Provider | ✅ | 同上 |
+| `controller.background-products.output-stop.restores-without-frame` | MIO 使用真实 Device 控制管理器和可控停止回执，输出停止期间保持连接、不可控制并区分停止中原因；停止成功后，在不执行界面帧的情况下恢复可控制。所需数据：无。 | Provider + Device + fake adapter | ✅ | 同上 |
+| `controller.background-products.availability.restores-while-paused` | Flutter 生命周期暂停时，模拟目标从停止中恢复；输出域事件驱动产品投影通知，无需前台界面帧。所需数据：无。 | Widget + Provider + 可控事件流 | ✅ | 同上 |
 | `controller.background-wire.snapshot.encodes-online-and-offline-products` | 多产品快照编码在线通道及离线空身份和空通道。 | Application | ✅ | `test/features/controller/application/background_control_wire_codec_test.dart` |
 | `controller.background-wire.action.preserves-identity-and-validates-input` | 原生档位事件保留账号及设备精确身份并拒绝非法输入。 | Application | ✅ | 同上 |
 | `controller.background-wire.events.reject-unknown-variants` | 权限、前后台及失效事件解码并拒绝未知字段值。 | Application | ✅ | 同上 |
@@ -306,10 +308,14 @@
 | `controller.background-output.action.reaches-exact-device` | 经模拟原生事件、解码、会话、真实产品 Controller 和 Device 输出边界，以可记录设备适配器断言 ONE 双通道及 MIO 单通道发往各自精确会话，ONE 输出时 MIO 不产生帧。 | Feature 流程 + fake adapter + mock channel | ✅ | `test/features/controller/application/background_control_real_output_test.dart` |
 | `controller.background-output.disconnects.clear-active-intensity` | 双产品连接、MIO 强度非零时先意外断开 ONE 再断开 MIO；断言无未处理异常、MIO 授权撤销且强度归零、离线快照保留成员，旧事件不可发信。已有真实 Controller 与 Device 输出测试，但断连事件和设备投影由测试注入，仍需覆盖 BLE Registry 到运行时目录的完整链路。 | Feature 流程 + fake adapter + mock channel | 🟡 | 同上 |
 | `controller.background-output.reconnect.rejects-old-session-actions` | 双产品悬浮期间注入目标失效和重连：离线快照不含旧身份，重连使用新会话；旧档位回调被拒绝，新回调经真实 Controller 和 Device 控制输出至新会话。 | Feature 流程 + fake adapter + mock channel | ✅ | `test/features/controller/application/background_control_real_output_test.dart` |
+| `controller.background-window.domain-events.coalesces-refreshes` | 同一设备会话在一个事件循环内连续更新输出域时，只触发一次悬浮窗状态刷新。 | Service + 可控事件流和虚拟时间 | ✅ | `test/features/controller/application/background_control_domain_observer_test.dart` |
+| `controller.background-window.reconnect.rejects-stale-refresh` | 设备会话变更后取消旧会话已排队的刷新，仅响应当前会话的输出域事件。 | Service + 可控事件流和虚拟时间 | ✅ | 同上 |
+| `controller.background-window.close.cancels-pending-refresh` | 关闭观察器后取消已排队的刷新，不再触发悬浮窗更新。 | Service + 可控事件流和虚拟时间 | ✅ | 同上 |
 | `controller.background-window.products.sync-membership-through-owner` | 通过真实 owner 和产品投影开启窗口，替身设备目录中 ONE 断开且 MIO 连接后，断言快照稳定排序、离线成员保留、新成员加入及其通道和强度同步。 | Provider + Coordinator + mock channel | ✅ | `test/features/controller/application/background_control_owner_integration_test.dart` |
 | `controller.background-window.activation.connects-entry-and-permission` | 从 ONE 和 MIO 两种入口分别开启，覆盖已授权、授权后返回、取消和入口会话变更；断言原生 show/sync/退后台次序、代次一致及两张卡片共享状态。已有真实卡片、宿主与协调器联测，入口组件由测试装配，仍需页面实际接线及取消、会话变化联测。 | Widget + Provider + mock channel | 🟡 | `test/features/controller/presentation/background_control_ui_host_integration_test.dart` |
 | `controller.background-window.navigation.retains-global-owner` | 悬浮开启或权限等待期间切换产品页、退出控制页再返回；全局宿主与窗口不因页面销毁重复创建或提前清理，卡片恢复当前状态。已验证宿主和协调器跨路由保持，仍需实际产品页及卡片恢复联测。 | Widget + Provider + mock channel | 🟡 | `test/features/controller/presentation/background_control_ui_host_integration_test.dart` |
 | `controller.background-window.lifecycle.closes-on-actual-foreground` | 通过应用级生命周期与原生可见性事件覆盖后台、前台和权限设置返回；仅本次有效开启被关闭，重复或过期事件不关闭新窗口。已覆盖应用返回前台及旧窗口可见性事件，权限设置返回仍需应用级联测。 | Widget + Provider + mock channel | 🟡 | `test/features/controller/presentation/background_control_ui_host_integration_test.dart` |
+| `controller.background-window.output-recovery.syncs-while-paused` | Flutter 暂停且没有界面帧时，通过真实窗口 owner 和模拟原生通道分别同步不可控制及恢复可控制的产品快照；关闭后迟到事件不再触发同步。 | Widget + Provider + 可控事件流 + mock channel | ✅ | 同上 |
 | `controller.background-window.cleanup.blocks-new-account-until-retry` | 活跃窗口退出、强退或切换账号时断言撤销旧代次、关闭输出及清理顺序；清理失败阻塞新开启，重试成功后新账号可开启且旧事件不能控制。已验证会话切换、失败重试与旧窗口事件隔离，仍需覆盖真实 Auth 与 Device 停止顺序。 | Auth + Provider + Device + mock channel | 🟡 | `test/features/controller/application/background_control_account_integration_test.dart` |
 | `controller.background-window.invalidation.reports-and-recovers` | 模拟权限撤销、窗口脱离和原生操作失败事件；断言匹配窗口失效、过期事件无副作用，并可在条件恢复后重新开启。应用级可见反馈另由下项验证。 | Coordinator + mock channel | ✅ | `test/features/controller/application/background_control_coordinator_test.dart` |
 | `controller.background-host.invalidation.shows-current-failure` | 真实 owner 接收当前窗口权限撤销事件后关闭窗口，应用级宿主显示权限关闭提示。 | Widget + Provider + mock channel | ✅ | `test/features/controller/presentation/background_control_ui_host_integration_test.dart` |
