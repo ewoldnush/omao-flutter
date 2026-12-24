@@ -34,6 +34,7 @@ class SceneDelegate: FlutterSceneDelegate {
     let messenger = flutterEngine.binaryMessenger
     UnityChannelBridge.shared.attach(to: messenger, window: window)
     MediaExtractionBridge.shared.attach(to: messenger)
+    ImportSpaceBridge.shared.attach(to: messenger)
     AudioArtworkBridge.shared.attach(to: messenger)
     AudioMetadataBridge.shared.attach(to: messenger)
     TextTranslationBridge.shared.setRootViewController(controller)
@@ -49,6 +50,7 @@ class SceneDelegate: FlutterSceneDelegate {
     AudioMetadataBridge.shared.detach()
     AudioArtworkBridge.shared.detach()
     MediaExtractionBridge.shared.detach()
+    ImportSpaceBridge.shared.detach()
     UnityChannelBridge.shared.detach()
     super.sceneDidDisconnect(scene)
   }

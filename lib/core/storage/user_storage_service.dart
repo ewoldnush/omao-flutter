@@ -10,15 +10,21 @@ import 'package:path_provider/path_provider.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../features/resonance/application/services/import_orphan_cleanup.dart';
+import '../../features/resonance/data/import_cleanup_database_impl.dart';
+import '../../features/resonance/domain/models/import_cleanup_contract.dart';
 import '../database/app_database.dart';
 import '../logging/app_logger.dart';
 import '../session/session_lifecycle.dart';
+import 'anchored_file_system.dart';
 import 'media_path_migration.dart';
 import 'media_path_resolver.dart';
 import 'token_storage.dart';
 import 'user_database_write_coordinator.dart';
 
 part 'user_storage_service.g.dart';
+
+final Object _initializationOpportunityZoneKey = Object();
 
 final userStorageEpochProvider = StateProvider<int>((ref) => 0);
 
@@ -142,24 +148,51 @@ class UserStorageService {
   }) async {
     final environment = dependencies ?? UserStorageDependencies.production;
     final appDir = await environment.getDocumentsDirectory();
-    final userRoot = p.join(appDir.path, 'users', userId);
+    final userRoot = p.normalize(p.join(appDir.path, 'users', userId));
+    // Every opening consumes its root's opportunity, including direct opens.
+    // Only the notifier's production initialization may use the opportunity.
+    var scanAllowed = false;
+    try {
+      final claim = AnchoredFileSystem().claimUserRoot(userRoot);
+      if (claim == 0) {
+        AppLogger().warning('[UserStorage] user root identity unavailable');
+      }
+      scanAllowed =
+          claim == 1 && Zone.current[_initializationOpportunityZoneKey] == true;
+    } catch (error) {
+      AppLogger().warning(
+        '[UserStorage] orphan scan opportunity unavailable: $error',
+      );
+    }
     AppLogger().info('[UserStorage] create');
     final service = UserStorageService._(
       userId,
       userRoot,
       environment.openDatabase,
     );
-    await service._initialize();
+    await service._initialize(scanAllowed: scanAllowed);
     return service;
   }
 
-  Future<void> _initialize() async {
+  Future<void> _initialize({required bool scanAllowed}) async {
     // 确保各子目录存在
     for (final dir in [importDirectory, avatarDirectory, exportDirectory]) {
       final directory = Directory(dir);
       if (!await directory.exists()) {
         await directory.create(recursive: true);
       }
+    }
+
+    // If the root did not exist when claimed, retain its now-known directory
+    // identity as well as its canonical name for later alias detection.
+    try {
+      if (AnchoredFileSystem().claimUserRoot(_userRoot) != 2) {
+        scanAllowed = false;
+        AppLogger().warning('[UserStorage] user root identity not retained');
+      }
+    } catch (error) {
+      scanAllowed = false;
+      AppLogger().warning('[UserStorage] user root identity unavailable: $error');
     }
 
     // 打开用户专属数据库
@@ -175,10 +208,45 @@ class UserStorageService {
         userRoot: _userRoot,
         avatarDirectory: avatarDirectory,
       );
+      // A failed optional snapshot must not change the existing migration or
+      // database-open behavior. Never scan from a partial reference set.
+      ImportReferenceSnapshot? beforeMigration;
+      ImportCleanupDatabaseImpl? cleanupDatabase;
+      if (scanAllowed) {
+        try {
+          cleanupDatabase = ImportCleanupDatabaseImpl.fromStorage(this);
+          beforeMigration = await cleanupDatabase.readAllReferences();
+        } catch (error, stackTrace) {
+          AppLogger().error(
+            '[UserStorage] pre-migration orphan snapshot unavailable',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+      }
       await MediaPathMigration.repairStoredPaths(
         _db!.resonanceDao,
         pathResolver,
       );
+      if (scanAllowed && cleanupDatabase != null && beforeMigration != null) {
+        try {
+          final afterMigration = await cleanupDatabase.readAllReferences();
+          await ImportOrphanCleanup().run(
+            ImportOrphanScanContext(
+              userRoot: _userRoot,
+              beforeMigration: beforeMigration,
+              afterMigration: afterMigration,
+              initializationWindowConfirmed: true,
+            ),
+          );
+        } catch (error, stackTrace) {
+          AppLogger().error(
+            '[UserStorage] orphan cleanup skipped',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+      }
     } catch (_) {
       try {
         await _db?.close();
@@ -307,8 +375,15 @@ class UserStorageNotifier extends _$UserStorageNotifier {
       // 关闭旧数据库
       await _current?.dispose();
 
-      final service = await ref.read(userStorageFactoryProvider)(
-        normalizedUserId,
+      final factory = ref.read(userStorageFactoryProvider);
+      final service = await runZoned(
+        () => factory(normalizedUserId),
+        zoneValues: {
+          // Replacement/test factories cannot establish the production
+          // initialization and writer-exclusion assumptions.
+          _initializationOpportunityZoneKey:
+              factory == _createProductionUserStorage,
+        },
       );
       _current = service;
       state = AsyncData(service);

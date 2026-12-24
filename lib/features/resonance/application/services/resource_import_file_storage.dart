@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -5,15 +6,19 @@ import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import 'media_support.dart';
+import 'import_artifact_inventory.dart';
+import 'import_preparation_artifacts.dart';
 
 /// Stores manually imported resources in an entry-scoped directory.
 ///
 /// Resource names are intentionally opaque: the database associates a resource
 /// with an audio entry, so source file names must not be used as identifiers.
 class ResourceImportFileStorage {
-  ResourceImportFileStorage({Uuid? uuid}) : _uuid = uuid ?? const Uuid();
+  ResourceImportFileStorage({Uuid? uuid, this.nativeImportLibraryPath})
+    : _uuid = uuid ?? const Uuid();
 
   final Uuid _uuid;
+  final String? nativeImportLibraryPath;
 
   Future<String> copyToEntryDirectory({
     required String importDirectory,
@@ -29,22 +34,34 @@ class ResourceImportFileStorage {
     );
     await destination.parent.create(recursive: true);
 
-    await ResonanceMediaSupport.runWithPendingFsRetry(() async {
+    final artifacts = ImportPreparationArtifacts(
+      importDirectory: importDirectory,
+      nativeLibraryPathForTesting: nativeImportLibraryPath,
+    );
+    final itemId = 'manual-$entryId-$resourceType';
+    String nextName(int _) =>
+        '${_uuid.v4()}${p.extension(file.name).toLowerCase()}';
+    try {
       final stream = file.readStream;
       if (stream != null) {
-        final sink = destination.openWrite();
-        try {
-          await sink.addStream(stream);
-        } finally {
-          await sink.close();
-        }
-        return;
+        return await artifacts.writeStream(
+          itemId: itemId,
+          parent: destination.parent.path,
+          nameForAttempt: nextName,
+          openStream: () => stream,
+          replayable: false,
+        );
       }
 
       final bytes = file.bytes;
       if (bytes != null) {
-        await destination.writeAsBytes(bytes, flush: true);
-        return;
+        return await artifacts.writeBytes(
+          itemId: itemId,
+          parent: destination.parent.path,
+          nameForAttempt: nextName,
+          bytes: bytes,
+          flush: true,
+        );
       }
 
       final sourcePath = file.path?.trim();
@@ -57,15 +74,15 @@ class ResourceImportFileStorage {
         throw Exception('所选文件无法读取: ${file.name}');
       }
 
-      final sink = destination.openWrite();
-      try {
-        await sink.addStream(source.openRead());
-      } finally {
-        await sink.close();
-      }
-    });
-
-    return destination.path;
+      return await artifacts.writeStream(
+        itemId: itemId,
+        parent: destination.parent.path,
+        nameForAttempt: nextName,
+        openStream: source.openRead,
+      );
+    } finally {
+      unawaited(artifacts.retainAll());
+    }
   }
 
   /// Moves a resource already staged by the initial import into the same
@@ -75,40 +92,82 @@ class ResourceImportFileStorage {
     required int entryId,
     required String resourceType,
     required String sourcePath,
+    ImportPreparationArtifacts? preparationArtifacts,
+    String? preparationItemId,
   }) async {
     final source = File(sourcePath);
-    final destination = _destinationFile(
+    final initial = _destinationFile(
       importDirectory: importDirectory,
       entryId: entryId,
       resourceType: resourceType,
       extension: p.extension(sourcePath).toLowerCase(),
     );
-    await destination.parent.create(recursive: true);
-
+    await initial.parent.create(recursive: true);
+    final artifacts =
+        preparationArtifacts ??
+        ImportPreparationArtifacts(
+          importDirectory: importDirectory,
+          nativeLibraryPathForTesting: nativeImportLibraryPath,
+        );
+    final itemId = preparationItemId ?? 'entry-$entryId-$resourceType';
+    artifacts.ensureItem(itemId);
     try {
-      await ResonanceMediaSupport.runWithPendingFsRetry(
-        () => source.rename(destination.path),
-      );
-    } on FileSystemException {
-      try {
-        await ResonanceMediaSupport.runWithPendingFsRetry(() async {
-          final sink = destination.openWrite();
+      var renameFailed = false;
+      for (var attempt = 0; attempt <= 100; attempt++) {
+        final destination =
+            attempt == 0
+                ? initial
+                : _destinationFile(
+                  importDirectory: importDirectory,
+                  entryId: entryId,
+                  resourceType: resourceType,
+                  extension: p.extension(sourcePath).toLowerCase(),
+                );
+        final reservation = ImportTargetOccupancy.instance.tryReserve(
+          importsRoot: artifacts.importsRoot,
+          targetPath: p.absolute(destination.path),
+        );
+        if (reservation == null) continue;
+        try {
+          if (await destination.exists()) continue;
           try {
-            await sink.addStream(source.openRead());
-          } finally {
-            await sink.close();
+            await ResonanceMediaSupport.runWithPendingFsRetry(
+              () => source.rename(destination.path),
+            );
+            artifacts.candidate(
+              itemId,
+              destination.path,
+              'Resource rename ownership is unconfirmed',
+            );
+            return destination.path;
+          } on FileSystemException {
+            artifacts.candidate(
+              itemId,
+              destination.path,
+              'Resource rename outcome is unconfirmed',
+            );
+            if (!await source.exists()) rethrow;
+            renameFailed = true;
+            break;
           }
-        });
-        await ResonanceMediaSupport.runWithPendingFsRetry(source.delete);
-      } catch (_) {
-        if (await destination.exists()) {
-          await destination.delete();
+        } finally {
+          reservation.release();
         }
-        rethrow;
       }
+      if (!renameFailed) throw StateError('File name conflict limit exceeded');
+      final path = await artifacts.writeStream(
+        itemId: itemId,
+        parent: initial.parent.path,
+        nameForAttempt:
+            (_) => '${_uuid.v4()}${p.extension(sourcePath).toLowerCase()}',
+        openStream: source.openRead,
+        allowFailureCleanup: false,
+      );
+      await ResonanceMediaSupport.runWithPendingFsRetry(source.delete);
+      return path;
+    } finally {
+      if (preparationArtifacts == null) unawaited(artifacts.retainAll());
     }
-
-    return destination.path;
   }
 
   File _destinationFile({

@@ -22,6 +22,8 @@ import '../../../../core/platform/media_extraction_bridge.dart';
 import '../models/import_preview.dart';
 import '../../domain/models/import_result.dart';
 import 'media_support.dart';
+import 'import_artifact_inventory.dart';
+import 'import_preparation_artifacts.dart';
 import 'zip_password_verifier.dart';
 
 /// Callback for reporting import progress: (current, total).
@@ -58,11 +60,13 @@ class ImportExecutionOutcome {
     required this.result,
     this.zipExtractedDir,
     this.coverMatchImagePaths = const [],
+    this.preparationArtifacts,
   });
 
   final ImportResult result;
   final String? zipExtractedDir;
   final List<String> coverMatchImagePaths;
+  final ImportPreparationArtifacts? preparationArtifacts;
 }
 
 /// File import service: handles previewing and importing files, zip extraction,
@@ -114,7 +118,10 @@ class ImportService {
   final VoidCallback? _onZipWorkerStarted;
   final VoidCallback? _onCoverStagingCreated;
   final ValueChanged<String>? _onZipExtractionDirectoryCreated;
+  final String? _nativeImportLibraryPath;
   _ActiveZipWorker? _activeZipWorker;
+
+  String get importDirectory => _importDir;
 
   ImportService({
     required String importDirectory,
@@ -127,6 +134,7 @@ class ImportService {
     @visibleForTesting VoidCallback? onZipWorkerStarted,
     @visibleForTesting VoidCallback? onCoverStagingCreated,
     @visibleForTesting ValueChanged<String>? onZipExtractionDirectoryCreated,
+    @visibleForTesting String? nativeImportLibraryPath,
   }) : _importDir = importDirectory,
        _mediaExtractionBridge =
            mediaExtractionBridge ?? MediaExtractionBridge(),
@@ -138,7 +146,8 @@ class ImportService {
        _zipPasswordVerifier = zipPasswordVerifier ?? ZipPasswordVerifier(),
        _onZipWorkerStarted = onZipWorkerStarted,
        _onCoverStagingCreated = onCoverStagingCreated,
-       _onZipExtractionDirectoryCreated = onZipExtractionDirectoryCreated;
+       _onZipExtractionDirectoryCreated = onZipExtractionDirectoryCreated,
+       _nativeImportLibraryPath = nativeImportLibraryPath;
 
   Future<ZipPasswordCheckResult> precheckZipPassword({
     required ImportPreview preview,
@@ -395,8 +404,16 @@ class ImportService {
   }
 
   /// 将封面拷贝到导入目录（手动匹配确认时调用）。
-  Future<String> copyCoverToImportDir(String sourcePath) {
-    return _copyToImportDir(sourcePath);
+  Future<String> copyCoverToImportDir(String sourcePath) async {
+    final artifacts = ImportPreparationArtifacts(
+      importDirectory: _importDir,
+      nativeLibraryPathForTesting: _nativeImportLibraryPath,
+    );
+    try {
+      return await _copyToImportDir(sourcePath, artifacts, 'manual-cover');
+    } finally {
+      unawaited(artifacts.retainAll());
+    }
   }
 
   Future<ImportExecutionOutcome> importPreview(
@@ -407,7 +424,10 @@ class ImportService {
     ImportCancellationToken? cancellationToken,
   }) async {
     final cancellation = cancellationToken ?? ImportCancellationToken();
-    final createdImportPaths = <String>{};
+    final artifacts = ImportPreparationArtifacts(
+      importDirectory: _importDir,
+      nativeLibraryPathForTesting: _nativeImportLibraryPath,
+    );
     if (preview.selectedPaths.isEmpty) {
       throw Exception('请先选择需要导入的文件');
     }
@@ -488,6 +508,8 @@ class ImportService {
       for (var i = 0; i < mediaFiles.length; i++) {
         cancellation.throwIfCancelled();
         final mediaPath = mediaFiles[i];
+        final itemId = i.toString();
+        artifacts.ensureItem(itemId);
         onProgress?.call(i + 1, mediaFiles.length);
 
         try {
@@ -496,8 +518,12 @@ class ImportService {
           final title = _deduplicateTitle(rawTitle, usedTitles);
           usedTitles.add(title);
 
-          final destPath = await _importMediaFile(mediaPath, rawTitle);
-          createdImportPaths.add(destPath);
+          final destPath = await _importMediaFile(
+            mediaPath,
+            rawTitle,
+            artifacts,
+            itemId,
+          );
           cancellation.throwIfCancelled();
           const mediaType = 'audio';
 
@@ -532,8 +558,11 @@ class ImportService {
           String? signalDest;
 
           if (matchedSubtitle != null) {
-            subtitleDest = await _copyToImportDir(matchedSubtitle);
-            createdImportPaths.add(subtitleDest);
+            subtitleDest = await _copyToImportDir(
+              matchedSubtitle,
+              artifacts,
+              itemId,
+            );
             cancellation.throwIfCancelled();
           }
           if (matchedCover != null) {
@@ -543,26 +572,34 @@ class ImportService {
             // directory scan empty and skip the cover-selection page.
             coverDest = await _copyToImportDir(
               matchedCover,
+              artifacts,
+              itemId,
               preserveSource: true,
             );
-            createdImportPaths.add(coverDest);
             cancellation.throwIfCancelled();
           } else {
             coverDest = await _extractEmbeddedCoverIfAvailable(
               audioPath: destPath,
               rawTitle: rawTitle,
+              artifacts: artifacts,
+              itemId: itemId,
             );
-            if (coverDest != null) createdImportPaths.add(coverDest);
             cancellation.throwIfCancelled();
           }
           if (matchedScript != null) {
-            scriptDest = await _copyToImportDir(matchedScript);
-            createdImportPaths.add(scriptDest);
+            scriptDest = await _copyToImportDir(
+              matchedScript,
+              artifacts,
+              itemId,
+            );
             cancellation.throwIfCancelled();
           }
           if (matchedSignal != null) {
-            signalDest = await _copyToImportDir(matchedSignal);
-            createdImportPaths.add(signalDest);
+            signalDest = await _copyToImportDir(
+              matchedSignal,
+              artifacts,
+              itemId,
+            );
             cancellation.throwIfCancelled();
           }
 
@@ -596,8 +633,9 @@ class ImportService {
                 suffix: '_embedded_lyrics',
                 extension: '.lrc',
                 content: embeddedLyrics!.timedLyrics!,
+                artifacts: artifacts,
+                itemId: itemId,
               );
-              createdImportPaths.add(subtitleDest);
             } else if (scriptDest == null &&
                 embeddedLyrics?.plainLyrics != null) {
               scriptDest = await _writeGeneratedTextResource(
@@ -605,8 +643,9 @@ class ImportService {
                 suffix: '_embedded_lyrics',
                 extension: '.txt',
                 content: embeddedLyrics!.plainLyrics!,
+                artifacts: artifacts,
+                itemId: itemId,
               );
-              createdImportPaths.add(scriptDest);
             }
             cancellation.throwIfCancelled();
           }
@@ -643,6 +682,14 @@ class ImportService {
           );
         } catch (e) {
           if (e is ImportCancelledException) rethrow;
+          try {
+            await artifacts.cleanupItem(itemId);
+          } catch (cleanupError, stackTrace) {
+            AppLogger().warning(
+              '[Import] item cleanup deferred: $cleanupError',
+            );
+            AppLogger().debug('[Import] cleanup stack: $stackTrace');
+          }
           failed.add(
             ImportFailure(
               fileName: p.basename(mediaPath),
@@ -670,14 +717,20 @@ class ImportService {
         result: ImportResult(succeeded: succeeded, failed: failed),
         zipExtractedDir: tempDir,
         coverMatchImagePaths: coverMatchImagePaths,
+        preparationArtifacts: artifacts,
       );
     } catch (error) {
       await deleteDirectoryIfExists(tempDir);
-      if (cancellation.isCancelled) {
-        for (final path in createdImportPaths) {
-          await deleteFileIfExists(path);
+      // No item has entered persistence while this service is preparing the
+      // batch. Closed owned files can be recovered on cancellation too.
+      for (final item in artifacts.inventory.items) {
+        try {
+          await artifacts.cleanupItem(item.itemId);
+        } catch (_) {
+          // Preserve unconfirmed files for the initialization scan.
         }
       }
+      unawaited(artifacts.retainAll());
       rethrow;
     }
   }
@@ -792,7 +845,12 @@ class ImportService {
 
   String _resourceBaseName(String path) => p.basenameWithoutExtension(path);
 
-  Future<String> _importMediaFile(String mediaPath, String rawTitle) async {
+  Future<String> _importMediaFile(
+    String mediaPath,
+    String rawTitle,
+    ImportPreparationArtifacts artifacts,
+    String itemId,
+  ) async {
     final ext = p.extension(mediaPath).toLowerCase().replaceFirst('.', '');
     if (ResonanceMediaSupport.videoExtensions.contains(ext)) {
       final fileLen = await File(mediaPath).length();
@@ -802,10 +860,22 @@ class ImportService {
       );
       // Native extraction now decides the real output container by audio codec.
       final suggestedOutputPath = await _reserveImportPath('$rawTitle.m4a');
+      artifacts.candidate(
+        itemId,
+        suggestedOutputPath,
+        'Native video output is unconfirmed',
+      );
       final extractedPath = await _mediaExtractionBridge.extractAudio(
         inputPath: mediaPath,
         outputPath: suggestedOutputPath,
       );
+      if (extractedPath != suggestedOutputPath) {
+        artifacts.candidate(
+          itemId,
+          extractedPath,
+          'Native video output is unconfirmed',
+        );
+      }
       await ResonanceMediaSupport.ensureLikelyPlayableMediaFile(
         extractedPath,
         label: '提取后的音频文件',
@@ -813,7 +883,7 @@ class ImportService {
       return extractedPath;
     }
 
-    final copiedPath = await _copyToImportDir(mediaPath);
+    final copiedPath = await _copyToImportDir(mediaPath, artifacts, itemId);
     await ResonanceMediaSupport.ensureLikelyPlayableMediaFile(
       copiedPath,
       label: '导入后的音频文件',
@@ -822,22 +892,60 @@ class ImportService {
   }
 
   Future<String> _copyToImportDir(
-    String sourcePath, {
+    String sourcePath,
+    ImportPreparationArtifacts artifacts,
+    String itemId, {
     bool preserveSource = false,
   }) async {
     final fileName = p.basename(sourcePath);
-    final destPath = await _reserveImportPath(fileName);
+    final directory = Directory(_importDir);
+    if (!await directory.exists()) await directory.create(recursive: true);
     if (!preserveSource &&
         ImportTempArtifacts.isUnderManagedImportTemp(sourcePath)) {
-      try {
-        await File(sourcePath).rename(destPath);
-        return destPath;
-      } catch (_) {
-        // Cross-volume or open handle — fall back to copy + delete source.
+      var renameFailed = false;
+      for (var attempt = 0; attempt <= 100; attempt++) {
+        final destPath = p.join(
+          _importDir,
+          _importTargetName(fileName, attempt),
+        );
+        final reservation = ImportTargetOccupancy.instance.tryReserve(
+          importsRoot: artifacts.importsRoot,
+          targetPath: p.absolute(destPath),
+        );
+        if (reservation == null) continue;
+        try {
+          if (await File(destPath).exists()) continue;
+          try {
+            await File(sourcePath).rename(destPath);
+            artifacts.candidate(
+              itemId,
+              destPath,
+              'Rename ownership is unconfirmed',
+            );
+            return destPath;
+          } catch (_) {
+            artifacts.candidate(
+              itemId,
+              destPath,
+              'Rename outcome is unconfirmed',
+            );
+            if (!await File(sourcePath).exists()) rethrow;
+            renameFailed = true;
+            break;
+          }
+        } finally {
+          reservation.release();
+        }
       }
+      if (!renameFailed) throw StateError('File name conflict limit exceeded');
     }
 
-    await _copyFileWithRetry(sourcePath, destPath);
+    final destPath = await artifacts.writeStream(
+      itemId: itemId,
+      parent: _importDir,
+      nameForAttempt: (attempt) => _importTargetName(fileName, attempt),
+      openStream: () => File(sourcePath).openRead(),
+    );
     if (!preserveSource &&
         ImportTempArtifacts.isUnderManagedImportTemp(sourcePath)) {
       await deleteFileIfExists(sourcePath);
@@ -848,15 +956,30 @@ class ImportService {
   Future<String?> _extractEmbeddedCoverIfAvailable({
     required String audioPath,
     required String rawTitle,
+    required ImportPreparationArtifacts artifacts,
+    required String itemId,
   }) async {
     try {
       final suggestedOutputPath = await _reserveImportPath(
         '${rawTitle}_cover.jpg',
       );
-      return await _audioArtworkBridge.extractEmbeddedArtwork(
+      artifacts.candidate(
+        itemId,
+        suggestedOutputPath,
+        'Native artwork output is unconfirmed',
+      );
+      final actual = await _audioArtworkBridge.extractEmbeddedArtwork(
         inputPath: audioPath,
         outputPath: suggestedOutputPath,
       );
+      if (actual != null && actual != suggestedOutputPath) {
+        artifacts.candidate(
+          itemId,
+          actual,
+          'Native artwork output is unconfirmed',
+        );
+      }
+      return actual;
     } catch (error, stackTrace) {
       AppLogger().warning(
         'Failed to extract embedded artwork for $audioPath: $error\n$stackTrace',
@@ -898,14 +1021,24 @@ class ImportService {
     required String suffix,
     required String extension,
     required String content,
+    required ImportPreparationArtifacts artifacts,
+    required String itemId,
   }) async {
-    final destPath = await _reserveImportPath('$rawTitle$suffix$extension');
-    await File(destPath).writeAsString(
-      content.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim(),
-      encoding: utf8,
+    final fileName = '$rawTitle$suffix$extension';
+    return artifacts.writeBytes(
+      itemId: itemId,
+      parent: _importDir,
+      nameForAttempt: (attempt) => _importTargetName(fileName, attempt),
+      bytes: utf8.encode(
+        content.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim(),
+      ),
     );
-    return destPath;
   }
+
+  String _importTargetName(String fileName, int attempt) =>
+      attempt == 0
+          ? fileName
+          : '${p.basenameWithoutExtension(fileName)}($attempt)${p.extension(fileName)}';
 
   Future<void> _copyFileWithRetry(String sourcePath, String destPath) async {
     final sourceFile = File(sourcePath);

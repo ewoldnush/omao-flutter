@@ -26,7 +26,40 @@ object AudioArtworkHost {
     private fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "extractEmbeddedArtwork" -> extractEmbeddedArtwork(call, result)
+            "readEmbeddedArtwork" -> readEmbeddedArtwork(call, result)
             else -> result.notImplemented()
+        }
+    }
+
+    // Data-only entry: the caller owns all output allocation and writes.
+    private fun readEmbeddedArtwork(call: MethodCall, result: MethodChannel.Result) {
+        val inputPath = call.argument<String>("inputPath")
+        if (inputPath.isNullOrBlank()) {
+            result.error("invalid_arguments", "Missing inputPath", null)
+            return
+        }
+        thread(name = "audio-artwork-read") {
+            val retriever = MediaMetadataRetriever()
+            var artwork: ByteArray? = null
+            var failure: Exception? = null
+            try {
+                retriever.setDataSource(inputPath)
+                artwork = retriever.embeddedPicture?.takeIf { it.isNotEmpty() }
+            } catch (error: Exception) {
+                failure = error
+            } finally {
+                try {
+                    retriever.release()
+                } catch (error: Exception) {
+                    if (failure == null) failure = error
+                }
+            }
+            val error = failure
+            if (error != null) {
+                result.error("extract_artwork_failed", error.message ?: "Failed to read embedded artwork", null)
+            } else {
+                result.success(artwork)
+            }
         }
     }
 

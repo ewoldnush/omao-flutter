@@ -10,6 +10,42 @@
 
 ## 二、产品逻辑测试
 
+### 2.0 导入数据库事务
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 | 所需数据 |
+|---|---|---|---|---|---|
+| `resonance.import.transaction.persists-resources` | 批次提交后可读取媒体和配套资源引用及核对快照 | Repository + 内存 Drift | ✅ | `test/features/resonance/data/import_transaction_test.dart` | 无 |
+| `resonance.import.transaction.rollback-preserves-empty-database` | 提交前取消后整个批次回滚 | Repository + 内存 Drift | ✅ | 同上 | 无 |
+| `resonance.import.transaction.child-failure-rolls-back-batch` | 子表写入失败时主表和此前子表写入均回滚 | Repository + 内存 Drift | ✅ | 同上 | 无 |
+| `resonance.import.transaction.busy-retries-after-rollback` | 确认回滚后才重试忙锁事务，最终没有重复记录 | Repository + 内存 Drift | ✅ | 同上 | 无 |
+| `resonance.import.transaction.delete-removes-records-only` | 纯数据库删除返回被解除的引用 | Repository + 内存 Drift | ✅ | 同上 | 无 |
+| `resonance.import.transaction.replace-preserves-release-path` | 原子替换资源后返回旧引用并保存新引用 | Repository + 内存 Drift | ✅ | 同上 | 无 |
+| `resonance.import.references.includes-legacy-and-collection` | 全量引用读取包含旧版信号路径及合集封面 | Repository + 内存 Drift | ✅ | 同上 | 无 |
+
+### 导入空间预算
+
+| 目标用例名 | 测试内容 | 层级 | 状态 | 测试文件 | 所需数据 |
+|---|---|---|---|---|---|
+| `resonance.import.budget.checked-arithmetic-rejects-overflow` | 预算算术和 ZIP 无符号字段拒绝超范围值 | Domain | ✅ | `test/features/resonance/application/import_space_ledger_test.dart` | 无 |
+| `resonance.import.budget.shared-pool-reserves-atomically` | 共享池不足时拒绝整个阶段且不残留预留 | Service | ✅ | 同上 | 无 |
+| `resonance.import.budget.same-volume-combines-headroom` | 同卷目录合并后只计算一次安全余量 | Service | ✅ | 同上 | 无 |
+| `resonance.import.budget.changed-volume-fails-closed` | 目录卷身份改变时停止使用旧票据 | Service | ✅ | 同上 | 无 |
+| `resonance.import.budget.ticket-adjustment-is-idempotent` | 票据增额重复消息不重复记账 | Service | ✅ | 同上 | 无 |
+| `resonance.import.budget.concurrent-chunks-respect-reservation` | 并发数据块不得重复使用阶段票据剩余额度 | Service | ✅ | 同上 | 无 |
+| `resonance.import.budget.write-directory-verifies-volume` | 分块写入前核对实际目录所在卷与票据一致 | Service | ✅ | 同上 | 无 |
+| `resonance.import.budget.cleanup-retries-real-ticket` | 写入后容量复查失败时保留票据占用，清理后重试并释放 | Service + 受控空间探测 | ✅ | `test/features/resonance/application/import_ticket_chunk_budget_test.dart` | 无 |
+| `resonance.import.budget.stage-adapter-verifies-volume` | 阶段适配器核对卷身份并绑定批次和阶段 | Service | ✅ | 同上 | 无 |
+| `resonance.import.budget.mobile-probe-rejects-unknown-pool` | 无法证明多个文件系统的容量关系时拒绝 | 平台桥接替身 | ✅ | `test/features/resonance/application/mobile_import_volume_probe_test.dart` | 无 |
+| `resonance.import.budget.mobile-probe-rejects-unavailable-capacity` | 平台返回无效容量时拒绝 | 平台桥接替身 | ✅ | 同上 | 无 |
+| `resonance.import.artifact.cancel-waits-for-writer` | 取消后等写入退出再清理归属目录 | Service + 受控替身 | ✅ | `test/features/resonance/application/import_artifact_lifecycle_test.dart` | 无 |
+| `resonance.import.artifact.referenced-refuses-cleanup` | 已提交引用的产物拒绝按失败产物清理 | Service + 受控替身 | ✅ | 同上 | 无 |
+| `resonance.import.artifact.copy-checks-each-chunk` | 每个数据块写入前检查预算、写入后更新预算并关闭句柄 | Service + 受控替身 | ✅ | `test/features/resonance/application/anchored_import_directory_test.dart` | 无 |
+| `resonance.import.artifact.cancel-closes-writer` | 取消后等写入句柄关闭再允许清理 | Service + 受控替身 | ✅ | 同上 | 无 |
+| `resonance.import.artifact.large-input-splits-bounded-chunks` | 大数据块按上限拆分并逐块检查额度 | Service + 受控替身 | ✅ | 同上 | 无 |
+| `resonance.import.artifact.cleanup-retries-budget-release` | 写入退出后的额度复查失败时，清理后重试并释放数据块占用 | Service + 受控替身 | ✅ | 同上 | 无 |
+| `resonance.import.artwork.owned-copy-preserves-format` | 封面字节按实际格式写入专属产物 | Service + 受控替身 | ✅ | `test/features/resonance/application/owned_artwork_extraction_test.dart` | 无 |
+| `resonance.import.artwork.cancel-waits-native-reader` | 取消时等待原生封面读取退出后才清理 | Service + 受控替身 | ✅ | 同上 | 无 |
+
 ### 2.1.1 播放测试-新增/修改播放列表
 
 | 目标用例名 | <div style="min-width: 140px;"> 测试内容 </div> | 层级 | 状态 | 测试文件 |

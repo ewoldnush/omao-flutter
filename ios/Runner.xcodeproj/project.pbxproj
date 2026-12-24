@@ -25,6 +25,8 @@
 		A0B1C2D31E4F5A6B7C8D9E2 /* Pods_Runner_RunnerUITests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A0B1C2D31E4F5A6B7C8D9E3 /* Pods_Runner_RunnerUITests.framework */; };
 		AA000001AAAA000100000001 /* AudioArtworkBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000001AAAA000100000002 /* AudioArtworkBridge.swift */; };
 		AA000002AAAA000200000001 /* AudioMetadataBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002AAAA000200000002 /* AudioMetadataBridge.swift */; };
+		AA000002AAAA000200000003 /* ImportSpaceBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002AAAA000200000004 /* ImportSpaceBridge.swift */; };
+		AA000002AAAA000200000005 /* anchored_fs.c in Sources */ = {isa = PBXBuildFile; fileRef = AA000002AAAA000200000006 /* anchored_fs.c */; };
 		AA000003AAAA000300000001 /* TextTranslationBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000003AAAA000300000002 /* TextTranslationBridge.swift */; };
 		AA000004AAAA000400000001 /* AudioAnalysisBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000004AAAA000400000002 /* AudioAnalysisBridge.swift */; };
 		DBA477EC833CACA13C5F2C24 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A98E747D8830EB038956A509 /* Pods_RunnerTests.framework */; };
@@ -95,6 +97,8 @@
 		A98E747D8830EB038956A509 /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA000001AAAA000100000002 /* AudioArtworkBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioArtworkBridge.swift; sourceTree = "<group>"; };
 		AA000002AAAA000200000002 /* AudioMetadataBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioMetadataBridge.swift; sourceTree = "<group>"; };
+		AA000002AAAA000200000004 /* ImportSpaceBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportSpaceBridge.swift; sourceTree = "<group>"; };
+		AA000002AAAA000200000006 /* anchored_fs.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = anchored_fs.c; path = ../native/import_fs/anchored_fs.c; sourceTree = SOURCE_ROOT; };
 		AA000003AAAA000300000002 /* TextTranslationBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextTranslationBridge.swift; sourceTree = "<group>"; };
 		AA000004AAAA000400000002 /* AudioAnalysisBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioAnalysisBridge.swift; sourceTree = "<group>"; };
 		AF587AE2A5E8F474F4E35138 /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
@@ -192,6 +196,8 @@
 				6AD7ED172F7566240052014C /* UnityChannelBridge.swift */,
 				AA000001AAAA000100000002 /* AudioArtworkBridge.swift */,
 				AA000002AAAA000200000002 /* AudioMetadataBridge.swift */,
+				AA000002AAAA000200000004 /* ImportSpaceBridge.swift */,
+				AA000002AAAA000200000006 /* anchored_fs.c */,
 				AA000003AAAA000300000002 /* TextTranslationBridge.swift */,
 				AA000004AAAA000400000002 /* AudioAnalysisBridge.swift */,
 				97C146FA1CF9000F007C117D /* Main.storyboard */,
@@ -563,6 +569,8 @@
 				6AD7ED192F7566240052014C /* UnityChannelBridge.swift in Sources */,
 				AA000001AAAA000100000001 /* AudioArtworkBridge.swift in Sources */,
 				AA000002AAAA000200000001 /* AudioMetadataBridge.swift in Sources */,
+				AA000002AAAA000200000003 /* ImportSpaceBridge.swift in Sources */,
+				AA000002AAAA000200000005 /* anchored_fs.c in Sources */,
 				AA000003AAAA000300000001 /* TextTranslationBridge.swift in Sources */,
 				AA000004AAAA000400000001 /* AudioAnalysisBridge.swift in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,

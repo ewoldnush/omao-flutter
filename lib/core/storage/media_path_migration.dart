@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart';
+import 'package:path/path.dart' as p;
 
 import '../database/app_database.dart';
 import '../database/daos/resonance_dao.dart';
@@ -12,16 +15,16 @@ class MediaPathMigration {
   ) async {
     var repaired = 0;
 
+    // Capture every raw field before changing any of them. In particular, do
+    // not let an earlier migration influence the interpretation of later rows.
     final entries = await dao.getAllEntries();
+    final collections = await dao.getAllCollections();
+    final subtitles = await dao.getAllSubtitles();
+    final signalFiles = await dao.getAllSignalFiles();
+    final scriptFiles = await dao.getAllScriptFiles();
     for (final entry in entries) {
-      final nextFilePath = await _normalizeIfNeeded(
-        resolver,
-        entry.filePath,
-      );
-      final nextCoverPath = await _normalizeIfNeeded(
-        resolver,
-        entry.coverPath,
-      );
+      final nextFilePath = await _normalizeIfNeeded(resolver, entry.filePath);
+      final nextCoverPath = await _normalizeIfNeeded(resolver, entry.coverPath);
       final nextSignalPath = await _normalizeIfNeeded(
         resolver,
         entry.signalFilePath,
@@ -51,7 +54,6 @@ class MediaPathMigration {
       repaired++;
     }
 
-    final collections = await dao.getAllCollections();
     for (final collection in collections) {
       final nextCoverPath = await _normalizeIfNeeded(
         resolver,
@@ -73,7 +75,6 @@ class MediaPathMigration {
       repaired++;
     }
 
-    final subtitles = await dao.getAllSubtitles();
     for (final subtitle in subtitles) {
       final nextPath = await _normalizeIfNeeded(resolver, subtitle.filePath);
       if (nextPath == null) {
@@ -84,7 +85,6 @@ class MediaPathMigration {
       repaired++;
     }
 
-    final signalFiles = await dao.getAllSignalFiles();
     for (final signalFile in signalFiles) {
       final nextPath = await _normalizeIfNeeded(resolver, signalFile.filePath);
       if (nextPath == null) {
@@ -95,7 +95,6 @@ class MediaPathMigration {
       repaired++;
     }
 
-    final scriptFiles = await dao.getAllScriptFiles();
     for (final scriptFile in scriptFiles) {
       final nextPath = await _normalizeIfNeeded(resolver, scriptFile.filePath);
       if (nextPath == null) {
@@ -119,16 +118,42 @@ class MediaPathMigration {
     MediaPathResolver resolver,
     String? storedPath,
   ) async {
-    if (storedPath == null || storedPath.trim().isEmpty) {
+    if (storedPath == null ||
+        storedPath.isEmpty ||
+        storedPath.contains('\u0000')) {
       return null;
     }
-
-    final resolved = await resolver.resolveExisting(storedPath);
-    if (resolved == null) {
+    // Never interpret an untrusted old absolute path or a basename as a
+    // uniquely identified file merely because a same-named file exists.
+    if (!p.isAbsolute(storedPath) || p.split(storedPath).contains('..')) {
       return null;
     }
-
-    final normalized = resolver.toStoredPath(resolved);
-    return normalized == storedPath ? null : normalized;
+    final normalized = p.normalize(storedPath);
+    final imports = p.normalize(resolver.importDirectory);
+    final userRoot = p.normalize(resolver.userRoot);
+    if (!p.isWithin(userRoot, normalized)) return null;
+    final relativeToRoot = p.relative(normalized, from: userRoot);
+    var current = userRoot;
+    try {
+      for (final component in p.split(relativeToRoot)) {
+        current = p.join(current, component);
+        final kind = await FileSystemEntity.type(current, followLinks: false);
+        if (kind == FileSystemEntityType.notFound ||
+            kind == FileSystemEntityType.link) {
+          return null;
+        }
+      }
+      if (await FileSystemEntity.type(normalized, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return null;
+      }
+    } on FileSystemException {
+      return null;
+    }
+    final relative =
+        p.isWithin(imports, normalized)
+            ? p.relative(normalized, from: imports)
+            : relativeToRoot;
+    return relative == storedPath ? null : relative;
   }
 }

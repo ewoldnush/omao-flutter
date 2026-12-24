@@ -41,4 +41,18 @@ class AudioArtworkBridge {
 
     return artworkPath;
   }
+
+  /// Reads embedded artwork without asking native code to create a file.
+  Future<Uint8List?> readEmbeddedArtwork({required String inputPath}) async {
+    if (!_isMobile()) return null;
+    try {
+      return await _channel.invokeMethod<Uint8List>('readEmbeddedArtwork', {
+        'inputPath': inputPath,
+      });
+    } on PlatformException catch (error) {
+      throw Exception(error.message ?? '音频封面提取失败');
+    } on MissingPluginException {
+      throw Exception('当前平台暂不支持音频封面提取');
+    }
+  }
 }

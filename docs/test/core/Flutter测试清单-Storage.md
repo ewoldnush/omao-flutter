@@ -18,7 +18,12 @@
 | `core.storage.media-path.legacy.resolves` | 旧版仅存文件名的字幕路径仍能在历史子目录中被找到 | Domain + 临时目录 | ✅ | 同上 |
 | `core.storage.media-path.flat-file.preserves-name` | imports 根目录下的媒体文件仅存文件名，resolve 时可还原为绝对路径 | Domain | ✅ | 同上 |
 | `core.storage.media-path.resolve.restores-subdirectory` | 带子目录的相对路径 resolve 后指向 imports 下正确绝对路径 | Domain | ✅ | 同上 |
-| `core.storage.media-path.migration.repairs-stored` | 启动时 `MediaPathMigration` 将库内绝对路径改写为相对路径，重复执行幂等 | Service + 内存 Drift + 临时目录 | ✅ | `test/core/storage/media_path_migration_test.dart` |
+| `core.storage.media-path.migration.repairs-stored-and-is-idempotent` | 启动时将当前用户目录内可确认的绝对路径改写为相对路径，重复执行幂等 | Service + 内存 Drift + 临时目录 | ✅ | `test/core/storage/media_path_migration_test.dart` |
+| `core.storage.media-path.migration.ambiguous-preserved` | 未知外部绝对路径及 basename 不因同名文件命中而改写 | Service + 内存 Drift + 临时目录 | ✅ | 同上 |
+| `core.storage.media-path.migration.symlink-preserved` | 不迁移穿过符号链接的绝对路径 | Service + 内存 Drift + 临时目录 | ✅ | 同上 |
+| `core.storage.media-path.basename.preserves-all-candidates` | 索引保留枚举器返回的深层同名候选并报告歧义 | Service + 枚举器替身 | ✅ | `test/core/storage/conservative_media_path_resolver_test.dart` |
+| `core.storage.media-path.basename.rejects-incomplete-index` | 枚举器报告不完整时保留候选并报告不确定 | Service + 枚举器替身 | ✅ | 同上 |
+| `core.storage.media-path.external-remains-uncertain` | 外部绝对路径及包含上级目录的路径不被猜测映射 | Service + 临时目录 | ✅ | 同上 |
 | `core.storage.user-root.switches` | 登录用户切换后使用新的用户根目录和对应数据库，不继续读取前一用户数据 | Service + 真实临时目录/SQLite | ✅ | `test/core/storage/user_storage_service_test.dart` |
 | `core.storage.user-root.single-instance-rejects-duplicate-open` | 主 Dart isolate 中同一路径的第二个用户库打开请求必须失败；首实例 dispose 后才允许重新打开 | Service + 内存 Drift + 临时目录 | ✅ | 同上 |
 | `core.storage.user-root.switch-rejects-old-queued-writes` | 切换账号请求开始后，旧库正在执行的短写入可完成，但尚未开始的排队写入必须因 lease 失效而不执行；新账号库正常打开 | Service + 内存 Drift + 可控异步任务 | ✅ | 同上 |

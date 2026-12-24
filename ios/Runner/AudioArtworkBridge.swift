@@ -27,8 +27,27 @@ final class AudioArtworkBridge: NSObject {
     switch call.method {
     case "extractEmbeddedArtwork":
       extractEmbeddedArtwork(call.arguments, result: result)
+    case "readEmbeddedArtwork":
+      readEmbeddedArtwork(call.arguments, result: result)
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func readEmbeddedArtwork(_ arguments: Any?, result: @escaping FlutterResult) {
+    guard let payload = arguments as? [String: Any],
+          let inputPath = payload["inputPath"] as? String, !inputPath.isEmpty else {
+      result(FlutterError(code: "invalid_arguments", message: "Missing inputPath", details: nil))
+      return
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let artwork = autoreleasepool {
+        let asset = AVURLAsset(url: URL(fileURLWithPath: inputPath))
+        return self.resolveArtworkData(from: asset)
+      }
+      DispatchQueue.main.async {
+        result(artwork.map { FlutterStandardTypedData(bytes: $0) })
+      }
     }
   }
 

@@ -129,7 +129,7 @@ if [[ "$TASK" == build || "$TASK" == run ]]; then
     fi
   done
   # Only project build inputs; runtime configuration and signing use tmpfs.
-  (cd "$ROOT" && tar -czf - --exclude='.git' --exclude='.dart_tool' --exclude='build' --exclude='.gradle' --exclude='local.properties' --exclude='*.jks' --exclude='*.keystore' --exclude='key.properties' --exclude='.env' --exclude='.env.*' --exclude='*.env' pubspec.yaml pubspec.lock analysis_options.yaml lib assets android vendor tool scripts) | "${DOCKER[@]}" exec -i "$cid" tar -xzf - -C /workspace
+  (cd "$ROOT" && tar -czf - --exclude='.git' --exclude='.dart_tool' --exclude='build' --exclude='.gradle' --exclude='local.properties' --exclude='*.jks' --exclude='*.keystore' --exclude='key.properties' --exclude='.env' --exclude='.env.*' --exclude='*.env' pubspec.yaml pubspec.lock analysis_options.yaml lib assets android native vendor tool scripts) | "${DOCKER[@]}" exec -i "$cid" tar -xzf - -C /workspace
   "${DOCKER[@]}" exec "$cid" mkdir -p /workspace/ios/Flutter
   GRADLE_HOME=/cache/gradle
   if [[ "$GRADLE_MIRRORS" == 1 ]]; then

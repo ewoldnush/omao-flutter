@@ -95,7 +95,9 @@ ApplicationDocumentsDirectory/
 
 初始化会创建目录、以 `NativeDatabase.createInBackground` 打开该用户的 Drift 数据库，并设置 WAL 与 5 秒 SQLite busy timeout。当前 Dart isolate 对同一 `omao.db` 只能持有一个 database lease；重复打开会抛错，生产 feature 必须从 `userStorageNotifierProvider` 取得当前打开实例，不能自行连接同一文件。
 
-打开数据库后会运行 `MediaPathMigration.repairStoredPaths`：它遍历共鸣媒体、合集封面、字幕、信号和脚本路径，能在当前目录找到的旧路径会被改写为相对路径。这避免 iOS 容器 UUID 变化或用户目录迁移后仍保存旧绝对路径。
+存储发布前，生产 `UserStorageNotifier` 首次初始化用户根时会尝试孤儿扫描：以进程级原生集合记录规范路径和可确认的目录身份，在路径迁移前后各读取一次完整引用，调用 Resonance 的受限扫描服务。直接打开也会消耗该根机会，但不能触发扫描；同根重开、登记失败或引用不完整时跳过，清理错误不阻断存储打开。机会不因 Provider 重建、切换、登出或失败而重置。登记不是跨进程锁：该安全窗口依赖当前单进程、统一存储入口；如增加可写同一根的其他进程或绕过入口的写入者，必须先补充安全准入。
+
+打开数据库后会运行 `MediaPathMigration.repairStoredPaths`：它先读取共鸣媒体、合集封面、字幕、信号和脚本的原始路径，再将当前用户目录内可确认的现存普通文件绝对路径改写为相对路径。仅有 basename、未知外部绝对路径、符号链接路径及无法确认的路径均保留原值；当前尚不根据同名文件猜测旧沙盒路径，因此无法承诺自动恢复所有沙盒迁移后的旧引用。
 
 `UserStorageNotifier` 串行化 `switchUser`、`clear` 和 `clearSessionScope`，并在存储实例切换、清理、销毁后推进 `userStorageEpochProvider`。依赖用户数据库或用户文件的 provider 应 watch epoch，并在异步边界后确认 epoch / session lease 仍有效，避免把 A 用户结果发布给 B 用户。
 
@@ -136,6 +138,10 @@ ApplicationDocumentsDirectory/
 新增媒体资源不得直接把绝对路径写入数据库，应通过 Resolver 或 feature 的文件存储服务归一化。`MediaPathDiagnostics` 是排查工具，可记录沙盒 UUID、预计 imports 目录、同名文件和缺失路径摘要；默认未在初始化中启用，以避免生产日志过多。
 
 `ImportTempArtifacts` 统一约定并识别导入期间可清理的临时位置：ZIP 解压目录 `omao_zip_*`、封面暂存目录 `omao_cover_staging_*`、系统临时导出 ZIP、file picker/cache 下的 ZIP。只有判定为受管理的临时来源时，导入才应优先 `rename` 到 `imports/`，从而避免额外复制和误删用户原始文件。
+
+正在开发的 `AnchoredFileSystem` 通过本地原生文件句柄逐级打开目录和文件，并提供身份复核及专属文件的基础操作；当前尚未作为既有导入和历史清理的入口。`AnchoredBasenameTreeReader` 在名称等价规则未获平台确认时返回不完整结果；锚定路径或索引本身均不授予历史文件删除权限。
+
+现已增加面向受约束既有目录的单文件排他创建和同句柄按需 flush，创建结果区分冲突、普通错误和创建后身份未确认。`AsyncExclusiveImportWriter` 使用 worker isolate 持有句柄并按源块背压写入，已接入导入准备及共享资源复制；移动平台验证待完成。
 
 `FileManager` 是当前用户 `imports/` 的轻量门面，提供导入目录和递归缓存大小统计；它通过 `fileManagerProvider` 绑定当前 `UserStorageService`，不可跨用户缓存实例或路径。
 

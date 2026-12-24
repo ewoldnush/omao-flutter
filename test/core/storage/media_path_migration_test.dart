@@ -109,5 +109,48 @@ void main() {
         p.join('scripts', 'song.json'),
       );
     });
+
+    test('ambiguous-preserved', () async {
+      final imports = Directory(resolver.importDirectory);
+      await File(p.join(imports.path, 'song.mp3')).writeAsString('root');
+      await File(
+        p.join(imports.path, 'nested', 'song.mp3'),
+      ).create(recursive: true);
+      final basenameId = await database.db.resonanceDao.insertEntry(
+        AudioEntriesCompanion.insert(title: 'basename', filePath: 'song.mp3'),
+      );
+      const external = '/unknown/sandbox/song.mp3';
+      final externalId = await database.db.resonanceDao.insertEntry(
+        AudioEntriesCompanion.insert(title: 'external', filePath: external),
+      );
+      await MediaPathMigration.repairStoredPaths(
+        database.db.resonanceDao,
+        resolver,
+      );
+      expect(
+        (await database.db.resonanceDao.getEntry(basenameId))!.filePath,
+        'song.mp3',
+      );
+      expect(
+        (await database.db.resonanceDao.getEntry(externalId))!.filePath,
+        external,
+      );
+    });
+
+    test('symlink-preserved', () async {
+      final outside = await resources.temporaryDirectory('outside_');
+      await File(p.join(outside.path, 'song.mp3')).writeAsString('outside');
+      final link = p.join(resolver.importDirectory, 'link');
+      await Link(link).create(outside.path);
+      final original = p.join(link, 'song.mp3');
+      final id = await database.db.resonanceDao.insertEntry(
+        AudioEntriesCompanion.insert(title: 'linked', filePath: original),
+      );
+      await MediaPathMigration.repairStoredPaths(
+        database.db.resonanceDao,
+        resolver,
+      );
+      expect((await database.db.resonanceDao.getEntry(id))!.filePath, original);
+    });
   });
 }

@@ -68,6 +68,7 @@ class MainActivity : AudioServiceActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         UnityChannelHost.attach(messenger = messenger, activity = this)
         MediaExtractionHost.attach(messenger = messenger)
+        ImportSpaceHost.attach(messenger = messenger)
         AudioArtworkHost.attach(messenger = messenger)
         AudioMetadataHost.attach(messenger = messenger)
         TextTranslationHost.attach(messenger = messenger)
